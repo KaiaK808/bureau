@@ -87,8 +87,8 @@ RULES = (
     ('secret-assignment', re.compile(r'''(?=(?<![\w./-])["']?(?P<name>[A-Za-z_][A-Za-z0-9_.-]{0,127})["']?[ \t]*[:=][ \t]*(?P<value>))''')),
 )
 SECRET_NAME = re.compile(r'token|key|secret|password|passwd|pwd|credential|authorization|auth', re.I)
-PLACEHOLDER = re.compile(r'\[redacted(?:-line)?:[a-z-]+\]')
-REFERENCE = re.compile(r'(?:\$\w+|\$\{[^}]*\}|%[^%]+%|<[^>]*>|\[redacted(?:-line)?:[a-z-]+\])\Z')
+PLACEHOLDER = re.compile(r'\[redacted(?:-line)?:[a-z-]+\]|\[stream fragment omitted\]')
+REFERENCE = re.compile(r'(?:\$\w+|\$\{[^}]*\}|%[^%]+%|<[^>]*>|\[redacted(?:-line)?:[a-z-]+\]|\[stream fragment omitted\])\Z')
 NOT_TEXT = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 VALUE_END = {quote: re.compile('[' + quote + r'\r\n]') for quote in ('"', "'")}
 VALUE_END[''] = re.compile(r'''[\s,;"'{}<>]''')
@@ -274,7 +274,7 @@ def _json_tokens(text):
             start = None
 
 
-def _replace_detected(text, hits, lines, preserve_fragments=False):
+def _replace_detected(text, hits, lines, omissions=()):
     # Expand decoded/block hits to raw LF lines; retain all other detections
     # as precise replacement spans. Counts were collected before this union.
     offsets = [0] + [match.end() for match in re.finditer('\n', text)]
@@ -284,16 +284,18 @@ def _replace_detected(text, hits, lines, preserve_fragments=False):
         last = bisect_right(offsets, end - 1)
         replacements.append((offsets[first], offsets[last] if last < len(offsets) else len(text),
                              priority, rule, True))
-    if preserve_fragments and replacements:
+    if omissions:
         # Valid fragment records keep their JSON envelope even when another
         # member has a decoded-only hit. Replace the contributing string token
         # interiors instead of the ordinary whole-line representation.
         protected, token_replacements, offset = [], [], 0
         ordered = _merge_spans(hits)
         hit_starts = [a for a, _, _, _ in ordered]
+        omission_starts = [a for a, _ in omissions]
         for line in io.StringIO(text, newline='\n'):
             end = offset + len(line)
-            if STREAM_OMITTED in line and any(_fragment_tokens(line)):
+            index = bisect_right(omission_starts, end - 1) - 1
+            if index >= 0 and omissions[index][1] > offset:
                 protected.append((offset, end))
                 strings = list(_json_tokens(line))
                 candidates = [(a + 1, b - 1, value, False) for a, b, value in strings]
@@ -305,7 +307,8 @@ def _replace_detected(text, hits, lines, preserve_fragments=False):
                         candidates.append((cursor + scalar.start(), cursor + scalar.end(), None, None))
                     cursor = b
                 for a, b, value, whole in candidates:
-                    if value == STREAM_OMITTED: continue
+                    omitted = bisect_right(omission_starts, offset + b - 1) - 1
+                    if omitted >= 0 and omissions[omitted][1] > offset + a: continue
                     index = bisect_right(hit_starts, offset + b - 1) - 1
                     if index >= 0 and ordered[index][1] > offset + a:
                         _, _, priority, rule = ordered[index]
@@ -324,6 +327,11 @@ def _replace_detected(text, hits, lines, preserve_fragments=False):
                 index += 1
             if a < b: clipped.append((a, b, priority, rule, whole))
         replacements = clipped + token_replacements
+        # Both plans use ORIGINAL offsets. A block spanning an omitted BEGIN
+        # or END therefore still covers every surviving byte of its body.
+        # Whole payload subtrees win over detections inside them; those hits
+        # already contributed their original rule counts.
+        replacements.extend((a, b, -100, None, None) for a, b in omissions)
     merged = []
     for start, end, priority, rule, whole in sorted(replacements):
         if merged and start < merged[-1][1]:
@@ -336,7 +344,7 @@ def _replace_detected(text, hits, lines, preserve_fragments=False):
         ending = ('\r\n' if text[max(start, end - 2):end] == '\r\n'
                   else '\n' if text[end - 1:end] == '\n' else '') if whole else ''
         tag = 'redacted-line' if whole else 'redacted'
-        marker = '[' + tag + ':' + rule + ']'
+        marker = '[' + tag + ':' + rule + ']' if rule else STREAM_OMITTED
         if whole is None: marker = json.dumps(marker)
         output.extend((text[offset:start], marker + ending)); offset = end
     output.append(text[offset:])
@@ -463,9 +471,14 @@ def _inspect_json(text, exact, depth, budget):
             if (_value_after_key(text, previous[1]) == start and _secret_value(value)
                     and not covered):
                 hits.append((start + 1, end - 1, 20, 'secret-assignment'))
-    # Full private blocks subsume inner format/header matches, but exact own
-    # credentials still count and warn. Every other rule retains its counts.
-    private = _merge_spans(private)
+    return _subsume_private_blocks(hits), lines
+
+
+def _subsume_private_blocks(hits):
+    # Apply this floor to combined views too: a lifecycle segment can expose
+    # a header already contained in a complete block in the lifetime view.
+    # Exact own credentials still count and warn inside private blocks.
+    private = _merge_spans(hit for hit in hits if hit[3] == 'private-key')
     starts = [part[0] for part in private]
     visible = []
     for hit in hits:
@@ -474,7 +487,7 @@ def _inspect_json(text, exact, depth, budget):
         if (rule not in ('private-key', 'bureau-own-secret') and block >= 0
                 and end <= private[block][1]): continue
         visible.append(hit)
-    return visible, lines
+    return visible
 
 
 def _distinct_hits(hits):
@@ -493,6 +506,13 @@ RESPONSE_DELTAS = ('response.output_text.delta', 'response.reasoning_text.delta'
                    'response.reasoning_summary_text.delta', 'response.function_call_arguments.delta')
 APP_DELTAS = ('item/agentMessage/delta', 'item/reasoning/textDelta',
               'item/reasoning/summaryTextDelta', 'item/commandExecution/outputDelta')
+FRAGMENT_ENVELOPE_FIELDS = frozenset({
+    'type', 'method', 'id', 'session_id', 'parent_tool_use_id', 'message_id',
+    'item_id', 'response_id', 'threadId', 'turnId', 'itemId', 'index',
+    'content_index', 'summary_index', 'output_index', 'contentIndex', 'summaryIndex',
+})
+JSON_SEPARATORS = re.compile(r'[\s,:]*')
+JSON_SCALAR = re.compile(r'[^\s,\]}]+')
 
 
 class _Pairs(list):
@@ -500,34 +520,46 @@ class _Pairs(list):
 
 
 def _fragment_tokens(line):
-    """Yield every payload token, including unknown delta-shaped envelopes.
+    """Yield whole payload subtrees in original lexical coordinates.
 
     Initial Claude block text is also partial stream content. Snapshots, done
     records and tool results have no delta shape and keep their normal scan.
-    Parsing is only for classification; lexical tokens preserve duplicates,
-    whitespace and exact escape boundaries when a payload is replaced.
+    Parsing is only for classification. Walk lexical strings and container
+    boundaries together to retain duplicates and whitespace without recursive
+    traversal. Once payload is entered, no nested name or value is exempt.
     """
     try:
         event = json.loads(line, object_pairs_hook=_Pairs)
     except (ValueError, RecursionError):
-        # A malformed delta-like record cannot be classified. Conservatively
-        # omit its string values (keys stay intact) before the ordinary scan.
+        # A malformed delta-like record has no trustworthy envelope boundary.
+        # Omit the record, including possible content in dynamic object keys.
         tokens = list(_json_tokens(line))
         if not any('delta' in value.lower() for _, _, value in tokens): return
-        for start, end, value in tokens:
-            if _value_after_key(line, end) is None: yield start, end, value
+        yield 0, len(line.rstrip('\r\n')), None
         return
     if not isinstance(event, (list, _Pairs)): return
     tokens = iter(_json_tokens(line))
     stack = [(event, 'normal')]
-    metadata = {'type', 'method', 'id', 'session_id', 'parent_tool_use_id',
-                'message_id', 'item_id', 'response_id', 'threadId', 'turnId', 'itemId'}
+    cursor = 0
     while stack:
         value, mode = stack.pop()
+        cursor = JSON_SEPARATORS.match(line, cursor).end()
+        if mode == 'close':
+            cursor += 1  # the closing object/array delimiter
+            start, payload = value
+            if payload: yield start, cursor, None
+            continue
+        start = cursor
         if isinstance(value, str):
             token = next(tokens)
+            cursor = token[1]
             if mode == 'payload': yield token
         elif isinstance(value, _Pairs):
+            cursor += 1
+            stack.append(((start, mode == 'payload'), 'close'))
+            if mode in ('payload', 'opaque'):
+                stack.extend(reversed([(child, 'opaque') for key, item in value for child in (key, item)]))
+                continue
             headers = [item for key, item in value if key in ('type', 'method') and isinstance(item, str)]
             delta_header = any('delta' in item.lower() for item in headers)
             complete = (mode == 'complete' or (not delta_header and any(item in ('assistant', 'result', 'tool_result',
@@ -542,33 +574,34 @@ def _fragment_tokens(line):
             children = []
             for key, item in value:
                 child_mode = 'complete' if complete else 'normal'
-                if mode == 'payload' or unknown:
-                    if key not in metadata: child_mode = 'payload'
+                if unknown and key not in FRAGMENT_ENVELOPE_FIELDS: child_mode = 'payload'
                 if claude and key == 'delta': child_mode = 'payload'
-                if claude and key == 'content_block': child_mode = 'initial'
-                if mode == 'initial' and key in ('text', 'thinking', 'signature', 'partial_json'):
-                    child_mode = 'payload'
+                if claude and key == 'content_block': child_mode = 'payload'
                 if response and key == 'delta': child_mode = 'payload'
                 if app and key == 'params': child_mode = 'app'
                 if mode == 'app' and key == 'delta': child_mode = 'payload'
                 children.extend(((key, 'normal'), (item, child_mode)))
             stack.extend(reversed(children))
         elif isinstance(value, list):
-            stack.extend((item, mode) for item in reversed(value))
+            cursor += 1
+            stack.append(((start, mode == 'payload'), 'close'))
+            child_mode = 'opaque' if mode == 'payload' else mode
+            stack.extend((item, child_mode) for item in reversed(value))
+        else:
+            cursor = JSON_SCALAR.match(line, cursor).end()
+            if mode == 'payload': yield start, cursor, None
 
 
 def _omit_fragments(text):
-    pieces, cursor, offset, count = [], 0, 0, 0
+    """Plan omissions without destroying the original scan's source context."""
+    spans, offset = [], 0
     for line in io.StringIO(text, newline='\n'):
         # Escaped JSON names must be decoded before classifying a record.
         if 'delta' in line.lower() or 'content_block_start' in line or '\\' in line:
             for start, end, _ in _fragment_tokens(line):
-                pieces.extend((text[cursor:offset + start], json.dumps(STREAM_OMITTED)))
-                cursor = offset + end
-                count += 1
+                spans.append((offset + start, offset + end))
         offset += len(line)
-    pieces.append(text[cursor:])
-    return ''.join(pieces), count
+    return spans
 
 
 def _fragment_token(event, container, field, line):
@@ -734,7 +767,7 @@ def _stream_spans(text, exact):
         fragments = state['fragments']
         ends = [part[1] for part in fragments]
         contributed = {}
-        for start, end, priority, rule in _distinct_hits(found):
+        for start, end, priority, rule in _distinct_hits(_subsume_private_blocks(found)):
             counts[rule] += 1
             first, last = bisect_right(ends, start), bisect_right(ends, end - 1)
             for index in range(first, last + 1):
@@ -779,7 +812,7 @@ def scan_counts(text):
 
 
 def redact_stream(text):
-    """Omit streaming payloads, then apply the ordinary raw/decoded scan.
+    """Scan originals, then apply omissions and detections in one source view.
 
     Export counts describe detections in individual original records. Only
     scan_counts assembles fragments; omissions have their own manifest count.
@@ -787,10 +820,8 @@ def redact_stream(text):
     exact = _exact_pattern(None)
     hits, lines = _inspect_json(text, exact, 0, [MAX_JSON_WORK])
     counts = Counter(rule for _, _, _, rule in _distinct_hits(hits))
-    text, omissions = _omit_fragments(text)
-    if omissions:
-        hits, lines = _inspect_json(text, exact, 0, [MAX_JSON_WORK])
-    output = _replace_detected(text, hits, lines, preserve_fragments=bool(omissions))
+    omissions = _omit_fragments(text)
+    output = _replace_detected(text, hits, lines, omissions=omissions)
     output, _ = redact(output)
     return output, +counts
 
@@ -942,7 +973,7 @@ def export_run(source, destination):
                     entries.append(dict(file=label, sha256=digest, omitted='not proven UTF-8 text or reserved manifest name')); continue
                 try:
                     redacted, counts = redact_stream(text)
-                    _, omissions = _omit_fragments(text)
+                    omissions = len(_omit_fragments(text))
                     _, remaining = redact_stream(redacted)
                 except RedactionError:
                     entries.append(dict(file=label, sha256=digest, omitted='left out: scanner limit or failure'))

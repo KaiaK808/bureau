@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f6d84851428f42dc6482cc3c9bd7348d0acf42205853f58a363aeebfac355022">
+<meta name="bureau-source-sha256" content="123a3d90be63b4df460e85062ac62be624fc0d789c5e93df5bb8f91467d93760">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4267,23 +4267,37 @@ to 4096 raw characters of whitespace/colon context, including newlines.
 An unterminated sensitive JSON string value is redacted through its raw
 line boundary.</p>
 <p><strong>Exports omit streaming fragment text, whatever its content,
-and keep complete messages.</strong> Every fragment payload string
-becomes <code>[stream fragment omitted]</code>. This includes Claude
-<code>content_block_delta</code> text, thinking, signature and
-input-JSON deltas, plus initial text/thinking/signature in
-<code>content_block_start</code>; Codex
+and keep complete messages.</strong> Each fragment payload subtree
+becomes the string <code>[stream fragment omitted]</code>, including all
+nested values and dynamic object keys. Claude
+<code>content_block_delta</code> replaces the entire <code>delta</code>
+object, and <code>content_block_start</code> replaces the entire initial
+<code>content_block</code>; Codex
 <code>response.output_text.delta</code>,
 <code>response.reasoning_text.delta</code>,
 <code>response.reasoning_summary_text.delta</code> and
-<code>response.function_call_arguments.delta</code>; and app-server
-<code>item/agentMessage/delta</code>,
+<code>response.function_call_arguments.delta</code> replace
+<code>delta</code>; app-server <code>item/agentMessage/delta</code>,
 <code>item/reasoning/textDelta</code>,
 <code>item/reasoning/summaryTextDelta</code> and
-<code>item/commandExecution/outputDelta</code>. Unknown delta-shaped
-records are treated conservatively as fragments, including payloads
-without usable stream IDs or with duplicate members. The JSON envelope
-remains valid for valid fragment records; other fields receive the
-normal raw/decoded-token scan. Complete assistant messages, final
+<code>item/commandExecution/outputDelta</code> replace
+<code>params.delta</code>. No metadata-like name inside a payload
+exempts content from omission. Unknown delta-shaped records treat every
+member value except the well-known envelope fields as payload, including
+payloads without usable stream IDs or with duplicate members. The
+envelope fields are <code>type</code>, <code>method</code>,
+<code>id</code>, <code>session_id</code>,
+<code>parent_tool_use_id</code>, <code>message_id</code>,
+<code>item_id</code>, <code>response_id</code>, <code>threadId</code>,
+<code>turnId</code>, <code>itemId</code>, <code>index</code>,
+<code>content_index</code>, <code>summary_index</code>,
+<code>output_index</code>, <code>contentIndex</code> and
+<code>summaryIndex</code>; Claude's <code>stream_event.event</code> and
+app-server <code>params</code> are traversed to classify their inner
+envelopes. The envelope's own values receive the normal
+raw/decoded-token scan, and valid fragment records keep valid JSON.
+Malformed delta-like records have no trustworthy envelope boundary and
+are omitted as a whole record. Complete assistant messages, final
 snapshots, done records, tool results and other records remain, scanned
 and redacted normally. Raw logs stay unchanged locally for anyone who
 needs the stream.</p>
@@ -4292,12 +4306,18 @@ run and Git worktrees. It writes separate redacted UTF-8 copies and a
 <code>REDACTION.txt</code> manifest with per-rule counts, original
 SHA-256 digests, sanitized source/exported names and omissions. Each
 exported file has <code>fragment_payloads_omitted</code>, counting
-replaced payload strings (zero for complete records); this discloses
-that the copy is incomplete by design. Export rule counts describe
-detections in the individual original records, before omission; export
-never assembles fragments. Use <code>scan</code> on originals for
-detections spanning fragments. Every output is scanned again; files that
-still match are omitted and export exits 2 after completing safe files.
+replaced payload subtrees (one per subtree regardless of its number of
+nested values or keys, one per malformed omitted record, zero for
+complete records); this discloses that the copy is incomplete by design.
+Export rule counts describe detections in the original file's
+raw/decoded views, before omission, including multiline private-key
+ranges crossing record boundaries. Detection spans and their original
+provenance remain binding: omission and redaction share the original
+coordinates, so omitting a private-key BEGIN or END fragment still
+removes the complete-record body. Export never assembles fragments; use
+<code>scan</code> on originals for detections requiring fragment
+concatenation. Every output is scanned again; files that still match are
+omitted and export exits 2 after completing safe files.
 Binary/nonregular files and the exact reserved manifest name are
 omitted. The manifest name is reserved before source names are
 allocated; casefold-equivalent names and other collisions receive
@@ -4319,12 +4339,14 @@ streams use response/item/content identifiers; app-server streams use
 thread/turn/item identifiers and content/summary indices. A stream's
 lifetime concatenation survives start/stop/done events. Its lifecycle
 segments are also scanned separately, so key reuse cannot hide a fresh
-credential behind unrelated earlier text. Exact source provenance
-deduplicates overlapping raw, decoded, lifetime and segment views of
-each occurrence; repeated occurrences still count separately. Complete
-snapshots are scanned individually. Unknown, malformed or
-duplicate-member envelopes receive the ordinary scan without
-assembly.</p>
+credential behind unrelated earlier text. Full private blocks subsume
+contained format/header detections across the combined lifetime and
+segment views before counting; exact caller-credential hits remain.
+Exact source provenance deduplicates overlapping raw, decoded, lifetime
+and segment views of each occurrence; repeated occurrences still count
+separately. Complete snapshots are scanned individually. Unknown,
+malformed or duplicate-member envelopes receive the ordinary scan
+without assembly.</p>
 <p>Assembly retains at most 16,777,216 characters across 262,144
 relevant records per file. Past either scan-only bound it counts one
 <code>stream-limit</code> note, scans retained lifetime/segment views
@@ -4337,12 +4359,13 @@ index, substring propagation, per-key fragment limit or fragment-limit
 file omission.</p>
 <p>Raw-visible matches become <code>[redacted:&lt;rule-id&gt;]</code>;
 decoded-only hits and complete private-key ranges normally become
-<code>[redacted-line:&lt;rule-id&gt;]</code>. Fragment envelopes instead
-replace the contributing string interiors to preserve valid JSON; a
-matched numeric metadata value becomes a quoted marker. Untouched text
-preserves whitespace, member order and duplicate members byte for byte.
-Bare hex/base64 strings, paths and the word token alone are not
-patterns; assignment references and placeholders are excluded. Other
+<code>[redacted-line:&lt;rule-id&gt;]</code>. Detections in retained
+fragment envelope fields replace the contributing string interiors to
+preserve valid JSON; a matched numeric metadata value becomes a quoted
+marker. Untouched text preserves whitespace, member order and duplicate
+members byte for byte. Bare hex/base64 strings, paths and the word token
+alone are not patterns; assignment references and placeholders
+(including the fixed fragment-omission marker) are excluded. Other
 encodings, secrets split across files and arbitrary private prose remain
 outside detection coverage, so review an export before sharing it.
 Publishing to Linear, GitHub and Telegram is outside these commands.</p>

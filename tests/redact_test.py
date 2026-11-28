@@ -367,9 +367,9 @@ class RedactTests(unittest.TestCase):
             record = json.loads(line)
             inner = record.get('event', record)
             if inner.get('type') == 'content_block_delta':
-                payloads.extend(v for k, v in inner['delta'].items() if k != 'type')
+                payloads.append(inner['delta'])
             elif inner.get('type') == 'content_block_start':
-                payloads.extend(v for k, v in inner['content_block'].items() if k != 'type')
+                payloads.append(inner['content_block'])
         self.assertTrue(payloads == ['[stream fragment omitted]'] * expected,
                          'fragment payloads retain recoverable secret characters')
 
@@ -533,7 +533,7 @@ class RedactTests(unittest.TestCase):
             self.assertNotIn(value, r.redact_stream(text)[0])
             # Disable only omission. The normal scanner cannot recognize this
             # harmless-looking partial, so the assertion must now fail.
-            with patch.object(r, '_omit_fragments', side_effect=lambda text: (text, 0)):
+            with patch.object(r, '_omit_fragments', return_value=[]):
                 self.assertIn(value, r.redact_stream(text)[0])
                 with self.assertRaises(AssertionError):
                     self.assertNotIn(value, r.redact_stream(text)[0])
@@ -566,9 +566,9 @@ class RedactTests(unittest.TestCase):
         parsed = [json.loads(line) for line in rows]
         self.assertEqual(parsed[0]['type'], 'stream_event')
         self.assertEqual(parsed[0]['audit'], '[redacted:github-token]')
-        self.assertEqual(parsed[0]['event']['delta']['text'], '[stream fragment omitted]')
-        self.assertEqual(rows[1].count('[stream fragment omitted]'), 2)
-        self.assertEqual(parsed[2]['payload']['chunk'], '[stream fragment omitted]')
+        self.assertEqual(parsed[0]['event']['delta'], '[stream fragment omitted]')
+        self.assertEqual(rows[1].count('[stream fragment omitted]'), 1)
+        self.assertEqual(parsed[2]['payload'], '[stream fragment omitted]')
         self.assertEqual(counts, {'github-token': 1})
         self.assertNotIn(token[7:14], output)
         self.assertNotIn(token[14:], output)
@@ -583,7 +583,7 @@ class RedactTests(unittest.TestCase):
         try: parsed = json.loads(output)
         except ValueError: self.fail('fragment metadata redaction broke JSON')
         self.assertEqual(parsed['audit'], '[redacted:bureau-own-secret]')
-        self.assertEqual(parsed['event']['delta']['thinking'], '[stream fragment omitted]')
+        self.assertEqual(parsed['event']['delta'], '[stream fragment omitted]')
         self.assertEqual(counts, {'bureau-own-secret': 1})
 
     def test_round_three_ambiguous_delta_envelopes(self):
@@ -609,6 +609,146 @@ class RedactTests(unittest.TestCase):
         rows = (self.root/'copy/REDACTION.txt').read_text().splitlines()[3:]
         self.assertEqual({row['file']: row.get('fragment_payloads_omitted') for row in map(json.loads, rows)},
                          {'two.jsonl': 2, 'one.jsonl': 1, 'complete.txt': 0})
+
+    def round_four_export(self, records, environment=None, escaped_delimiter=None):
+        # Exercise the actual CLI and manifest, using independent directories
+        # for each runtime-generated case. Never print the generated values.
+        case = self.root / str(len(list(self.root.iterdir())))
+        case.mkdir(); run = case/'run'; run.mkdir()
+        original = run/'stdout.jsonl'
+        text = '\n'.join(map(json.dumps, records)) + '\n'
+        if escaped_delimiter:
+            text = text.replace(escaped_delimiter, r'\u002d' + escaped_delimiter[1:])
+        before = text.encode()
+        original.write_bytes(before)
+        destination = case/'copy'
+        result = self.cli('export', run, destination, environ=environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = (destination/'stdout.jsonl').read_text()
+        manifest = (destination/'REDACTION.txt').read_text().splitlines()
+        entry = json.loads(manifest[3])
+        self.assertEqual(json.loads(manifest[1].split(': ', 1)[1]), entry['rules'])
+        self.assertEqual(entry['sha256'], hashlib.sha256(before).hexdigest())
+        self.assertEqual(original.read_bytes(), before)
+        self.assertEqual(self.cli('scan', destination, environ=environment).returncode, 0)
+        return output, entry
+
+    def check_round_four_private_delimiter(self, edge):
+        for encoded in (False, True):
+            with self.subTest(encoded=encoded):
+                body = [os.urandom(24).hex() for _ in range(3)]
+                begin, end = '-----BEGIN PRIVATE KEY-----', '-----END PRIVATE KEY-----'
+                records = [dict(type='result', text=part) for part in [begin, *body, end]]
+                index = 0 if edge == 'BEGIN' else -1
+                records[index] = self.claude_delta(begin if edge == 'BEGIN' else end)
+                # Force decoded delimiter provenance as well as raw spans.
+                part = (begin if edge == 'BEGIN' else end) if encoded else None
+                output, entry = self.round_four_export(records + self.unrelated_records(), escaped_delimiter=part)
+                self.assertTrue(all(part[i:i + 8] not in output for part in body
+                                    for i in range(0, len(part), 8)),
+                                'original private-key body survived fragment omission')
+                self.assertEqual(entry['rules'], {'private-key': 1})
+                self.assertEqual(entry['fragment_payloads_omitted'], 1)
+                self.assert_unrelated_retained(output)
+
+    def test_round_four_begin_in_fragment(self):
+        self.check_round_four_private_delimiter('BEGIN')
+
+    def test_round_four_end_in_fragment(self):
+        self.check_round_four_private_delimiter('END')
+
+    def check_round_four_payload(self, keys):
+        token = 'ghp_' + os.urandom(18).hex()
+        chunks = [token[i:i + 7] for i in range(0, len(token), 7)]
+        for kind in ('unknown', 'claude', 'response', 'app'):
+            with self.subTest(kind=kind):
+                records = []
+                for chunk in chunks:
+                    payload = {chunk: dict(id=chunk)} if keys else dict(id=chunk)
+                    if kind == 'unknown': record = dict(type='future.delta', payload=payload)
+                    elif kind == 'claude':
+                        record = self.claude_delta('')
+                        record['event']['delta'] = payload
+                    elif kind == 'response': record = dict(type='response.output_text.delta', delta=payload)
+                    else: record = dict(method='item/agentMessage/delta', params=dict(delta=payload))
+                    records.append(record)
+                records.append(dict(type='assistant', text=token))
+                output, entry = self.round_four_export(records)
+                self.assertTrue(all(chunk not in output for chunk in chunks),
+                                'payload values or object keys reconstruct the token')
+                self.assertEqual(entry['fragment_payloads_omitted'], len(chunks))
+                self.assertEqual(output.count('[stream fragment omitted]'), len(chunks))
+                self.assertEqual(entry['rules'], {'github-token': 1})
+                for line in output.splitlines(): json.loads(line)
+
+    def test_round_four_payload_ids(self):
+        self.check_round_four_payload(False)
+
+    def test_round_four_payload_object_keys(self):
+        self.check_round_four_payload(True)
+
+    def test_round_four_payload_boundary_and_envelope_scan(self):
+        token = 'ghp_' + os.urandom(18).hex()
+        chunk = 'probe-' + os.urandom(12).hex()
+        fields = {'type', 'method', 'id', 'session_id', 'parent_tool_use_id', 'message_id',
+                  'item_id', 'response_id', 'threadId', 'turnId', 'itemId', 'index',
+                  'content_index', 'summary_index', 'output_index', 'contentIndex', 'summaryIndex'}
+        # Keep the public field list explicit so additions require a conscious
+        # policy/test change. The same names INSIDE payload confer no exemption.
+        envelope = {field: token for field in fields - {'type', 'method'}}
+        payload = {field: [chunk, {chunk: dict(type='assistant', id=chunk)}] for field in fields}
+        records = [dict(type='future.delta', method='future', payload=payload, **envelope),
+                   dict(type='future.delta', extra=dict(id=chunk), other=[chunk],
+                        numeric=123, boolean=True, empty=None),
+                   dict(type='stream_event', event=dict(type='content_block_start', index=0,
+                        content_block=dict(type='text', id=chunk, **{chunk: chunk})))]
+        output, entry = self.round_four_export(records)
+        self.assertNotIn(chunk, output)
+        self.assertNotIn(token, output)
+        self.assertEqual(entry['fragment_payloads_omitted'], 7)
+        self.assertEqual(entry['rules'], {'github-token': len(envelope)})
+        parsed = list(map(json.loads, output.splitlines()))
+        for field in envelope: self.assertEqual(parsed[0][field], '[redacted:github-token]')
+        self.assertEqual(parsed[0]['type'], 'future.delta')
+        self.assertEqual(parsed[0]['method'], 'future')
+        self.assertEqual(parsed[0]['payload'], '[stream fragment omitted]')
+        self.assertEqual(parsed[2]['event']['index'], 0)
+        self.assertEqual(parsed[2]['event']['content_block'], '[stream fragment omitted]')
+        self.assertEqual(r.FRAGMENT_ENVELOPE_FIELDS, fields)
+
+    def test_round_four_malformed_payload_keys(self):
+        chunk = 'probe-' + os.urandom(12).hex()
+        text = '{"type":"future.delta","payload":{' + json.dumps(chunk) + ': [null, true, 1]\r\n'
+        with patch.dict(os.environ, ENV, clear=True):
+            output, counts = r.redact_stream(text)
+            self.assertNotIn(chunk, output)
+            self.assertEqual(output, json.dumps('[stream fragment omitted]') + '\r\n')
+            self.assertEqual(counts, {})
+            self.assertEqual(len(r._omit_fragments(text)), 1)
+            self.assertEqual(r.scan_counts(output), {})
+
+    def test_round_four_private_lifecycle_subsumption(self):
+        body = os.urandom(24).hex()
+        records = [self.claude_delta('-----BEGIN PRIVATE KEY-----\n'),
+                   dict(type='stream_event', session_id='fixture-session',
+                        event=dict(type='content_block_stop', index=0)),
+                   self.claude_delta(body + '\n-----END PRIVATE KEY-----')]
+        # An exact caller credential inside a private block must still count.
+        for own in (False, True):
+            for copies in (1, 2):
+                environment = {**ENV, **({'GH_TOKEN': body} if own else {})}
+                expected = {'private-key': copies, **({'bureau-own-secret': copies} if own else {})}
+                with self.subTest(own=own, copies=copies), patch.dict(os.environ, environment, clear=True):
+                    text = '\n'.join(map(json.dumps, records * copies))
+                    self.assertEqual(r.scan_counts(text), expected)
+                    path = self.root/'split.jsonl'; path.write_text(text)
+                    result = self.cli('scan', path, environ=environment)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)['rules'], expected)
+                    self.assertEqual('should be rotated' in result.stderr, own)
+                    # An unrelated incomplete key must retain its header count.
+                    extra = json.dumps(self.claude_delta('-----BEGIN PRIVATE KEY-----', index=1))
+                    self.assertEqual(r.scan_counts(text + '\n' + extra), {**expected, 'private-key-header': 1})
 
     def test_round_one_nested_json(self):
         token = 'ghp_' + 'Test42' * 6
