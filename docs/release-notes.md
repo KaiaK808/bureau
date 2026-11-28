@@ -1,6 +1,6 @@
 # Bureau v3.10.0 — Merge charter, inherited-profile doctor and commit secret scan
 
-**Release preparation · planned 2026-11-28 · source tag `v3.10.0` once published.** v3.10.0 is a minor release on [v3.9.2](release-notes-v3.9.2.md). Tagging and publication remain separate maintainer operations; this document does not announce a published release.
+**Published release · 2026-11-28 · source tag `v3.10.0`.** The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0), "Bureau v3.10.0 — Merge charter, inherited-profile doctor and commit secret scan", is published as latest on 2026-11-28. Annotated tag `v3.10.0` (tag object `2f67b67`) points at merge commit `d110d8b` of [#184](https://github.com/KaiaK808/bureau/pull/184), merged on 2026-11-28. v3.10.0 is a minor release on [v3.9.2](release-notes-v3.9.2.md).
 
 The release includes [#170](https://github.com/KaiaK808/bureau/pull/170), [#171](https://github.com/KaiaK808/bureau/pull/171), [#175](https://github.com/KaiaK808/bureau/pull/175), [#174](https://github.com/KaiaK808/bureau/pull/174), [#173](https://github.com/KaiaK808/bureau/pull/173), [#176](https://github.com/KaiaK808/bureau/pull/176), [#177](https://github.com/KaiaK808/bureau/pull/177), [#179](https://github.com/KaiaK808/bureau/pull/179), [#178](https://github.com/KaiaK808/bureau/pull/178), [#181](https://github.com/KaiaK808/bureau/pull/181), [#180](https://github.com/KaiaK808/bureau/pull/180), [#182](https://github.com/KaiaK808/bureau/pull/182), [#183](https://github.com/KaiaK808/bureau/pull/183) and [#185](https://github.com/KaiaK808/bureau/pull/185) in first-parent merge order. All content changes are merged. The [changelog](../CHANGELOG.md#3100---2026-11-28) collects all 12 release fragments; #182 changes only a test timing row and #185 only a test source list, so neither has a fragment.
 
@@ -86,7 +86,7 @@ The configuration schema versions and v3 exit vocabulary remain. New charter pat
 
 ## Upgrade an existing installation
 
-**From v3.9.2, once v3.10.0 is published.** Follow [Upgrade from v3.9.2](migration.md#upgrade-from-v392) for runnable source selection, drain/backup, default-branch publisher policy, complete scripts preview/apply, optional profile setup, optional charter enrollment, history repair, diagnostics and restart/dispatch recipes. Compare installed drift before resync; install the charter/environment helpers and secret helper/review parser together. No interfaces, CI or workflows resync is required by this release. `--update` remains configuration-only.
+**From v3.9.2.** Follow [Upgrade from v3.9.2](migration.md#upgrade-from-v392) for runnable source selection, drain/backup, default-branch publisher policy, complete scripts preview/apply, optional profile setup, optional charter enrollment, history repair, diagnostics and restart/dispatch recipes. Compare installed drift before resync; install the charter/environment helpers and secret helper/review parser together. No interfaces, CI or workflows resync is required by this release. `--update` remains configuration-only.
 
 Charter enrollment stays opt-in and requires a maintainer command; an enabled declaration alone is insufficient. Unenrolled merge runs still perform the one local Git read. The committed-secret floor and auto-memory guard apply without opt-in once the new scripts run. The test wrapper remains dormant. The offline acceptance tool is optional; the security/reporting and prior publication documentation need only the source update. Local suite wrapper adoption is a separate maintainer operation, with no hosted-CI or installed-runtime change.
 
@@ -121,24 +121,24 @@ The merged content baseline is main `651cbe3`. Changes follow first-parent merge
 
 The fragments record focused offline parser, schema, mocked-object, fake-provider and private-fixture checks at their individual revisions. Publisher changes include adversarial and mutation controls. Dispatcher settlement has maintainer-run isolated shutdown cases and an observed failure against the previous runtime. Process-control changes record two individual runtime tests, one requiring unrestricted process inspection, plus a scratch-only negative control; added bounds and failure regressions were not run under that change's execution limit. Security reporting records its documentation check under the shared slot.
 
-Those records do not qualify this combined release. Charter real-Git layouts and merge-route fixtures, secret real-Git and shell/pipeline regressions, wrapper platform/live-slot integration, real operator profiles and provider behavior, host-load behavior and full suites remain maintainer checks as detailed in the [fragment validation](../CHANGELOG.md#3100---2026-11-28). Historical fragment statements about checks not run describe those change revisions. No release suite, live provider or adopting-installation validation is claimed here.
+Historical fragment statements about checks not run describe those change revisions; see the [fragment validation](../CHANGELOG.md#3100---2026-11-28). The combined release gate suites are recorded below. Wrapper platform/live-slot integration, real operator profiles and provider behavior, live services and adopting-installation qualification remain separate checks.
 
-The release branch's own validation remains to be run by the maintainer:
+The maintainer-supplied release review, both gate suites, release CI and final candidate/tag tree comparisons are recorded below. The release PR changed documentation only. No manual live injection sample was run for v3.10.0, and adopter qualification remains pending.
 
 | Release check | Result / reference |
 |---|---|
-| Independent release review rounds | TBD |
-| macOS gate suite and tested ref | TBD |
-| Remote gate suite and tested ref | TBD |
-| Release PR CI jobs, runs and results | TBD |
-| Release-branch and main push CI jobs, runs and results | TBD |
-| Tag CI jobs, run and result | TBD |
-| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
-| Tag object and merge commit | TBD |
-| Publication date | TBD |
-| Manual live injection sample and adopter qualification | TBD |
+| Independent release review rounds | Codex, read-only, six rounds on the release PR. Round 1 (full diff) found two P1 (#182 missing from the changelog; no runnable policy publication recipe), one P2 (acceptance-validator paths) and one P3 (changelog paragraph split), fixed in `8ee0be8`. Round 2 (full diff) confirmed the round 1 fixes and found two P1 (local publisher configuration before doctor; no executable suite receipt check) and one P2 (charter scope contradiction), fixed in `4f437b0`. Round 3 (full diff) confirmed the round 2 fixes and found one P2 (a null or false `proposal_ids` passed the receipt verifier), fixed in `4aff61c`. Round 4 (fix diff only) approved with no findings. After #185 merged, the four release commits were rebased onto `651cbe3` unchanged and `6ee4420` added #185. Round 5 (fix diff `4aff61c..6ee4420`) confirmed the rebase was unchanged and found one P2 (the content baseline still named `6c806cc`) and one P3 (PR count 13 instead of 14), fixed in `d300140`. Round 6 (fix diff `6ee4420..d300140`) approved `d300140` with no findings and file and line evidence. The last release commit `9f38bd1` only changes the release date to 2026-11-28 and had no review round. An approval without evidence is not counted as a check. |
+| macOS gate suite and tested ref | Exactly `d300140`, two shards: 209 of 209 (104 and 105) on the first pass, no reruns (2026-11-28). |
+| Remote gate suite and tested ref | `openclaw-01`, exactly `6ee4420`, two shards: 209 of 209 (105 and 104) on the first pass, no reruns (2026-11-28). `python3 scripts/release_verify.py 6ee4420 d300140` passed: `templates/`, `tests/` and `scripts/` are tree-identical to the macOS tested head. |
+| Release PR CI jobs, runs and results | [#184](https://github.com/KaiaK808/bureau/pull/184) at `9f38bd1`: pull-request [run 46141604584](https://github.com/KaiaK808/bureau/actions/runs/46141604584), all jobs passed on the first attempt. Earlier release head `d300140`: pull-request [run 46122432479](https://github.com/KaiaK808/bureau/actions/runs/46122432479), passed. |
+| Release-branch and main push CI jobs, runs and results | Release-branch push at `9f38bd1`: [run 46141600783](https://github.com/KaiaK808/bureau/actions/runs/46141600783), all jobs passed on the first attempt. Earlier release head `d300140`: release-branch push [run 46122427697](https://github.com/KaiaK808/bureau/actions/runs/46122427697), where macOS full shard 7/7 failed on the first attempt only on an artifact upload network error (`ENOTFOUND`) after its tests passed and passed on a rerun of that job. Main push on merge commit `d110d8b`: [run 46151036990](https://github.com/KaiaK808/bureau/actions/runs/46151036990), all 12 jobs passed on the first attempt. |
+| Tag CI jobs, run and result | Tag `v3.10.0`: [run 46151053451](https://github.com/KaiaK808/bureau/actions/runs/46151053451), all 12 jobs passed on the first attempt. |
+| Final candidate/tag tested-tree comparison (`release_verify`) | `python3 scripts/release_verify.py d300140 v3.10.0` passed, and `python3 scripts/release_verify.py 6ee4420 v3.10.0` passed: `templates/`, `tests/` and `scripts/` are tree-identical between both tested heads and the tag. The final release PR head `9f38bd1` and the tag's commit `d110d8b` have the identical tree (`687b6855f771`). |
+| Tag object and merge commit | Annotated tag `v3.10.0`, tag object `2f67b67`, on merge commit `d110d8b` of [#184](https://github.com/KaiaK808/bureau/pull/184), merged 2026-11-28. |
+| Publication date | [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0), "Bureau v3.10.0 — Merge charter, inherited-profile doctor and commit secret scan", published 2026-11-28 and marked latest. |
+| Manual live injection sample and adopter qualification | Manual live injection sample: not run for v3.10.0. Adopter qualification: none recorded yet; adopting installations resync later, each on a separate maintainer decision. |
 
-Before publication, record exact refs and results and run [release tree verification](releases.md#verify-the-tested-release-trees). The manual live injection sample remains a separate checklist item. This release preparation changes documentation only; templates, tests and scripts must remain identical to `651cbe3`.
+See [release tree verification](releases.md#verify-the-tested-release-trees) for the comparison procedure. The manual live injection sample remains a separate release-checklist item.
 
 ## Known limitations
 
