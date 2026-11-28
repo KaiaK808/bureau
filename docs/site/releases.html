@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="669b62cedaa8e2b1bde8778dfc6f7f56b3ca85a6548fdde243cae2e88f14e7ca">
+<meta name="bureau-source-sha256" content="5f2cb68148909e42773e1c23c9d66cdfed57e80dd84eb7125cc858db31534452">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1269,8 +1269,11 @@ publication is ready.</li>
 then wait for that exact commit's checks. Record the release branch's
 own full local suite and full macOS CI results with their tested refs.
 Run <a href="#verify-the-tested-release-trees">release tree
-verification</a> against the final candidate and again against the tag.
-The release tag must include its own notes.</li>
+verification</a> and the required <a
+href="#pre-flight-the-published-text">published-text pre-flight</a>
+against the final candidate before asking the maintainer to authorize a
+tag; repeat both against the tag. The release tag must include its own
+notes.</li>
 <li>Publish an annotated (or signed, when configured) tag on the
 verified commit and a GitHub Release with the same version. Push only
 that exact tag, never all local tags. Mark a candidate as a prerelease;
@@ -1320,23 +1323,112 @@ temporary-repository regression test. It covers identical trees, a
 changed template, documentation-only edits, script/test changes,
 additions/deletions/modes, the two exclusions and invalid refs. Fixtures
 disable automatic Git maintenance and are removed after the test.</p>
+<h2 id="pre-flight-the-published-text">Pre-flight the published
+text</h2>
+<p>Before the tag authorization question, run the stdlib-only, offline
+check on the exact release candidate from the Bureau source checkout.
+Repeat it against the annotated or signed tag before publication:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${BUREAU_RELEASE_REF</span><span class="op">:?</span>Set the final release candidate commit or tag<span class="va">}</span><span class="st">&quot;</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/release_preflight.py <span class="at">--ref</span> <span class="st">&quot;</span><span class="va">$BUREAU_RELEASE_REF</span><span class="st">&quot;</span></span></code></pre></div>
+<p>For private terms, add
+<code>--private-terms "$BUREAU_PRIVATE_TERMS"</code>, with that variable
+pointing to a local UTF-8 file outside every repository tree. Each
+nonblank line is <code>name:&lt;full name&gt;</code>,
+<code>host:&lt;hostname&gt;</code>,
+<code>key:&lt;ticket prefix without hyphen&gt;</code> or
+<code>dir:&lt;private directory name without separators&gt;</code>;
+lines beginning with <code>#</code> are comments. Names are configured
+only here, never in a committed list. Terms match case-insensitively on
+word boundaries; a configured directory matches the first component
+after <code>~/</code>. The file and its contents are never printed,
+except for a non-secret term found in scanned text. Without the option,
+one note says private terms were not configured, and only generic rules
+run. A generic pass cannot establish that configured private terms are
+absent.</p>
+<p>The shared matcher detects ticket keys (<code>ticket-key</code>),
+user home paths and configured private tilde directories
+(<code>local-path</code>), tailnet and private hostname suffixes or
+configured hosts (<code>private-hostname</code>), configured names
+(<code>personal-name</code>), and every secret rule ID from
+<code>templates/scripts/bureau-secrets.py</code>. Home username
+placeholders <code>you</code>, <code>me</code>, <code>user</code>,
+<code>example</code>, <code>&lt;name&gt;</code> and <code>$USER</code>
+are allowed, case-insensitively: these are conventional anonymous
+documentation identities, and the exemption applies only to that
+username component. Arbitrary usernames remain findings. Loopback
+addresses and documentation IP ranges remain allowed. Secret findings
+print only file, line and rule ID; other findings add the matched text,
+with overlapping secrets masked.</p>
+<p>Generic <code>.local</code>, <code>.internal</code>,
+<code>.lan</code> and <code>.home.arpa</code> matches require host
+context: immediately preceding <code>//</code>, <code>@</code> or
+<code>ssh</code> followed by whitespace, an immediately following
+numeric port, or a hostname label containing a hyphen or digit. This
+avoids treating ordinary code attributes such as
+<code>args.local</code>, <code>self.local</code> and
+<code>x.internal</code> as hosts. Bare all-letter hosts without that
+context are not detected by these generic suffix rules; configure them
+explicitly when needed. <code>*.ts.net</code> and explicitly configured
+hosts remain strict, without a context requirement.</p>
+<p>With <code>--ref</code>, the scanner resolves a commit or tag and
+reads every tracked text blob in the entire tree with
+<code>git ls-tree -r -z</code> and <code>git cat-file --batch</code>,
+without checking out, diff drivers, textconv or network access. There is
+no directory, extension or root-file allowlist: <code>scripts/</code>,
+<code>.github/</code>, <code>SKILL.md</code>, <code>NOTICE</code>,
+<code>.env.example</code>, <code>docs/site/</code> and all other tracked
+text are included. Omitting <code>--ref</code> scans tracked files plus
+non-ignored untracked working files, including tracked files that now
+match ignore rules; tracked deletions are absent. Under
+<code>tests/</code>, all rules, including secrets, apply only to lines
+whose first non-whitespace character is <code>#</code>. Test bodies
+intentionally hold synthetic private values and secret fixtures; real
+secrets in those bodies will also escape this check. Inline comments and
+other comment syntaxes in tests are not scanned. Symlink targets are
+scanned as link text, without following them; submodule contents are
+outside the parent tree. Files with NUL in the first 8 KiB are skipped
+and counted; text files over 1 MiB are scanned in full and counted. This
+is a whole-tree text check with the stated test-line restriction, not a
+history or binary audit or a credential validity check.</p>
+<p>Exit 1 holds the release candidate for findings; remove a real leak,
+correct a false-positive rule, or review a narrowly scoped exception as
+a last resort before rerunning. Exit 2 means usage, Git or input failure
+and also blocks publication; no traceback or private error detail is
+printed. Exit 0 means clean within the stated scope and configured
+rules. Rules and <code>scripts/release-preflight-exceptions.json</code>
+come from the executing source checkout, while <code>--ref</code>
+supplies scanned content only. The exception file is currently empty
+(<code>[]</code>); the hostname context rule removes the need for the
+former attribute-access exception. Any future entry must bind path,
+rule, matched text and complete stripped source line with a reason. It
+grants no whole-file bypass. The pre-flight script and exception policy
+remain part of <code>scripts/</code> in the release verifier's tree
+comparison; its two existing exclusions are unchanged.</p>
+<p>Run <code>bash tests/test_no_internal_refs.sh</code> for the matcher
+self-check, whole-tree working/release inventories, every rule's
+test-comment restriction, hostname context and strict-host checks,
+external private-term checks, shared secret-table checks, immutable
+commit and annotated-tag fixtures, binary and large-text behavior,
+invalid inputs and a secret-disabled negative control. Scratch
+repositories disable automatic maintenance and are removed afterwards.
+The same test runs the shared check on the working tree in CI.</p>
 <h2 id="release-note-outline">Release-note outline</h2>
-<div class="sourceCode" id="cb3"><pre
-class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">## What changed</span></span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>User-visible additions and fixes, with PR links.</span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="fu">## Upgrade from the previous release / legacy untagged install</span></span>
-<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Update the source skill to this tag, refresh skill discovery, then run the stated resync scopes in each adopting repo.</span>
-<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Required dependencies/configuration changes; conflict resolution and backup instructions.</span>
-<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Changes that are optional, and defaults that affect dispatch or merging.</span>
-<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a><span class="fu">## Compatibility and rollback</span></span>
-<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Supported platforms/providers; legacy configuration behavior.</span>
-<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>How to preserve/restore customizations and unfinished work; external effects that rollback cannot undo.</span>
-<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a><span class="fu">## Validation and known limitations</span></span>
-<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Exact checks and live scenarios exercised on the release commit.</span>
-<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Remaining limitations and links to the acceptance record or follow-up issues.</span></code></pre></div>
+<div class="sourceCode" id="cb4"><pre
+class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">## What changed</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>User-visible additions and fixes, with PR links.</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="fu">## Upgrade from the previous release / legacy untagged install</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Update the source skill to this tag, refresh skill discovery, then run the stated resync scopes in each adopting repo.</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Required dependencies/configuration changes; conflict resolution and backup instructions.</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Changes that are optional, and defaults that affect dispatch or merging.</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a><span class="fu">## Compatibility and rollback</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Supported platforms/providers; legacy configuration behavior.</span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>How to preserve/restore customizations and unfinished work; external effects that rollback cannot undo.</span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a><span class="fu">## Validation and known limitations</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Exact checks and live scenarios exercised on the release commit.</span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a><span class="ss">- </span>Remaining limitations and links to the acceptance record or follow-up issues.</span></code></pre></div>
 <p>Bug reports should include the installed source tag/commit (or
 explicitly say unknown for a legacy copy), selected provider/CLI version
 and relevant doctor output with credentials removed. A config schema
