@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 "${PYTHON:-python3}" -B - "$ROOT" "$@" <<'PY'
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from unittest import mock
 
 ROOT = Path(sys.argv.pop(1)).resolve()
@@ -43,9 +45,9 @@ class PreflightTests(unittest.TestCase):
         self.git('init', '--template=', '-q', str(self.repo), outside=True)
         self.matcher = preflight.Matcher(EMPTY, SECRETS)
 
-    def git(self, *args, outside=False):
+    def git(self, *args, outside=False, data=None):
         command = ['git'] if outside else ['git', '-C', str(self.repo)]
-        return subprocess.run(command+list(args), check=True, capture_output=True, text=True,
+        return subprocess.run(command+list(args), input=data, check=True, capture_output=True, text=True,
                               env=self.env, timeout=10).stdout.strip()
 
     def write(self, name, data):
@@ -378,6 +380,54 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(expected, [i for i, line in enumerate(lines, 1)
                                         if self.matcher.matches(line, comments)])
 
+    def test_literal_underscores_in_references_in_both_modes(self):
+        terms = self.scratch/'private-terms.txt'
+        terms.write_text('dir:_private\nname:_Jane Example_\nhost:_fixture.example.invalid\n')
+        matcher = preflight.Matcher(preflight.private_terms(terms, self.repo), SECRETS)
+        samples = []
+        for prefix, separator in (('/Users/', '/'), ('/home/', '/'),
+                                  ('C:'+chr(92)+'Users'+chr(92), chr(92))):
+            for user in ('_privatefixture', 'privatefixture_', '_private_fixture_'):
+                samples.append(('local-path', prefix+user+separator+'project'))
+        samples += [('local-path', '~/_private'), ('local-path', '~/_private/draft'),
+                    ('personal-name', '_Jane Example_'),
+                    ('private-hostname', '_fixture.example.invalid')]
+        lines = []
+        for rule, value in samples:
+            for mark in ('', '_', '*', '__', '**'):
+                line = mark+value+mark
+                with self.subTest(line=line):
+                    self.assertIn((rule, value), matcher.matches(line))
+                lines.append(line)
+        self.write('docs/underscores.md', '\n'.join(lines))
+        for args in ((), ('--ref', self.commit())):
+            output = self.scan(1, '--private-terms', str(terms), *args)
+            for number, line in enumerate(lines, 1):
+                self.assertIn('docs/underscores.md:'+str(number)+': ', output, line)
+        for value in ('prefix_'+KEY+str(1234), KEY+str(1234)+'_suffix',
+                      'prefix__'+KEY+str(1234)+'__suffix', '~/ordinary/_private/draft'):
+            self.assertEqual([], matcher.matches(value))
+
+    def test_working_inventory_skips_embedded_checkout_directory(self):
+        self.write('clean.txt', 'clean\n')
+        nested = self.repo/'nested'
+        self.git('init', '--template=', '-q', str(nested), outside=True)
+        (nested/'private.txt').write_text(TOKEN+'\n'+KEY+str(1234))
+        inventory = self.git('ls-files', '--cached', '--others', '--exclude-standard', '-z')
+        self.assertIn('nested/\0', inventory)
+        output = self.scan()
+        self.assertIn('1 text files', output)
+        self.assertNotIn('nested/', output)
+        # Even a stale directory record must not follow a replacement symlink.
+        shutil.rmtree(nested)
+        outside = self.scratch/'outside'
+        outside.mkdir()
+        (outside/'private.txt').write_text(TOKEN)
+        nested.symlink_to(outside, target_is_directory=True)
+        with mock.patch.object(preflight, 'git', return_value=b'nested/\0'), \
+                mock.patch.object(os, 'stat', side_effect=AssertionError('directory record was inspected')):
+            self.assertEqual([], list(preflight.working_files(self.repo)))
+
     def test_replaced_symlink_ancestor_is_only_link_text(self):
         self.write('d/file', 'clean')
         self.write('d/other', 'clean')
@@ -509,9 +559,23 @@ class PreflightTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     list(preflight.release_files(self.repo, ref))
 
+    def test_corrupt_loose_object_size_is_generic_error(self):
+        # Git's actual pipe/BufferedReader is essential: BytesIO accepts huge
+        # read sizes which raise OverflowError on the real buffered reader.
+        for size in (sys.maxsize, sys.maxsize+1):
+            raw = b'blob '+str(size).encode()+b'\0x'
+            oid = hashlib.sha1(raw).hexdigest()
+            path = self.repo/'.git/objects'/oid[:2]/oid[2:]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(zlib.compress(raw))
+            tree = self.git('mktree', '--missing', data='100644 blob '+oid+'\tcorrupt.txt\n')
+            ref = self.git('commit-tree', tree, data='fixture\n')
+            with self.subTest(size=size):
+                self.assertEqual(preflight.ERROR+'\n', self.scan(2, '--ref', ref))
+
     def test_many_paths_request_one_blob_with_bounded_reads(self):
         oid = b'a'*40
-        count, data = 10000, b'x'*(1024*1024)
+        count, data = 10000, b'x'*(2*1024*1024+7)
         inventory = b''.join(b'100644 blob '+oid+b'\tdocs/'+str(i).encode()+b'\0'
                              for i in range(count))
         inventory += b'160000 commit '+b'b'*40+b'\tsubmodule\0'
@@ -520,7 +584,7 @@ class PreflightTests(unittest.TestCase):
         class BoundedStream(io.BytesIO):
             def read(self, size=-1):
                 case.assertGreaterEqual(size, 0, 'unbounded response read')
-                case.assertLessEqual(size, len(data))
+                case.assertLessEqual(size, 1024*1024)
                 reads.append(size)
                 return super().read(size)
         process = mock.MagicMock()
@@ -532,7 +596,7 @@ class PreflightTests(unittest.TestCase):
                 mock.patch.object(subprocess, 'Popen', return_value=process):
             files = list(preflight.release_files(self.repo, 'fixture'))
         self.assertEqual([oid+b'\n'], requests)
-        self.assertEqual([len(data), 1, 1], reads)
+        self.assertEqual([1024*1024, 1024*1024, 7, 1, 1], reads)
         self.assertEqual(1, len(files))
         self.assertEqual(count, len(files[0][0]))
         self.assertEqual(data, files[0][1])

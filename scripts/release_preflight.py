@@ -14,17 +14,28 @@ import sys
 sys.dont_write_bytecode = True
 SOURCE = Path(__file__).resolve().parents[1]
 PLACEHOLDERS = frozenset(('you', 'me', 'user', 'example', '<name>', '$user'))
-HOME = re.compile(r'''(?<!\w)(?:/(?:Users|home)/(?P<unix><name>|[^/\s'"`<>()\[\]{},;:]+?)|[A-Z]:\\Users\\(?P<windows><name>|[^\\\s'"`<>()\[\]{},;:]+?))(?:[/\\][^\s'"`<>]*|(?=$|[\s'"`<>()\[\]{},;:]))''', re.I)
-HOST = re.compile(r'(?<![\w.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:ts\.net|local|internal|lan|home\.arpa)(?![\w-]|\.[\w-])', re.I)
-EMPHASIS = re.compile(r'(?<!\w)[_*]+|[_*]+(?!\w)')
+MAX_BLOB_BYTES = 256 * 1024 * 1024
+BLOB_CHUNK_BYTES = 1024 * 1024
 ERROR = 'Pre-flight error: invalid usage, ref, Git/input failure, private terms location/format, or secret rules unavailable.'
+
+
+def reference_pattern(body, left=r'\w', right=r'\w'):
+    # Only paired outer wrappers are formatting. Match the original line so
+    # underscores inside a path or configured value retain their literal meaning.
+    return re.compile(r'(?<!'+left+r')(?P<mark>[_*]+)?(?P<reference>'+body
+                      +r')(?(mark)(?P=mark))(?!'+right+r')', re.I)
+
+
+HOME = reference_pattern(r'''(?:/(?:Users|home)/(?P<unix><name>|[^/\s'"`<>()\[\]{},;:]+?)|[A-Z]:\\Users\\(?P<windows><name>|[^\\\s'"`<>()\[\]{},;:]+?))(?:[/\\][^\s'"`<>]*|(?=$|[\s'"`<>()\[\]{},;:]|(?P=mark)(?![\w/\\])))''', right=r'[\w/\\]')
+HOST = reference_pattern(r'(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:ts\.net|local|internal|lan|home\.arpa)',
+                         left=r'[\w.-]', right=r'[\w-]|\.[\w-]')
 
 
 def host_context(line, match):
     # Plain dotted identifiers are common code attributes. Generic private
     # suffixes need host evidence; tailnet and explicitly configured hosts do not.
-    return (match.group().lower().endswith('.ts.net')
-            or re.search(r'[-0-9]', match.group()) is not None
+    return (match['reference'].lower().endswith('.ts.net')
+            or re.search(r'[-0-9]', match['reference']) is not None
             or re.search(r'(?://|@|\bssh\s+)$', line[:match.start()], re.I) is not None
             or re.match(r':[0-9]+', line[match.end():]) is not None)
 
@@ -50,10 +61,6 @@ def git_env():
 def git(repo, *args, data=None):
     return subprocess.run(['git', '-C', str(repo), *args], input=data, capture_output=True,
                           check=True, timeout=60, env=git_env()).stdout
-
-
-def bounded(value):
-    return r'(?<!\w)' + re.escape(value) + r'(?!\w)'
 
 
 def private_terms(filename, repo):
@@ -93,25 +100,25 @@ class Matcher:
     def __init__(self, terms, secrets):
         self.secrets = secrets
         prefixes = ['EXP'] + terms['key']
-        self.keys = re.compile(r'(?<!\w)(?:' + '|'.join(re.escape(p) for p in prefixes) + r')-[0-9]+(?!\w)', re.I)
-        self.configured = [(rule, re.compile(bounded(value), re.I))
+        self.keys = reference_pattern(r'(?:' + '|'.join(re.escape(p) for p in prefixes) + r')-[0-9]+')
+        self.configured = [(rule, reference_pattern(re.escape(value)))
                            for kind, rule in (('name', 'personal-name'), ('host', 'private-hostname'))
                            for value in terms[kind]]
-        self.directories = [re.compile(r'(?<![\w/~])~/' + re.escape(value) + r'''(?=$|[/\\\s'"`<>)\],;:])''', re.I)
+        self.directories = [reference_pattern(r'~/' + re.escape(value)
+                                             + r'''(?:[/\\][^\s'"`<>]*|(?=$|[\s'"`<>)\],;:]|(?P=mark)(?!\w)))''',
+                                             left=r'[\w/~]')
                             for value in terms['dir']]
 
     def spans(self, line, comments_only=False):
         if comments_only and not line.lstrip().startswith('#'):
             return []
-        # Replace emphasis with equal-length spaces, retaining source positions.
-        text = EMPHASIS.sub(lambda m: ' ' * len(m.group()), line)
-        found = [('ticket-key', m.start(), m.end()) for m in self.keys.finditer(text)]
-        found.extend(('local-path', m.start(), m.end()) for m in HOME.finditer(text)
+        found = [('ticket-key', *m.span('reference')) for m in self.keys.finditer(line)]
+        found.extend(('local-path', *m.span('reference')) for m in HOME.finditer(line)
                      if (m['unix'] or m['windows']).casefold() not in PLACEHOLDERS)
-        found.extend(('private-hostname', m.start(), m.end()) for m in HOST.finditer(text)
-                     if host_context(text, m))
-        found.extend((rule, m.start(), m.end()) for rule, pattern in self.configured for m in pattern.finditer(text))
-        found.extend(('local-path', m.start(), m.end()) for pattern in self.directories for m in pattern.finditer(text))
+        found.extend(('private-hostname', *m.span('reference')) for m in HOST.finditer(line)
+                     if host_context(line, m))
+        found.extend((rule, *m.span('reference')) for rule, pattern in self.configured for m in pattern.finditer(line))
+        found.extend(('local-path', *m.span('reference')) for pattern in self.directories for m in pattern.finditer(line))
         found.extend((rule, None, None) for rule in self.secrets.rule_ids(line))
         return list(dict.fromkeys(found))
 
@@ -128,9 +135,12 @@ def working_files(repo):
     root_fd = os.open(repo, flags)
     try:
         for raw in sorted(set(inventory.split(b'\0')) - {b''}):
-            parts = os.fsdecode(raw).split('/')
+            directory_record = raw.endswith(b'/')
+            parts = os.fsdecode(raw[:-1] if directory_record else raw).split('/')
             if any(part in ('', '.', '..') for part in parts):
                 raise ValueError('invalid Git path')
+            if directory_record:
+                continue  # Untracked embedded checkout: not text; never open it.
             directory = os.dup(root_fd)
             try:
                 for index, part in enumerate(parts):
@@ -188,11 +198,17 @@ def release_files(repo, ref):
                 if not match or match[1] != oid:
                     raise ValueError('invalid Git object response')
                 length = int(match[2])
-                if length > sys.maxsize:
+                if length > MAX_BLOB_BYTES:
                     raise ValueError('invalid Git object size')
-                data = process.stdout.read(length)
-                if len(data) != length or process.stdout.read(1) != b'\n':
+                data = bytearray()
+                while len(data) < length:
+                    chunk = process.stdout.read(min(BLOB_CHUNK_BYTES, length-len(data)))
+                    if not chunk:
+                        raise ValueError('incomplete Git object response')
+                    data.extend(chunk)
+                if process.stdout.read(1) != b'\n':
                     raise ValueError('incomplete Git object response')
+                data = bytes(data)
                 yield names, data
             process.stdin.close()
             if process.stdout.read(1):
@@ -287,7 +303,7 @@ def main(argv=None):
         # Mask every field, including static notes and counts, with the complete set.
         print(secrets.mask_metadata('\n'.join(output), values))
         return 1 if findings else 0
-    except (OSError, UnicodeError, ValueError, RuntimeError, subprocess.SubprocessError, ImportError,
+    except (OSError, UnicodeError, ValueError, OverflowError, MemoryError, RuntimeError, subprocess.SubprocessError, ImportError,
             AttributeError, SyntaxError, KeyError, TypeError):
         print(ERROR, file=sys.stderr)
         return 2

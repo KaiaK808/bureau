@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="ca4b75df8c06bb4006e85b3160ba9693bfff5608af9be562294136b525a0a7b7">
+<meta name="bureau-source-sha256" content="4479e8323f0dfa51c15a81b529849af4ca44e270550d7efece4f7e7a506dd116">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1362,14 +1362,17 @@ are allowed, case-insensitively: these are conventional anonymous
 documentation identities, and the exemption applies only to that
 username component. Arbitrary usernames remain findings. Loopback
 addresses and documentation IP ranges remain allowed. Bare home paths
-ending at the username are included, as are child paths. Markdown
-<code>_</code> and <code>*</code> emphasis at word edges does not hide
-references; key-like substrings inside code identifiers remain excluded.
-Secret findings print only file, line and rule ID; other findings add
-the matched text. All findings and secret values are collected before
-any diagnostic is rendered: every printed field is masked with the
-complete set, including secrets found later or in test bodies, and a
-non-secret match intersecting a secret span prints its masked form.</p>
+ending at the username are included, as are child paths. Paired Markdown
+<code>_</code> and <code>*</code> wrappers are recognized only around
+complete references on the original line; literal underscores and
+asterisks inside paths or configured terms are preserved. Key-like
+substrings inside code identifiers remain excluded. Configured
+tilde-directory findings include the complete matching path. Secret
+findings print only file, line and rule ID; other findings add the
+matched text. All findings and secret values are collected before any
+diagnostic is rendered: every printed field is masked with the complete
+set, including secrets found later or in test bodies, and a non-secret
+match intersecting a secret span prints its masked form.</p>
 <p>Generic <code>.local</code>, <code>.internal</code>,
 <code>.lan</code> and <code>.home.arpa</code> matches require host
 context: immediately preceding <code>//</code>, <code>@</code> or
@@ -1385,29 +1388,36 @@ hosts remain strict, without a context requirement.</p>
 reads every tracked text blob in the entire tree with
 <code>git ls-tree -r -z</code> and <code>git cat-file --batch</code>,
 without checking out, diff drivers, textconv or network access. Batch
-responses are streamed and validated one blob at a time; each distinct
-object ID is read and scanned once, while findings and counts still
-include every path and its test-comment/exception policy. Memory holds
-the path inventory, current blob and accumulated findings/secret values,
-rather than the whole expanded tree. There is no directory, extension or
-root-file allowlist: <code>scripts/</code>, <code>.github/</code>,
-<code>SKILL.md</code>, <code>NOTICE</code>, <code>.env.example</code>,
-<code>docs/site/</code> and all other tracked text are included.
-Omitting <code>--ref</code> scans tracked files plus non-ignored
-untracked working files, including tracked files that now match ignore
-rules; tracked deletions are absent. Under <code>tests/</code>, all
-rules, including secrets, apply only to lines whose first non-whitespace
-character is <code>#</code>. Test bodies intentionally hold synthetic
-private values and secret fixtures; real secrets in those bodies will
-also escape this check. Inline comments and other comment syntaxes in
-tests are not scanned. Symlink targets are scanned as link text, without
-following them. Working files are opened through directory descriptors
-with <code>O_NOFOLLOW</code> for every tracked path component; if an
-ancestor directory has become a symlink, that replacement link is
-scanned once as text and its descendants are not opened. Submodule
-contents are outside the parent tree. Files with NUL in the first 8 KiB
-are skipped and counted; text files over 1 MiB are scanned in full and
-counted. This is a whole-tree text check with the stated test-line
+responses are streamed and validated one blob at a time; declared sizes
+above 256 MiB block the scan with the generic exit-2 error before any
+body read. Bodies are read in chunks of at most 1 MiB and checked
+against the declared remaining length, EOF and trailing delimiter;
+overflow and allocation failures also use the generic error. Within this
+limit, each distinct object ID is read and scanned once, while findings
+and counts still include every path and its test-comment/exception
+policy. Memory holds the path inventory, current blob and accumulated
+findings/secret values, rather than the whole expanded tree. There is no
+directory, extension or root-file allowlist: <code>scripts/</code>,
+<code>.github/</code>, <code>SKILL.md</code>, <code>NOTICE</code>,
+<code>.env.example</code>, <code>docs/site/</code> and all other tracked
+text are included. Omitting <code>--ref</code> scans tracked files plus
+non-ignored untracked working files, including tracked files that now
+match ignore rules; tracked deletions are absent. Under
+<code>tests/</code>, all rules, including secrets, apply only to lines
+whose first non-whitespace character is <code>#</code>. Test bodies
+intentionally hold synthetic private values and secret fixtures; real
+secrets in those bodies will also escape this check. Inline comments and
+other comment syntaxes in tests are not scanned. Symlink targets are
+scanned as link text, without following them. Working files are opened
+through directory descriptors with <code>O_NOFOLLOW</code> for every
+tracked path component; if an ancestor directory has become a symlink,
+that replacement link is scanned once as text and its descendants are
+not opened. Submodule contents are outside the parent tree. Working-mode
+directory records for untracked embedded checkouts are skipped as
+not-text without opening them or following symlinks; they do not
+contribute to the text or binary counts. Files with NUL in the first 8
+KiB are skipped and counted; text files over 1 MiB are scanned in full
+and counted. This is a whole-tree text check with the stated test-line
 restriction, not a history or binary audit or a credential validity
 check.</p>
 <p>Exit 1 holds the release candidate for findings; remove a real leak,
@@ -1435,10 +1445,13 @@ commit and annotated-tag fixtures, binary and large-text behavior,
 invalid inputs and a secret-disabled negative control. Additional
 regressions cover later-secret and overlapping-span masking, inherited
 discovery overrides and linked-worktree terms, bare home paths and
-emphasis boundaries, replaced symlink ancestors, secret-bearing usage
+emphasis boundaries, literal underscores in Unix/Windows paths and
+configured terms in both modes, embedded-checkout directory records and
+replacement symlinks, replaced symlink ancestors, secret-bearing usage
 errors, resolution loops, roots ending in spaces, filesystem-byte
-decoding, malformed batch responses and 10,000 paths sharing one
-streamed blob. Use
+decoding, malformed batch responses, real zlib-written corrupt loose
+objects declaring impossible sizes through Git's buffered pipe, and
+10,000 paths sharing one blob read in bounded chunks. Use
 <code>PYTHON=/usr/bin/python3 bash tests/test_no_internal_refs.sh</code>
 to repeat with the system interpreter; optional unittest names select
 focused cases. Scratch repositories disable automatic maintenance and
