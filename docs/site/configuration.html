@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="727da9294a0936c52924bf0c63e4b4d699fa9fb8457c54addeaea5231a1feca7">
+<meta name="bureau-source-sha256" content="d44b92f3df042a35b1f6c04091f2e153500ee216428678632b72567da80a7d61">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4238,11 +4238,15 @@ repository worktrees. <code>scan</code> accepts files or directories,
 reports counts by file and rule without matched values, and exits 0 for
 clean text, 1 for hits or 2 for errors. Both commands inspect raw text
 and standard-library-decoded JSON string tokens, including reasoning,
-thinking and command output in Claude/Codex event streams. Duplicate
-members and deeply nested events remain covered because the scanner
-tokenizes strings rather than parsing event objects. Escaped quotes,
-surrogate pairs and lone surrogates are handled without a custom escape
-decoder.</p>
+thinking and command output. String tokenization retains duplicate
+members and does not depend on object nesting depth. Strings that look
+like JSON are tokenized recursively, including further Unicode escapes,
+with at most four decoding levels and 4,194,304 decoded characters of
+recursive work per file scan. At either limit the outer raw token’s
+contributing lines are redacted with <code>json-limit</code>, even if
+the content might be harmless. Escaped quotes, surrogate pairs and lone
+surrogates use the standard-library decoder. This is bounded
+format/pattern detection, not proof that all secrets were found.</p>
 <p>Vendor formats, private-key headers and simple password/secret equals
 assignments reuse the public <code>SECRET_RULES</code> and
 <code>rule_matches()</code> from <code>bureau-secrets.py</code>.
@@ -4254,15 +4258,27 @@ commit-diff scan. Exact caller credentials of six to 4096 characters
 match anywhere using the existing provider environment filter's names
 and prefixes; only exported environment values inherited by the command
 are visible. Exact matches use rule <code>bureau-own-secret</code> and
-warn that the credential should be rotated.</p>
+warn that the credential should be rotated. Qualifying shared
+password/secret equals assignments remove the complete quoted value,
+including escaped quotes and tails, without changing the shared
+thresholds. Decoded sensitive keys retain quoted-value context across up
+to 4096 raw characters of whitespace/colon context, including newlines.
+An unterminated sensitive JSON string value is redacted through its raw
+line boundary.</p>
 <p><code>export</code> requires a new destination outside the original
 run and Git worktrees. It writes separate redacted UTF-8 copies and a
 <code>REDACTION.txt</code> manifest with per-rule counts, original
 SHA-256 digests, sanitized source/exported names and omissions. Every
 output is scanned again; files that still match are omitted and export
 exits 2 after completing safe files. Binary/nonregular files and the
-reserved manifest name are omitted. Matched names are sanitized and
-collisions receive numbered names. Raw provider logs, including
+exact reserved manifest name are omitted. The manifest name is reserved
+before source names are allocated; casefold-equivalent names and other
+collisions receive numbered names. Matched names are sanitized. Counts
+collect raw and decoded detections before replacing text, deduplicate
+overlapping occurrences of each rule using raw provenance, and retain
+distinct occurrences even when one replacement removes their whole line.
+Complete private-key blocks subsume their inner format rules; exact
+caller-credential hits still count. Raw provider logs, including
 reasoning and thinking, and metadata evidence remain byte-identical.</p>
 <p>Export never follows source symlinks. It holds the destination root
 open as a directory descriptor, creates/opens descendants relative to
@@ -4271,17 +4287,30 @@ and the manifest exclusively with mode 0600; directories use mode 0700.
 Replacing a destination subdirectory with a symlink before it is opened
 fails closed with a path-free diagnostic and sends no bytes through that
 link. Partial-output cleanup also uses directory descriptors.</p>
+<p>Recognized Claude <code>content_block_delta</code>
+text/thinking/input-JSON fragments are assembled by
+session/message/block index; block start/stop and message start/stop
+delimit their lifetime. Codex exec item text/output records are
+snapshots and receive individual scans. Recognized Codex response deltas
+use response/item/content identifiers; app-server deltas use
+thread/turn/item identifiers and content/summary indices. Each assembled
+block is limited to 65,536 characters and 4096 fragments; overflowing
+blocks redact all their fragments with <code>stream-limit</code>.
+Unknown, malformed and duplicate-member envelopes fall back to
+raw/decoded scanning without fragment assembly. Fragments in different
+blocks or files are not joined.</p>
 <p>Raw-visible matches become <code>[redacted:&lt;rule-id&gt;]</code>.
-Decoded-only hits and complete private-key ranges replace their
-contributing raw lines with
-<code>[redacted-line:&lt;rule-id&gt;]</code>; those lines may no longer
-be valid JSON. Untouched text preserves whitespace, member order and
-duplicate members byte for byte. Bare hex/base64 strings, paths and the
-word token alone are not patterns; assignment references and
-placeholders are excluded. Other encodings, secrets split across files
-and arbitrary private prose are outside this scanner's coverage, so
-review an export before sharing it. Publishing to Linear, GitHub and
-Telegram is outside these commands.</p>
+Decoded-only hits, complete private-key ranges and lines contributing to
+a detected assembled span become
+<code>[redacted-line:&lt;rule-id&gt;]</code>; the fragment strings
+themselves are removed, and those lines may no longer be valid JSON.
+Untouched text preserves whitespace, member order and duplicate members
+byte for byte. Bare hex/base64 strings, paths and the word token alone
+are not patterns; assignment references and placeholders are excluded.
+Other encodings, unrecognized fragmented event shapes, secrets split
+across files and arbitrary private prose are outside this scanner's
+coverage, so review an export before sharing it. Publishing to Linear,
+GitHub and Telegram is outside these commands.</p>
 <h3 id="risk-tier">Risk tier</h3>
 <p>The acceptance brief includes a mechanical <code>low</code>,
 <code>normal</code> or <code>high</code> tier and the counts/paths

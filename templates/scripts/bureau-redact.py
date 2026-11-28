@@ -94,11 +94,29 @@ VALUE_END = {quote: re.compile('[' + quote + r'\r\n]') for quote in ('"', "'")}
 VALUE_END[''] = re.compile(r'''[\s,;"'{}<>]''')
 JSON_MARK = re.compile(r'["\\\r\n]')
 MAX_PASSES = 8
+MAX_JSON_DEPTH = 4
+MAX_JSON_WORK = 4 * 1024 * 1024
+MAX_CONTEXT = 4096
+MAX_BLOCK = 64 * 1024
+MAX_FRAGMENTS = 4096
 
 
 def _secret_value(value):
     return (len(value) >= 8 and not REFERENCE.fullmatch(value) and re.search(r'[A-Za-z]', value)
             and re.search(r'[0-9_]|[^\w\s]', value))
+
+
+def _quoted_end(text, start):
+    """Return the whole quoted interior, respecting escapes; truncate at LF/CR."""
+    quote, position = text[start], start + 1
+    while position < len(text):
+        char = text[position]
+        if char in '\r\n': return position
+        if char == quote: return position
+        if char == '\\' and text[position + 1:position + 2] not in ('\r', '\n'):
+            position += 1
+        position += 1
+    return len(text)
 
 
 def _assignment_spans(text, pattern):
@@ -121,6 +139,9 @@ def _assignment_spans(text, pattern):
             try:
                 value, stop = json.decoder.scanstring(text, start, True)
             except ValueError:
+                # Truncated JSON values are handled with decoded key context
+                # below, rather than mistaking a string's closing quote for a
+                # value opener (for example a delta containing "password: ").
                 continue
             end = stop - 1
         else:
@@ -172,13 +193,18 @@ def _merge_spans(spans):
     return merged
 
 
-def _spans(text, exact):
+def _spans(text, exact, merge=True):
     spans = []
     if exact: spans.extend((*m.span(1), 0, 'bureau-own-secret') for m in exact.finditer(text))
     spans.extend((*span, 1, 'private-key') for span in _private_spans(text))
     for rule, match in secrets.rule_matches(text):
         group = 'value' if 'value' in match.groupdict() else 0
-        spans.append((*match.span(group), 2, rule))
+        start, end = match.span(group)
+        # Keep the shared rule's qualification/entropy floor. Only its removal
+        # span grows: an escaped quote must not expose the rest of the value.
+        if rule == 'generic-secret-assignment' and text[start - 1:start] in ('"', "'"):
+            end = _quoted_end(text, start - 1)
+        spans.append((start, end, 2, rule))
     for priority, (rule, pattern) in enumerate(RULES, 3):
         if rule == 'secret-assignment':
             spans.extend((*span, priority, rule) for span in _assignment_spans(text, pattern))
@@ -195,7 +221,7 @@ def _spans(text, exact):
             placeholder = next(placeholders, None)
         if placeholder and placeholder.start() <= start and end <= placeholder.end(): continue
         visible.append((start, end, priority, rule))
-    return _merge_spans(visible)
+    return _merge_spans(visible) if merge else visible
 
 
 def redact(text, environ=None):
@@ -245,65 +271,294 @@ def _json_tokens(text):
             start = None
 
 
-def _replace_lines(text, spans):
-    # Only LF delimits raw lines; Unicode separators and escaped newlines do not.
-    lines = list(io.StringIO(text, newline='\n'))
-    offsets, offset = [], 0
-    for line in lines:
-        offsets.append(offset); offset += len(line)
-    ranges, counts = [], Counter()
-    for start, end, priority, rule in sorted(spans):
-        first, last = bisect_right(offsets, start) - 1, bisect_right(offsets, end - 1) - 1
-        counts[rule] += 1
-        if ranges and first <= ranges[-1][1]:
-            previous = ranges[-1]
-            chosen = (priority, rule) if priority < previous[2] else previous[2:]
-            ranges[-1] = (previous[0], max(last, previous[1]), *chosen)
-        else: ranges.append((first, last, priority, rule))
+def _replace_detected(text, hits, lines):
+    # Expand decoded/block hits to raw LF lines; retain all other detections
+    # as precise replacement spans. Counts were collected before this union.
+    offsets = [0] + [match.end() for match in re.finditer('\n', text)]
+    replacements = [(a, b, p, rule, False) for a, b, p, rule in hits]
+    for start, end, priority, rule in lines:
+        first = bisect_right(offsets, start) - 1
+        last = bisect_right(offsets, end - 1)
+        replacements.append((offsets[first], offsets[last] if last < len(offsets) else len(text),
+                             priority, rule, True))
+    merged = []
+    for start, end, priority, rule, whole in sorted(replacements):
+        if merged and start < merged[-1][1]:
+            a, b, p, name, line = merged[-1]
+            if (whole and not line) or (whole == line and priority < p): p, name = priority, rule
+            merged[-1] = (a, max(b, end), p, name, whole or line)
+        else: merged.append((start, end, priority, rule, whole))
     output, offset = [], 0
-    for first, last, _, rule in ranges:
-        ending = '\r\n' if lines[last].endswith('\r\n') else '\n' if lines[last].endswith('\n') else ''
-        output.extend(lines[offset:first])
-        output.append('[redacted-line:' + rule + ']' + ending)
-        offset = last + 1
-    output.extend(lines[offset:])
-    return ''.join(output), counts
+    for start, end, _, rule, whole in merged:
+        ending = ('\r\n' if text[max(start, end - 2):end] == '\r\n'
+                  else '\n' if text[end - 1:end] == '\n' else '') if whole else ''
+        tag = 'redacted-line' if whole else 'redacted'
+        output.extend((text[offset:start], '[' + tag + ':' + rule + ']' + ending)); offset = end
+    output.append(text[offset:])
+    return ''.join(output)
+
+
+def _project(segments, starts, start, end):
+    def boundary(offset, right=False):
+        left, finish, raw_left, raw_finish = segments[bisect_right(starts, offset) - 1]
+        if finish - left == raw_finish - raw_left: return raw_left + offset - left + right
+        return raw_finish if right else raw_left
+    return boundary(start), boundary(end - 1, True)
+
+
+def _fixed_spans(text, exact):
+    """Retain source provenance even for matches revealed by a prior removal."""
+    view, segments, found = text, [(0, len(text), 0, len(text))], []
+    for _ in range(MAX_PASSES):
+        hits = _spans(view, exact, merge=False)
+        if not hits: return found
+        starts = [part[0] for part in segments]
+        found.extend((*_project(segments, starts, a, b), p, rule) for a, b, p, rule in hits)
+        pieces, mapped, offset, length = [], [], 0, 0
+        def copy(start, end):
+            nonlocal length
+            if start == end: return
+            pieces.append(view[start:end])
+            index = bisect_right(starts, start) - 1
+            while index < len(segments) and segments[index][0] < end:
+                left, right = max(start, segments[index][0]), min(end, segments[index][1])
+                a, b = _project(segments, starts, left, right)
+                mapped.append((length, length + right - left, a, b))
+                length += right - left; index += 1
+        for start, end, _, rule in _merge_spans(hits):
+            copy(offset, start)
+            replacement = '[redacted:' + rule + ']'
+            pieces.append(replacement)
+            a, b = _project(segments, starts, start, end)
+            mapped.append((length, length + len(replacement), a, b))
+            length += len(replacement); offset = end
+        copy(offset, len(view))
+        view, segments = ''.join(pieces), mapped
+    raise RedactionError('Secret scanner pass limit reached.')
+
+
+def _map_decoded_spans(text, start, end, spans):
+    """Map decoded detections back to raw offsets; stdlib decodes every escape.
+
+    Plain runs are affine. Each escaped codepoint maps to its complete source
+    escape (both escapes for a surrogate pair). Build this map only on hits.
+    """
+    segments, decoded, position = [], 0, start + 1
+    while position < end - 1:
+        slash = text.find(chr(92), position, end - 1)
+        stop = end - 1 if slash < 0 else slash
+        if stop > position:
+            segments.append((decoded, decoded + stop - position, position, stop))
+            decoded += stop - position
+        if slash < 0: break
+        stop = slash + (6 if text[slash + 1:slash + 2] == 'u' else 2)
+        # Asking the stdlib about two adjacent Unicode escapes combines pairs
+        # without interpreting codepoint arithmetic here.
+        if text[slash:slash + 2] == r'\u' and text[stop:stop + 2] == r'\u':
+            pair = json.loads('"' + text[slash:stop + 6] + '"')
+            if len(pair) == 1: stop += 6
+        value = json.loads('"' + text[slash:stop] + '"')
+        segments.append((decoded, decoded + len(value), slash, stop))
+        decoded += len(value); position = stop
+    starts = [part[0] for part in segments]
+    return [(*_project(segments, starts, a, b), priority, rule) for a, b, priority, rule in spans]
+
+
+def _value_after_key(text, end):
+    # Bounded raw-whitespace context, including LF/CR. This also works for
+    # ordinary keys: decoding is not a prerequisite for preserving context.
+    context = re.match(r'\s*:\s*', text[end:end + MAX_CONTEXT])
+    return end + context.end() if context else None
+
+
+def _inspect_json(text, exact, depth, budget):
+    hits = _fixed_spans(text, exact)
+    tokens = list(_json_tokens(text))
+    private = [(*span, -1, 'private-key') for span in _private_spans(text, tokens)]
+    hits.extend(private)
+    lines = list(private)
+    ordered = sorted(hits)
+    hit_starts, hit_ends, furthest = [], [], 0
+    for start, end, _, _ in ordered:
+        hit_starts.append(start); furthest = max(furthest, end); hit_ends.append(furthest)
+    for index, (start, end, value) in enumerate(tokens):
+        decoded = []
+        changed = value != text[start + 1:end - 1]
+        nested = value.lstrip().startswith(('{', '[', '"'))
+        if changed or nested:
+            if depth >= MAX_JSON_DEPTH or len(value) > budget[0]:
+                decoded = [(start, end, 1, 'json-limit')]
+            else:
+                budget[0] -= len(value)
+                found, _ = _inspect_json(value, exact, depth + 1, budget)
+                decoded = _map_decoded_spans(text, start, end, found) if found else []
+            if decoded:
+                hits.extend(decoded)
+                # Replace the OUTER token/line even for deeply nested matches.
+                lines.extend((start, end, 2 if rule == 'bureau-own-secret' else 1, rule)
+                             for _, _, priority, rule in decoded)
+        if SECRET_NAME.search(value):
+            value_start = _value_after_key(text, end)
+            if value_start is not None and text[value_start:value_start + 1] == '"':
+                value_end = _quoted_end(text, value_start)
+                if (text[value_end:value_end + 1] != '"' and value_end > value_start + 1
+                        and not REFERENCE.fullmatch(text[value_start + 1:value_end])):
+                    hits.append((value_start + 1, value_end, 20, 'secret-assignment'))
+        if index and SECRET_NAME.search(tokens[index - 1][2]):
+            previous = tokens[index - 1]
+            prior_hit = bisect_right(hit_starts, end - 1) - 1
+            covered = decoded or (prior_hit >= 0 and hit_ends[prior_hit] > start)
+            if (_value_after_key(text, previous[1]) == start and _secret_value(value)
+                    and not covered):
+                hits.append((start + 1, end - 1, 20, 'secret-assignment'))
+    # Full private blocks subsume inner format/header matches, but exact own
+    # credentials still count and warn. Every other rule retains its counts.
+    private = _merge_spans(private)
+    starts = [part[0] for part in private]
+    visible = []
+    for hit in hits:
+        start, end, _, rule = hit
+        block = bisect_right(starts, start) - 1
+        if (rule not in ('private-key', 'bureau-own-secret') and block >= 0
+                and end <= private[block][1]): continue
+        visible.append(hit)
+    return visible, lines
+
+
+def _distinct_hits(hits):
+    # The same occurrence can be visible raw and through several JSON layers.
+    # Raw provenance lets us union those spans per rule without collapsing
+    # different rules or distinct occurrences within one outer token/line.
+    grouped = {}
+    for start, end, priority, rule in hits:
+        if end > start: grouped.setdefault(rule, []).append((start, end, priority, rule))
+    return [hit for spans in grouped.values() for hit in _merge_spans(spans)]
+
+
+def _stream_spans(text, exact, budget):
+    """Recognized Claude blocks and Codex delta identifiers only.
+
+    Codex exec item.updated/completed text is a snapshot, not a delta: those
+    records already receive the raw/decoded scan and must not be concatenated.
+    Response and app-server delta envelopes can also occur in copied logs.
+    Unknown, duplicate-member and malformed envelopes retain the line scan.
+    """
+    blocks, messages, hits, lines = {}, {}, [], []
+    def finish(key):
+        state = blocks.pop(key, None)
+        if not state or state['closed']: return
+        assembled = ''.join(state['parts'])
+        found, _ = _inspect_json(assembled, exact, 0, budget)
+        fragments = state['fragments']
+        ends = [part[1] for part in fragments]
+        checked = {}
+        for start, end, priority, rule in _distinct_hits(found):
+            first, last = bisect_right(ends, start), bisect_right(ends, end - 1)
+            if first == last:
+                if first not in checked:
+                    checked[first] = _inspect_json(state['parts'][first], exact, 0, budget)[0]
+                base = fragments[first][0]
+                if any(name == rule and a < end - base and b > start - base
+                       for a, b, _, name in checked[first]):
+                    continue  # Already counted by the individual fragment view.
+            # Count one assembled span; erase every contributing raw fragment,
+            # including harmless-looking prefixes/suffixes on the same line.
+            hits.append((fragments[first][2], fragments[last][3], priority, rule))
+            lines.extend((a, b, priority, rule) for _, _, a, b in fragments[first:last + 1])
+    def add(key, value, start, end):
+        state = blocks.setdefault(key, dict(parts=[], fragments=[], size=0, closed=False))
+        if state['closed']:
+            hits.append((start, end, 1, 'stream-limit'))
+            lines.append((start, end, 1, 'stream-limit')); return
+        size = state['size']
+        state['fragments'].append((size, size + len(value), start, end))
+        if size + len(value) > MAX_BLOCK or len(state['fragments']) > MAX_FRAGMENTS:
+            hits.append((state['fragments'][0][2], end, 1, 'stream-limit'))
+            lines.extend((a, b, 1, 'stream-limit') for _, _, a, b in state['fragments'])
+            state.update(parts=[], fragments=[], size=0, closed=True)
+        else:
+            state['parts'].append(value); state['size'] += len(value)
+    def unique(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value: raise ValueError('duplicate event field')
+            value[key] = item
+        return value
+    offset = 0
+    for line in io.StringIO(text, newline='\n'):
+        start, end = offset, offset + len(line); offset = end
+        if not any(mark in line for mark in ('content_block_', 'message_start', 'message_stop',
+                                             '.delta', '.done', '/delta', 'Delta')): continue
+        try: event = json.loads(line, object_pairs_hook=unique)
+        except (ValueError, RecursionError): continue
+        if not isinstance(event, dict): continue
+        inner = event.get('event') if event.get('type') == 'stream_event' else event
+        if not isinstance(inner, dict): continue
+        kind = inner.get('type')
+        session = (event.get('session_id'), event.get('parent_tool_use_id'))
+        if not all(value is None or isinstance(value, str) for value in session): continue
+        if kind == 'message_start':
+            message = inner.get('message')
+            if isinstance(message, dict) and isinstance(message.get('id'), str):
+                messages[session] = message['id']
+        elif kind == 'message_stop':
+            for key in list(blocks):
+                if key[:2] == ('claude', session): finish(key)
+            messages.pop(session, None)
+        elif kind in ('content_block_start', 'content_block_delta', 'content_block_stop'):
+            index = inner.get('index')
+            message = inner.get('message_id', messages.get(session))
+            if type(index) is not int or index < 0 or not (message is None or isinstance(message, str)): continue
+            key = ('claude', session, message, index)
+            if kind == 'content_block_stop': finish(key); continue
+            delta = inner.get('delta') if kind == 'content_block_delta' else inner.get('content_block')
+            if not isinstance(delta, dict): continue
+            if not isinstance(delta.get('type'), str): continue
+            field = {'thinking_delta': 'thinking', 'text_delta': 'text', 'input_json_delta': 'partial_json',
+                     'thinking': 'thinking', 'text': 'text'}.get(delta.get('type'))
+            if field and isinstance(delta.get(field), str):
+                if kind == 'content_block_start': finish(key)
+                add(key, delta[field], start, end)
+        elif kind in ('response.output_text.delta', 'response.reasoning_text.delta',
+                      'response.reasoning_summary_text.delta', 'response.function_call_arguments.delta'):
+            item = inner.get('item_id')
+            index = inner.get('content_index', inner.get('summary_index', inner.get('output_index', 0)))
+            response = inner.get('response_id')
+            if (isinstance(item, str) and type(index) is int and index >= 0
+                    and (response is None or isinstance(response, str)) and isinstance(inner.get('delta'), str)):
+                add(('codex-response', response, item, index, kind), inner['delta'], start, end)
+        elif kind in ('response.output_text.done', 'response.reasoning_text.done',
+                      'response.reasoning_summary_text.done', 'response.function_call_arguments.done'):
+            item, response = inner.get('item_id'), inner.get('response_id')
+            index = inner.get('content_index', inner.get('summary_index', inner.get('output_index', 0)))
+            if (isinstance(item, str) and type(index) is int
+                    and (response is None or isinstance(response, str))):
+                finish(('codex-response', response, item, index, kind[:-4] + 'delta'))
+        elif event.get('method') in ('item/agentMessage/delta', 'item/reasoning/textDelta',
+                                     'item/reasoning/summaryTextDelta', 'item/commandExecution/outputDelta'):
+            params = event.get('params')
+            if not isinstance(params, dict): continue
+            ids = tuple(params.get(field) for field in ('threadId', 'turnId', 'itemId'))
+            index = params.get('contentIndex', params.get('summaryIndex', 0))
+            if (all(isinstance(value, str) for value in ids) and type(index) is int
+                    and index >= 0 and isinstance(params.get('delta'), str)):
+                add(('codex-app', *ids, index, event['method']), params['delta'], start, end)
+    for key in list(blocks): finish(key)
+    return hits, lines
 
 
 def redact_stream(text):
-    """Scan every raw byte and decoded JSON string, including reasoning items."""
-    tokens = list(_json_tokens(text))
-    private = _merge_spans([(*span, -1, 'private-key') for span in _private_spans(text, tokens)])
-    starts = [span[0] for span in private]
-    lines, decoded_own = list(private), 0
-    for index, (start, end, value) in enumerate(tokens):
-        block = bisect_right(starts, start) - 1
-        covered = block >= 0 and end <= private[block][1]
-        decoded = []
-        if value != text[start + 1:end - 1]:
-            _, decoded = redact(value)
-            own_hits = dict(decoded).get('bureau-own-secret', 0)
-            if own_hits:
-                raw_hits = dict(redact(text[start:end])[1]).get('bureau-own-secret', 0)
-                decoded_own += max(0, own_hits - raw_hits)
-            for rule, count in decoded if not covered else ():
-                lines.extend((start, end, 2 if rule == 'bureau-own-secret' else 1, rule) for _ in range(count))
-        # Preserve key/value context, even for escaped keys or quotes in values.
-        # Never build a dict: earlier duplicate members are still scanned.
-        if index and not covered and not decoded and SECRET_NAME.search(tokens[index - 1][2]):
-            previous = tokens[index - 1]
-            if text[previous[1]:start].strip() == ':' and _secret_value(value):
-                if previous[2] != text[previous[0] + 1:previous[1] - 1]:
-                    lines.append((start, end, 20, 'secret-assignment'))
-    own = decoded_own + dict(redact(text)[1]).get('bureau-own-secret', 0) if lines else 0
-    # Keep distinct detections within a decoded token even though their raw
-    # replacement is the same whole line. Private blocks subsume inner rules,
-    # while exact own-credential detections must still produce a warning.
-    text, counts = _replace_lines(text, lines)
-    text, raw = redact(text)
-    counts.update(dict(raw))
-    if own: counts['bureau-own-secret'] = max(own, counts['bureau-own-secret'])
-    return text, counts
+    """Collect raw/decoded/assembled detections before replacing any source."""
+    exact = _exact_pattern(None)
+    budget = [MAX_JSON_WORK]
+    hits, lines = _inspect_json(text, exact, 0, budget)
+    stream_hits, stream_lines = _stream_spans(text, exact, budget)
+    lines.extend(stream_lines)
+    counts = Counter(rule for _, _, _, rule in _distinct_hits(hits))
+    counts.update(rule for _, _, _, rule in stream_hits)
+    output = _replace_detected(text, hits, lines)
+    output, _ = redact(output)
+    return output, +counts
 
 
 def _open_directory(path):
@@ -421,21 +676,24 @@ def export_run(source, destination):
         raise
     try:
         total, entries, unsafe = Counter(), [], False
-        paths, used, sequence = {Path(): Path()}, {Path('REDACTION.txt')}, 0
+        # Reserve before allocating any source name, including on filesystems
+        # with case-insensitive lookup. The exclusive final write still guards
+        # against a concurrent filesystem-equivalent name or symlink.
+        paths, used, sequence = {Path(): Path()}, {'redaction.txt'}, 0
         def export_path(relative):
             nonlocal sequence
             if relative in paths: return paths[relative]
             parent = export_path(relative.parent)
             name = redact_stream(relative.name)[0]
             target = parent / name
-            if (not name or name in ('.', '..') or Path(name).name != name or target in used
+            if (not name or name in ('.', '..') or Path(name).name != name or target.as_posix().casefold() in used
                     or os.path.lexists(destination / target) or redact_stream(target.as_posix())[1]):
                 while True:
                     sequence += 1
                     target = parent / str(sequence)
                     if redact_stream(target.as_posix())[1]: target = Path(str(sequence))
-                    if target not in used and not os.path.lexists(destination / target) and not redact_stream(target.as_posix())[1]: break
-            paths[relative] = target; used.add(target)
+                    if target.as_posix().casefold() not in used and not os.path.lexists(destination / target) and not redact_stream(target.as_posix())[1]: break
+            paths[relative] = target; used.add(target.as_posix().casefold())
             return target
         directory = _open_directory(source)
         files = _export_files(directory)
