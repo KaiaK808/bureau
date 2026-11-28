@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="123a3d90be63b4df460e85062ac62be624fc0d789c5e93df5bb8f91467d93760">
+<meta name="bureau-source-sha256" content="9df1dae556b136b7ffe530bf43b5a0d304c616946dec12e8f93b610861905abf">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4282,9 +4282,8 @@ object, and <code>content_block_start</code> replaces the entire initial
 <code>item/reasoning/summaryTextDelta</code> and
 <code>item/commandExecution/outputDelta</code> replace
 <code>params.delta</code>. No metadata-like name inside a payload
-exempts content from omission. Unknown delta-shaped records treat every
-member value except the well-known envelope fields as payload, including
-payloads without usable stream IDs or with duplicate members. The
+exempts content from omission. Unknown delta-shaped records omit
+payloads even without usable stream IDs or with duplicate members. The
 envelope fields are <code>type</code>, <code>method</code>,
 <code>id</code>, <code>session_id</code>,
 <code>parent_tool_use_id</code>, <code>message_id</code>,
@@ -4294,13 +4293,27 @@ envelope fields are <code>type</code>, <code>method</code>,
 <code>output_index</code>, <code>contentIndex</code> and
 <code>summaryIndex</code>; Claude's <code>stream_event.event</code> and
 app-server <code>params</code> are traversed to classify their inner
-envelopes. The envelope's own values receive the normal
-raw/decoded-token scan, and valid fragment records keep valid JSON.
-Malformed delta-like records have no trustworthy envelope boundary and
-are omitted as a whole record. Complete assistant messages, final
-snapshots, done records, tool results and other records remain, scanned
-and redacted normally. Raw logs stay unchanged locally for anyone who
-needs the stream.</p>
+envelopes. Exported fragments keep only JSON integer indices from 0 to
+1,000,000 (never booleans, strings or floats), known event names and
+opaque references. The fixed event-name allowlist for <code>type</code>,
+<code>method</code> and <code>stream_event.event.type</code> is
+<code>stream_event</code>, <code>content_block_start</code>,
+<code>content_block_delta</code>, the four Codex response delta names
+and the four app-server delta names listed above; all other values
+become the omission marker. Free-form string identifiers become
+<code>ref-1</code>, <code>ref-2</code>, etc., one reference per distinct
+original value shared across files within one export run. This mapping
+stays in memory and is never exported. Non-string identifiers and all
+other fragment member values become the marker; unknown member names are
+masked too. Only recognized <code>event</code> and <code>params</code>
+wrappers may expose a sanitized inner envelope. The same policy applies
+when a delta has no payload. Original values still receive the normal
+raw/decoded-token scan before replacement, and valid fragment records
+keep valid JSON. Malformed delta-like records have no trustworthy
+envelope boundary and are omitted as a whole record. Complete assistant
+messages, final snapshots, done records, tool results and other records
+remain, scanned and redacted normally. Raw logs stay unchanged locally
+for anyone who needs the stream.</p>
 <p><code>export</code> requires a new destination outside the original
 run and Git worktrees. It writes separate redacted UTF-8 copies and a
 <code>REDACTION.txt</code> manifest with per-rule counts, original
@@ -4359,16 +4372,16 @@ index, substring propagation, per-key fragment limit or fragment-limit
 file omission.</p>
 <p>Raw-visible matches become <code>[redacted:&lt;rule-id&gt;]</code>;
 decoded-only hits and complete private-key ranges normally become
-<code>[redacted-line:&lt;rule-id&gt;]</code>. Detections in retained
-fragment envelope fields replace the contributing string interiors to
-preserve valid JSON; a matched numeric metadata value becomes a quoted
-marker. Untouched text preserves whitespace, member order and duplicate
-members byte for byte. Bare hex/base64 strings, paths and the word token
-alone are not patterns; assignment references and placeholders
-(including the fixed fragment-omission marker) are excluded. Other
-encodings, secrets split across files and arbitrary private prose remain
-outside detection coverage, so review an export before sharing it.
-Publishing to Linear, GitHub and Telegram is outside these commands.</p>
+<code>[redacted-line:&lt;rule-id&gt;]</code>. Fragment envelope
+validation and reference replacement share those original coordinates
+with detections and payload omissions, preserving valid JSON. Untouched
+text preserves whitespace, member order and duplicate members byte for
+byte. Bare hex/base64 strings, paths and the word token alone are not
+patterns; assignment references and placeholders (including the fixed
+fragment-omission marker) are excluded. Other encodings, secrets split
+across files and arbitrary private prose remain outside detection
+coverage, so review an export before sharing it. Publishing to Linear,
+GitHub and Telegram is outside these commands.</p>
 <h3 id="risk-tier">Risk tier</h3>
 <p>The acceptance brief includes a mechanical <code>low</code>,
 <code>normal</code> or <code>high</code> tier and the counts/paths

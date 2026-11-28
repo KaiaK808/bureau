@@ -521,7 +521,7 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(entry.get('fragment_payloads_omitted'), omitted,
                          'manifest must disclose every omitted fragment payload')
         self.assertEqual(output.count(value), len(complete))
-        self.assertEqual(output.count('[stream fragment omitted]'), omitted)
+        self.assertEqual(output.count('[stream fragment omitted]'), omitted + 2)
         for record in complete: self.assertIn(json.dumps(record), output)
         for line in output.splitlines(): json.loads(line)
         self.assertEqual(entry['rules'], {})
@@ -565,7 +565,7 @@ class RedactTests(unittest.TestCase):
         self.assertTrue(all(line.startswith('{') for line in rows), 'fragment JSON envelope was destroyed')
         parsed = [json.loads(line) for line in rows]
         self.assertEqual(parsed[0]['type'], 'stream_event')
-        self.assertEqual(parsed[0]['audit'], '[redacted:github-token]')
+        self.assertEqual(parsed[0]['[stream fragment omitted]'], '[stream fragment omitted]')
         self.assertEqual(parsed[0]['event']['delta'], '[stream fragment omitted]')
         self.assertEqual(rows[1].count('[stream fragment omitted]'), 1)
         self.assertEqual(parsed[2]['payload'], '[stream fragment omitted]')
@@ -582,7 +582,7 @@ class RedactTests(unittest.TestCase):
         self.assertNotIn(value, output)
         try: parsed = json.loads(output)
         except ValueError: self.fail('fragment metadata redaction broke JSON')
-        self.assertEqual(parsed['audit'], '[redacted:bureau-own-secret]')
+        self.assertEqual(parsed['[stream fragment omitted]'], '[stream fragment omitted]')
         self.assertEqual(parsed['event']['delta'], '[stream fragment omitted]')
         self.assertEqual(counts, {'bureau-own-secret': 1})
 
@@ -595,7 +595,7 @@ class RedactTests(unittest.TestCase):
         with patch.dict(os.environ, ENV, clear=True):
             output, counts = r.redact_stream(text)
         self.assertNotIn(value, output)
-        self.assertEqual(output.count('[stream fragment omitted]'), 3)
+        self.assertEqual(output.count('[stream fragment omitted]'), 7)
         for line in output.splitlines(): json.loads(line)
         self.assertEqual(counts, {})
 
@@ -677,7 +677,7 @@ class RedactTests(unittest.TestCase):
                 self.assertTrue(all(chunk not in output for chunk in chunks),
                                 'payload values or object keys reconstruct the token')
                 self.assertEqual(entry['fragment_payloads_omitted'], len(chunks))
-                self.assertEqual(output.count('[stream fragment omitted]'), len(chunks))
+                self.assertEqual(output.count('[stream fragment omitted]'), len(chunks) * (2 if kind == 'unknown' else 1))
                 self.assertEqual(entry['rules'], {'github-token': 1})
                 for line in output.splitlines(): json.loads(line)
 
@@ -708,13 +708,120 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(entry['fragment_payloads_omitted'], 7)
         self.assertEqual(entry['rules'], {'github-token': len(envelope)})
         parsed = list(map(json.loads, output.splitlines()))
-        for field in envelope: self.assertEqual(parsed[0][field], '[redacted:github-token]')
-        self.assertEqual(parsed[0]['type'], 'future.delta')
-        self.assertEqual(parsed[0]['method'], 'future')
+        for field in envelope:
+            if field in r.FRAGMENT_IDS: self.assertRegex(parsed[0][field], r'^ref-[1-9][0-9]*$')
+            else: self.assertEqual(parsed[0][field], '[stream fragment omitted]')
+        self.assertEqual(parsed[0]['type'], '[stream fragment omitted]')
+        self.assertEqual(parsed[0]['method'], '[stream fragment omitted]')
         self.assertEqual(parsed[0]['payload'], '[stream fragment omitted]')
         self.assertEqual(parsed[2]['event']['index'], 0)
         self.assertEqual(parsed[2]['event']['content_block'], '[stream fragment omitted]')
         self.assertEqual(r.FRAGMENT_ENVELOPE_FIELDS, fields)
+
+    def check_round_five_chunks(self, fields):
+        token = 'ghp_' + os.urandom(18).hex()
+        chunks = [token[i:i + 7] for i in range(0, len(token), 7)]
+        records = [dict(type='future.delta', payload='plain',
+                        **{fields[i % len(fields)]: chunk}) for i, chunk in enumerate(chunks)]
+        records += [{key: value for key, value in row.items() if key != 'payload'} for row in records]
+        records.append(dict(type='assistant', text=token))
+        output, entry = self.round_four_export(records)
+        parsed = list(map(json.loads, output.splitlines()))
+        for group in (parsed[:len(chunks)], parsed[len(chunks):-1]):
+            recovered = ''.join(row[fields[i % len(fields)]] for i, row in enumerate(group))
+            self.assertNotEqual(recovered, token, 'envelope chunks reconstruct the entire credential')
+        self.assertTrue(all(chunk not in output for chunk in chunks), 'original envelope characters survive')
+        self.assertEqual(entry['rules'], {'github-token': 1})
+
+    def test_round_five_string_index_chunks(self):
+        self.check_round_five_chunks(('index',))
+
+    def test_round_five_content_summary_chunks(self):
+        for fields in (('content_index',), ('summaryIndex',), ('content_index', 'summaryIndex')):
+            with self.subTest(fields=fields): self.check_round_five_chunks(fields)
+
+    def test_round_five_id_item_method_chunks(self):
+        for fields in (('id',), ('item_id',), ('method',), ('id', 'item_id', 'method')):
+            with self.subTest(fields=fields): self.check_round_five_chunks(fields)
+
+    def test_round_five_integer_indices(self):
+        fields = ('index', 'content_index', 'summary_index', 'output_index', 'contentIndex', 'summaryIndex')
+        invalid = [True, False, -1, 1000001, 1.0, 0.5, str(int.from_bytes(os.urandom(4), 'big')), None, [], {}]
+        values = [0, 1, 1000000, *invalid]
+        records = [dict(type='response.output_text.delta', delta='plain', **dict.fromkeys(fields, value))
+                   for value in values]
+        output, _ = self.round_four_export(records)
+        for value, row in zip(values, map(json.loads, output.splitlines())):
+            for field in fields:
+                if type(value) is int and 0 <= value <= 1000000:
+                    self.assertIs(type(row[field]), int)
+                    self.assertEqual(row[field], value)
+                else: self.assertEqual(row[field], '[stream fragment omitted]')
+
+    def test_round_five_opaque_references(self):
+        first, second = (os.urandom(16).hex() for _ in range(2))
+        fields = ('id', 'session_id', 'parent_tool_use_id', 'message_id', 'item_id',
+                  'response_id', 'threadId', 'turnId', 'itemId')
+        records = [dict(type='response.output_text.delta', delta='plain', **dict.fromkeys(fields, value))
+                   for value in (first, first, second)]
+        output, _ = self.round_four_export(records)
+        rows = list(map(json.loads, output.splitlines()))
+        for field in fields:
+            self.assertRegex(rows[0][field], r'^ref-[1-9][0-9]*$')
+            self.assertEqual(rows[0][field], rows[1][field])
+            self.assertNotEqual(rows[0][field], rows[2][field])
+            self.assertEqual(rows[0][field], rows[0]['item_id'])
+        self.assertNotIn(first, output); self.assertNotIn(second, output)
+        # Reference scope is the export run, including separate files. A new
+        # export starts numbering again; no original-to-reference map is saved.
+        run = self.root/'multi'; run.mkdir()
+        for name, value in (('a', first), ('b', second), ('c', first)):
+            (run/name).write_text(json.dumps(dict(type='response.output_text.delta', item_id=value, delta='plain')))
+        destination = self.root/'multi-copy'
+        self.assertEqual(self.cli('export', run, destination).returncode, 0)
+        refs = [json.loads((destination/name).read_text())['item_id'] for name in ('a', 'b', 'c')]
+        self.assertEqual(refs, ['ref-1', 'ref-2', 'ref-1'])
+        for path in destination.iterdir():
+            self.assertNotIn(first, path.read_text()); self.assertNotIn(second, path.read_text())
+
+    def test_round_five_closed_envelope(self):
+        value = os.urandom(16).hex()
+        known = ('stream_event', 'content_block_start', 'content_block_delta',
+                 'response.output_text.delta', 'response.reasoning_text.delta',
+                 'response.reasoning_summary_text.delta', 'response.function_call_arguments.delta',
+                 'item/agentMessage/delta', 'item/reasoning/textDelta',
+                 'item/reasoning/summaryTextDelta', 'item/commandExecution/outputDelta')
+        records = [dict(type=kind, method=kind, delta='plain') for kind in known]
+        records += [dict(type='stream_event', session_id=value,
+                         event=dict(type='content_block_delta', index=2, item_id=value)),
+                    dict(method='item/agentMessage/delta', id=value,
+                         params=dict(itemId=value, contentIndex=3, delta='plain')),
+                    dict(type='response.output_text.delta', id=[value], method=value, delta='plain',
+                         **{value: dict(id=value)})]
+        output, _ = self.round_four_export(records)
+        rows = list(map(json.loads, output.splitlines()))
+        for row, kind in zip(rows, known):
+            self.assertEqual(row['type'], kind); self.assertEqual(row['method'], kind)
+        claude, app, unknown = rows[-3:]
+        self.assertEqual(claude['event']['index'], 2)
+        self.assertEqual(app['params']['contentIndex'], 3)
+        self.assertEqual(claude['session_id'], claude['event']['item_id'])
+        self.assertEqual(app['id'], app['params']['itemId'])
+        self.assertEqual(app['id'], claude['session_id'])
+        self.assertEqual(unknown['id'], '[stream fragment omitted]')
+        self.assertEqual(unknown['method'], '[stream fragment omitted]')
+        self.assertEqual(unknown['[stream fragment omitted]'], '[stream fragment omitted]')
+        self.assertNotIn(value, output)
+
+    def test_round_five_unknown_type(self):
+        kind = 'future.' + os.urandom(12).hex() + '.delta'
+        records = [dict(type=kind, payload='plain'),
+                   dict(type='stream_event', event=dict(type=kind, delta='plain'))]
+        output, _ = self.round_four_export(records)
+        rows = list(map(json.loads, output.splitlines()))
+        self.assertEqual(rows[0]['type'], '[stream fragment omitted]')
+        self.assertEqual(rows[1]['event']['type'], '[stream fragment omitted]')
+        self.assertNotIn(kind, output)
 
     def test_round_four_malformed_payload_keys(self):
         chunk = 'probe-' + os.urandom(12).hex()
@@ -846,10 +953,10 @@ class RedactTests(unittest.TestCase):
             check_scan()
             check_export(self.root/'copy')
             scanner = r.redact_stream
-            def skip_reasoning(body):
+            def skip_reasoning(body, references=None):
                 if '"type": "reasoning"' in body:
                     return body, {}
-                return scanner(body)
+                return scanner(body, references)
             with patch.object(r, 'scan_counts', return_value={}):
                 with self.assertRaisesRegex(AssertionError, 'reasoning-only stream was reported clean'):
                     check_scan()
@@ -1214,8 +1321,8 @@ class RedactTests(unittest.TestCase):
             (run/name).write_text(text)
         dest = self.root/'copy'
         scanner = r.redact_stream
-        def missed_redaction(text):
-            return (text, {'github-token': 1}) if text == TOKEN else scanner(text)
+        def missed_redaction(text, references=None):
+            return (text, {'github-token': 1}) if text == TOKEN else scanner(text, references)
         with patch.dict(os.environ, ENV, clear=True), patch.object(r, 'redact_stream', side_effect=missed_redaction), \
                 patch.object(sys, 'argv', ['bureau-redact.py', 'export', str(run), str(dest)]), \
                 patch('sys.stderr', new_callable=io.StringIO) as err:
