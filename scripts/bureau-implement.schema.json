@@ -1,0 +1,169 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "COMPLETE",
+        "PARTIAL",
+        "NEEDS_HUMAN",
+        "STUCK"
+      ]
+    },
+    "tasks_done": {
+      "type": "integer",
+      "description": "Number of tasks completed in this pass, from 0 through 100000. The runtime discards negative or larger counts."
+    },
+    "tasks_skipped": {
+      "type": "integer"
+    },
+    "tasks_needs_human": {
+      "type": "integer"
+    },
+    "fixed_review_items": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sibling_searches": {
+      "type": "array",
+      "description": "Optional searches keyed to fixed_review_items IDs. Counts and path lists cover other sites, excluding the original finding; reports never expand accepted scope.",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fixed_review_item": {"type": "string", "maxLength": 280},
+          "search": {"type": "string", "maxLength": 280},
+          "other_sites_found": {"type": "integer", "minimum": 0, "maximum": 100000},
+          "fixed_paths": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {"type": "string", "maxLength": 280}
+          },
+          "out_of_scope_paths": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {"type": "string", "maxLength": 280}
+          }
+        },
+        "required": ["fixed_review_item", "search", "other_sites_found", "fixed_paths", "out_of_scope_paths"]
+      }
+    },
+    "notes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "needs_human": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "task_id": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["gate", "product", "security", "human"]
+              },
+              "command": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "task_id",
+              "reason"
+            ]
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "task_id": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "task_id",
+              "reason"
+            ]
+          }
+        },
+        "deviations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "task_id": {
+                "type": "string"
+              },
+              "what": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "task_id",
+              "what",
+              "why"
+            ]
+          }
+        }
+      },
+      "required": [
+        "needs_human",
+        "skipped",
+        "deviations"
+      ]
+    },
+    "prose_notes": {
+      "type": "string"
+    },
+    "review_dispositions": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "disposition": {"type": "string", "enum": ["applied", "declined"]},
+          "severity": {"type": "string", "enum": ["CRITICAL", "BUG", "MINOR", "SKIP"]},
+          "path": {"type": "string", "maxLength": 280}
+        },
+        "required": ["disposition", "severity", "path"]
+      }
+    },
+    "insights": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "maxLength": 280
+      }
+    }
+  },
+  "required": [
+    "status",
+    "tasks_done",
+    "tasks_skipped",
+    "tasks_needs_human",
+    "fixed_review_items",
+    "notes",
+    "prose_notes"
+  ]
+}

@@ -23,3 +23,7 @@ docs/*.zip
 # Python helper import caches
 __pycache__/
 *.pyc
+.bureau-install.json
+scripts/__pycache__/
+.bureau.json
+.env
