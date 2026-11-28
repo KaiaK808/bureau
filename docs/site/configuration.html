@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="388b8d484b16e19e30ffde6e0197865e54960f42d6f94c0d0e9003a73fee0e09">
+<meta name="bureau-source-sha256" content="f6d84851428f42dc6482cc3c9bd7348d0acf42205853f58a363aeebfac355022">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4239,15 +4239,15 @@ reports counts by file and rule without matched values, and exits 0 for
 clean text, 1 for hits or 2 for errors. Both commands inspect raw text
 and standard-library-decoded JSON string tokens, including reasoning,
 thinking and command output. String tokenization retains duplicate
-members and does not depend on object nesting depth. Strings that look
-like JSON are tokenized recursively, including further Unicode escapes,
-with at most four decoding levels and 4,194,304 decoded characters of
-recursive work in each of the two file passes (the detection pass shares
-this budget with assembled streams). At either limit the outer raw
-token’s contributing lines are redacted with <code>json-limit</code>,
-even if the content might be harmless. Escaped quotes, surrogate pairs
-and lone surrogates use the standard-library decoder. This is bounded
-format/pattern detection, not proof that all secrets were found.</p>
+members and does not depend on object nesting depth. Nested JSON strings
+allow four decoding levels and 4,194,304 decoded characters per JSONL
+record, shared by sibling and nested strings within that record.
+Independent records have independent budgets. At either limit the outer
+raw token’s contributing lines are redacted with
+<code>json-limit</code>, even if harmless. Escaped quotes, surrogate
+pairs and lone surrogates use the standard-library decoder. This is
+bounded format/pattern detection, not proof that all secrets were
+found.</p>
 <p>Vendor formats, private-key headers and simple password/secret equals
 assignments reuse the public <code>SECRET_RULES</code> and
 <code>rule_matches()</code> from <code>bureau-secrets.py</code>.
@@ -4266,25 +4266,45 @@ thresholds. Decoded sensitive keys retain quoted-value context across up
 to 4096 raw characters of whitespace/colon context, including newlines.
 An unterminated sensitive JSON string value is redacted through its raw
 line boundary.</p>
+<p><strong>Exports omit streaming fragment text, whatever its content,
+and keep complete messages.</strong> Every fragment payload string
+becomes <code>[stream fragment omitted]</code>. This includes Claude
+<code>content_block_delta</code> text, thinking, signature and
+input-JSON deltas, plus initial text/thinking/signature in
+<code>content_block_start</code>; Codex
+<code>response.output_text.delta</code>,
+<code>response.reasoning_text.delta</code>,
+<code>response.reasoning_summary_text.delta</code> and
+<code>response.function_call_arguments.delta</code>; and app-server
+<code>item/agentMessage/delta</code>,
+<code>item/reasoning/textDelta</code>,
+<code>item/reasoning/summaryTextDelta</code> and
+<code>item/commandExecution/outputDelta</code>. Unknown delta-shaped
+records are treated conservatively as fragments, including payloads
+without usable stream IDs or with duplicate members. The JSON envelope
+remains valid for valid fragment records; other fields receive the
+normal raw/decoded-token scan. Complete assistant messages, final
+snapshots, done records, tool results and other records remain, scanned
+and redacted normally. Raw logs stay unchanged locally for anyone who
+needs the stream.</p>
 <p><code>export</code> requires a new destination outside the original
 run and Git worktrees. It writes separate redacted UTF-8 copies and a
 <code>REDACTION.txt</code> manifest with per-rule counts, original
-SHA-256 digests, sanitized source/exported names and omissions. Every
-output is scanned again; files that still match are omitted and export
-exits 2 after completing safe files. Binary/nonregular files and the
-exact reserved manifest name are omitted. The manifest name is reserved
-before source names are allocated; casefold-equivalent names and other
-collisions receive numbered names. Names in both <code>scan</code>
-output and exports use the same decoded-aware sanitization. Counts
-collect raw, decoded and assembled detections before replacing text.
-Value spans and exact source positions deduplicate each rule’s
-overlapping views of the same occurrence, including partial per-fragment
-matches within an assembled match; distinct occurrences still count
-separately even when one replacement removes their whole line.
-Substring-only removals do not add detections or inflate manifest
-counts. Complete private-key blocks subsume their inner format rules;
-exact caller-credential hits still count. Raw provider logs, including
-reasoning and thinking, and metadata evidence remain byte-identical.</p>
+SHA-256 digests, sanitized source/exported names and omissions. Each
+exported file has <code>fragment_payloads_omitted</code>, counting
+replaced payload strings (zero for complete records); this discloses
+that the copy is incomplete by design. Export rule counts describe
+detections in the individual original records, before omission; export
+never assembles fragments. Use <code>scan</code> on originals for
+detections spanning fragments. Every output is scanned again; files that
+still match are omitted and export exits 2 after completing safe files.
+Binary/nonregular files and the exact reserved manifest name are
+omitted. The manifest name is reserved before source names are
+allocated; casefold-equivalent names and other collisions receive
+numbered names. Names in both <code>scan</code> output and exports use
+the same decoded-aware sanitization. Complete private-key blocks subsume
+their inner format rules; exact caller-credential hits still count. Raw
+provider logs and metadata evidence remain byte-identical.</p>
 <p>Export never follows source symlinks. It holds the destination root
 open as a directory descriptor, creates/opens descendants relative to
 held parent descriptors with <code>O_NOFOLLOW</code>, and creates copies
@@ -4292,61 +4312,40 @@ and the manifest exclusively with mode 0600; directories use mode 0700.
 Replacing a destination subdirectory with a symlink before it is opened
 fails closed with a path-free diagnostic and sends no bytes through that
 link. Partial-output cleanup also uses directory descriptors.</p>
-<p>Each file uses two passes. The first collects detected values from
-raw text, decoded JSON string tokens (including nested strings) and
-recognized assembled fragment streams. Claude text/thinking/input-JSON
-fragments use session/message/block index; a message-start ID selects
-message identity. Codex response deltas use response/item/content
-identifiers; app-server deltas use thread/turn/item identifiers and
-content/summary indices. Start text and every delta for a key are
-appended in file order, and the full concatenation is scanned once.
-Repeated starts, early stops, done records and other lifecycle events
-never discard a buffer or exclude its neighbours. Different explicit
-message/block keys and files are not joined; reusing a key without a new
-message ID can conservatively join unrelated text. Codex exec item
-text/output and final/done records are snapshots, scanned individually
-rather than appended.</p>
-<p>The second pass indexes all eight-character substrings of the
-detected values and removes whole JSON string tokens sharing any such
-substring, including earlier partial fragments of a secret detected only
-in a later snapshot. Nested decoded strings use the same policy. Eight
-characters reduce accidental matches on high-entropy credentials (a
-specified eight-character sequence has probability 1/16⁸ for uniform hex
-or 1/62⁸ for a uniform 62-character alphabet, before accounting for
-multiple comparisons); this is a conservative removal rule, with
-possible false positives on repetitive values, common substrings or
-large inputs. Partial tokens shorter than eight characters are outside
-this substring guarantee unless an assembled detection covers them. No
-entropy floor is added to the existing detection rules. Per-token index
-lookups take linear work in the input length, independent of the number
-of detected values.</p>
-<p>Each key permits 65,536 UTF-8 bytes and 4096 fragments across its
-entire file lifetime. Overflow redacts every past and future fragment of
-that key with <code>stream-limit</code> (one limit count per key).
-Across all keys, a file permits 8,388,608 fragment bytes, including
-fragments of already overflowing keys. Distinct detected values permit
-4,194,304 characters in total, bounding retained values and
-substring-index construction to at most that many eight-grams. Exceeding
-either file-wide bound fails closed: <code>scan</code> exits 2 with a
-path-free error; <code>export</code> omits that file, records a generic
-omission and digest, completes safe files and exits 2. No partial counts
-for the omitted file enter the manifest. Unknown, malformed and
-duplicate-member envelopes receive raw/decoded scanning and the
-substring pass, without fragment assembly.</p>
-<p>Raw-visible matches become <code>[redacted:&lt;rule-id&gt;]</code>,
-expanding to the whole containing plain JSON string interior when it
-shares a detected substring. Decoded-only hits, complete private-key
-ranges and lines contributing to a detected assembled span become
-<code>[redacted-line:&lt;rule-id&gt;]</code>. Substring-only token
-removals use <code>[redacted-line:partial-secret]</code>; the whole
-fragment strings are removed, and those lines may no longer be valid
-JSON. Untouched text preserves whitespace, member order and duplicate
-members byte for byte. Bare hex/base64 strings, paths and the word token
-alone are not patterns; assignment references and placeholders are
-excluded. Other encodings, unrecognized fragmented event shapes, secrets
-split across files and arbitrary private prose are outside this
-scanner's coverage, so review an export before sharing it. Publishing to
-Linear, GitHub and Telegram is outside these commands.</p>
+<p>Only <code>scan</code> assembles recognized fragments for counting.
+Claude streams use session/message/block identity, including an explicit
+block-start message ID on subsequent implicit-ID deltas. Codex response
+streams use response/item/content identifiers; app-server streams use
+thread/turn/item identifiers and content/summary indices. A stream's
+lifetime concatenation survives start/stop/done events. Its lifecycle
+segments are also scanned separately, so key reuse cannot hide a fresh
+credential behind unrelated earlier text. Exact source provenance
+deduplicates overlapping raw, decoded, lifetime and segment views of
+each occurrence; repeated occurrences still count separately. Complete
+snapshots are scanned individually. Unknown, malformed or
+duplicate-member envelopes receive the ordinary scan without
+assembly.</p>
+<p>Assembly retains at most 16,777,216 characters across 262,144
+relevant records per file. Past either scan-only bound it counts one
+<code>stream-limit</code> note, scans retained lifetime/segment views
+and continues the normal individual-record scan. Fragment-spanning
+counts can therefore be incomplete after that note. Each character
+participates in at most one lifetime and one segment view; lifecycle
+handling never walks all pending keys. Assembly does not control export
+masking, size or completeness. There is no file-wide detected-value
+index, substring propagation, per-key fragment limit or fragment-limit
+file omission.</p>
+<p>Raw-visible matches become <code>[redacted:&lt;rule-id&gt;]</code>;
+decoded-only hits and complete private-key ranges normally become
+<code>[redacted-line:&lt;rule-id&gt;]</code>. Fragment envelopes instead
+replace the contributing string interiors to preserve valid JSON; a
+matched numeric metadata value becomes a quoted marker. Untouched text
+preserves whitespace, member order and duplicate members byte for byte.
+Bare hex/base64 strings, paths and the word token alone are not
+patterns; assignment references and placeholders are excluded. Other
+encodings, secrets split across files and arbitrary private prose remain
+outside detection coverage, so review an export before sharing it.
+Publishing to Linear, GitHub and Telegram is outside these commands.</p>
 <h3 id="risk-tier">Risk tier</h3>
 <p>The acceptance brief includes a mechanical <code>low</code>,
 <code>normal</code> or <code>high</code> tier and the counts/paths

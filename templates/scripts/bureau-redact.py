@@ -97,13 +97,11 @@ MAX_PASSES = 8
 MAX_JSON_DEPTH = 4
 MAX_JSON_WORK = 4 * 1024 * 1024
 MAX_CONTEXT = 4096
-MAX_BLOCK = 64 * 1024
-MAX_FRAGMENTS = 4096
-MAX_ASSEMBLED_BYTES = 8 * 1024 * 1024
-MAX_VALUE_WORK = 4 * 1024 * 1024
-# Eight characters keep short partials useful while limiting accidental matches
-# on high-entropy hex (1/16**8 per specified gram) and base62 (1/62**8) values.
-SECRET_SUBSTRING = 8
+# Scan-only assembly bounds; exports never consume assembled text. Both views
+# (the lifetime and each lifecycle segment) inspect at most twice this input.
+MAX_STREAM_WORK = 16 * 1024 * 1024
+MAX_STREAM_RECORDS = 262144
+STREAM_OMITTED = '[stream fragment omitted]'
 
 
 def _secret_value(value):
@@ -276,7 +274,7 @@ def _json_tokens(text):
             start = None
 
 
-def _replace_detected(text, hits, lines):
+def _replace_detected(text, hits, lines, preserve_fragments=False):
     # Expand decoded/block hits to raw LF lines; retain all other detections
     # as precise replacement spans. Counts were collected before this union.
     offsets = [0] + [match.end() for match in re.finditer('\n', text)]
@@ -286,6 +284,46 @@ def _replace_detected(text, hits, lines):
         last = bisect_right(offsets, end - 1)
         replacements.append((offsets[first], offsets[last] if last < len(offsets) else len(text),
                              priority, rule, True))
+    if preserve_fragments and replacements:
+        # Valid fragment records keep their JSON envelope even when another
+        # member has a decoded-only hit. Replace the contributing string token
+        # interiors instead of the ordinary whole-line representation.
+        protected, token_replacements, offset = [], [], 0
+        ordered = _merge_spans(hits)
+        hit_starts = [a for a, _, _, _ in ordered]
+        for line in io.StringIO(text, newline='\n'):
+            end = offset + len(line)
+            if STREAM_OMITTED in line and any(_fragment_tokens(line)):
+                protected.append((offset, end))
+                strings = list(_json_tokens(line))
+                candidates = [(a + 1, b - 1, value, False) for a, b, value in strings]
+                # Exact inherited credentials can also occur as JSON numbers.
+                # Quote a replacement for a non-string scalar to keep JSON valid.
+                cursor = 0
+                for a, b, _ in strings + [(len(line), len(line), '')]:
+                    for scalar in re.finditer(r'-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null', line[cursor:a]):
+                        candidates.append((cursor + scalar.start(), cursor + scalar.end(), None, None))
+                    cursor = b
+                for a, b, value, whole in candidates:
+                    if value == STREAM_OMITTED: continue
+                    index = bisect_right(hit_starts, offset + b - 1) - 1
+                    if index >= 0 and ordered[index][1] > offset + a:
+                        _, _, priority, rule = ordered[index]
+                        token_replacements.append((offset + a, offset + b, priority, rule, whole))
+            offset = end
+        # Subtract protected lines from the normal raw/whole-line spans.
+        starts = [a for a, _ in protected]
+        clipped = []
+        for a, b, priority, rule, whole in replacements:
+            index = max(0, bisect_right(starts, a) - 1)
+            while index < len(protected) and protected[index][0] < b:
+                left, right = protected[index]
+                if left > a: clipped.append((a, min(left, b), priority, rule, whole))
+                a = max(a, right)
+                if a >= b: break
+                index += 1
+            if a < b: clipped.append((a, b, priority, rule, whole))
+        replacements = clipped + token_replacements
     merged = []
     for start, end, priority, rule, whole in sorted(replacements):
         if merged and start < merged[-1][1]:
@@ -298,7 +336,9 @@ def _replace_detected(text, hits, lines):
         ending = ('\r\n' if text[max(start, end - 2):end] == '\r\n'
                   else '\n' if text[end - 1:end] == '\n' else '') if whole else ''
         tag = 'redacted-line' if whole else 'redacted'
-        output.extend((text[offset:start], '[' + tag + ':' + rule + ']' + ending)); offset = end
+        marker = '[' + tag + ':' + rule + ']'
+        if whole is None: marker = json.dumps(marker)
+        output.extend((text[offset:start], marker + ending)); offset = end
     output.append(text[offset:])
     return ''.join(output)
 
@@ -376,7 +416,7 @@ def _value_after_key(text, end):
     return end + context.end() if context else None
 
 
-def _inspect_json(text, exact, depth, budget, values=None):
+def _inspect_json(text, exact, depth, budget):
     hits = _fixed_spans(text, exact)
     tokens = list(_json_tokens(text))
     private = [(*span, -1, 'private-key') for span in _private_spans(text, tokens)]
@@ -386,7 +426,14 @@ def _inspect_json(text, exact, depth, budget, values=None):
     hit_starts, hit_ends, furthest = [], [], 0
     for start, end, _, _ in ordered:
         hit_starts.append(start); furthest = max(furthest, end); hit_ends.append(furthest)
+    record_end = -1
     for index, (start, end, value) in enumerate(tokens):
+        # Independent JSONL records do not exhaust one another's decoding
+        # budget. Nested tokens and siblings within a record still share it.
+        if depth == 0 and start >= record_end:
+            budget = [MAX_JSON_WORK]
+            newline = text.find('\n', start)
+            record_end = len(text) if newline < 0 else newline + 1
         decoded = []
         changed = value != text[start + 1:end - 1]
         nested = value.lstrip().startswith(('{', '[', '"'))
@@ -395,7 +442,7 @@ def _inspect_json(text, exact, depth, budget, values=None):
                 decoded = [(start, end, 1, 'json-limit')]
             else:
                 budget[0] -= len(value)
-                found, _ = _inspect_json(value, exact, depth + 1, budget, values)
+                found, _ = _inspect_json(value, exact, depth + 1, budget)
                 decoded = _map_decoded_spans(text, start, end, found) if found else []
             if decoded:
                 hits.extend(decoded)
@@ -427,9 +474,6 @@ def _inspect_json(text, exact, depth, budget, values=None):
         if (rule not in ('private-key', 'bureau-own-secret') and block >= 0
                 and end <= private[block][1]): continue
         visible.append(hit)
-    if values is not None:
-        for start, end, _, rule in visible:
-            if rule != 'json-limit': values.add(text[start:end])
     return visible, lines
 
 
@@ -443,66 +487,88 @@ def _distinct_hits(hits):
     return [hit for spans in grouped.values() for hit in _merge_spans(spans)]
 
 
-class _DetectedValues:
-    """Bound both retained values and construction work for the substring index."""
-    def __init__(self):
-        self.values, self.size = set(), 0
-
-    def add(self, value):
-        if not value or value in self.values: return
-        self.size += len(value)
-        if self.size > MAX_VALUE_WORK:
-            raise RedactionError('Secret scanner detected-value limit reached.')
-        self.values.add(value)
-
-    def index(self):
-        return {value[i:i + SECRET_SUBSTRING] for value in self.values
-                for i in range(len(value) - SECRET_SUBSTRING + 1)}
+# The provider persists raw JSONL from Claude and Codex, including partial
+# messages. Classify payloads independently of IDs and successful assembly.
+RESPONSE_DELTAS = ('response.output_text.delta', 'response.reasoning_text.delta',
+                   'response.reasoning_summary_text.delta', 'response.function_call_arguments.delta')
+APP_DELTAS = ('item/agentMessage/delta', 'item/reasoning/textDelta',
+              'item/reasoning/summaryTextDelta', 'item/commandExecution/outputDelta')
 
 
-def _shares_secret(value, index):
-    return any(value[i:i + SECRET_SUBSTRING] in index
-               for i in range(len(value) - SECRET_SUBSTRING + 1))
+class _Pairs(list):
+    """Keep duplicate object members and their lexical string-token order."""
 
 
-def _partial_lines(text, index, depth=0, budget=None):
-    """Second pass: select whole tokens if any decoded layer shares a gram.
+def _fragment_tokens(line):
+    """Yield every payload token, including unknown delta-shaped envelopes.
 
-    Each gram lookup has constant bounded width, independent of secret count.
+    Initial Claude block text is also partial stream content. Snapshots, done
+    records and tool results have no delta shape and keep their normal scan.
+    Parsing is only for classification; lexical tokens preserve duplicates,
+    whitespace and exact escape boundaries when a payload is replaced.
     """
-    if not index: return []
-    if budget is None: budget = [MAX_JSON_WORK]
-    lines = []
-    for start, end, value in _json_tokens(text):
-        if _shares_secret(value, index):
-            lines.append((start, end, 1, 'partial-secret'))
-            continue
-        if value != text[start + 1:end - 1] or value.lstrip().startswith(('{', '[', '"')):
-            if depth >= MAX_JSON_DEPTH or len(value) > budget[0]:
-                lines.append((start, end, 1, 'json-limit'))
-            else:
-                budget[0] -= len(value)
-                if _partial_lines(value, index, depth + 1, budget):
-                    lines.append((start, end, 1, 'partial-secret'))
-    return lines
+    try:
+        event = json.loads(line, object_pairs_hook=_Pairs)
+    except (ValueError, RecursionError):
+        # A malformed delta-like record cannot be classified. Conservatively
+        # omit its string values (keys stay intact) before the ordinary scan.
+        tokens = list(_json_tokens(line))
+        if not any('delta' in value.lower() for _, _, value in tokens): return
+        for start, end, value in tokens:
+            if _value_after_key(line, end) is None: yield start, end, value
+        return
+    if not isinstance(event, (list, _Pairs)): return
+    tokens = iter(_json_tokens(line))
+    stack = [(event, 'normal')]
+    metadata = {'type', 'method', 'id', 'session_id', 'parent_tool_use_id',
+                'message_id', 'item_id', 'response_id', 'threadId', 'turnId', 'itemId'}
+    while stack:
+        value, mode = stack.pop()
+        if isinstance(value, str):
+            token = next(tokens)
+            if mode == 'payload': yield token
+        elif isinstance(value, _Pairs):
+            headers = [item for key, item in value if key in ('type', 'method') and isinstance(item, str)]
+            delta_header = any('delta' in item.lower() for item in headers)
+            complete = (mode == 'complete' or (not delta_header and any(item in ('assistant', 'result', 'tool_result',
+                        'item.updated', 'item.completed', 'response.completed') or
+                        item.endswith(('.done', '/completed')) for item in headers)))
+            claude = not complete and any(item in ('content_block_start', 'content_block_delta') for item in headers)
+            response = not complete and any(item in RESPONSE_DELTAS for item in headers)
+            app = not complete and any(item in APP_DELTAS for item in headers)
+            unknown = (not (complete or claude or response or app) and
+                       (any('delta' in item.lower() for item in headers) or
+                        any('delta' in key.lower() for key, _ in value)))
+            children = []
+            for key, item in value:
+                child_mode = 'complete' if complete else 'normal'
+                if mode == 'payload' or unknown:
+                    if key not in metadata: child_mode = 'payload'
+                if claude and key == 'delta': child_mode = 'payload'
+                if claude and key == 'content_block': child_mode = 'initial'
+                if mode == 'initial' and key in ('text', 'thinking', 'signature', 'partial_json'):
+                    child_mode = 'payload'
+                if response and key == 'delta': child_mode = 'payload'
+                if app and key == 'params': child_mode = 'app'
+                if mode == 'app' and key == 'delta': child_mode = 'payload'
+                children.extend(((key, 'normal'), (item, child_mode)))
+            stack.extend(reversed(children))
+        elif isinstance(value, list):
+            stack.extend((item, mode) for item in reversed(value))
 
 
-def _substring_replacements(text, hits, index):
-    # A plain raw-visible match retains its established rule/JSON representation,
-    # expanding to the WHOLE string interior. Decoded/partial-only matches erase
-    # the whole line. Existing decoded/stream diagnostics have priority over this
-    # additional removal, and substring matches never add occurrence counts.
-    direct = _merge_spans(hits)
-    tokens, lines, position = [], [], -1
-    for start, end, _, rule in _partial_lines(text, index):
-        while position + 1 < len(direct) and direct[position + 1][0] < end:
-            position += 1
-        if (rule == 'partial-secret' and position >= 0 and direct[position][1] > start
-                and chr(92) not in text[start:end]):
-            tokens.append((start + 1, end - 1, *direct[position][2:]))
-        else:
-            lines.append((start, end, 30, rule))
-    return tokens, lines
+def _omit_fragments(text):
+    pieces, cursor, offset, count = [], 0, 0, 0
+    for line in io.StringIO(text, newline='\n'):
+        # Escaped JSON names must be decoded before classifying a record.
+        if 'delta' in line.lower() or 'content_block_start' in line or '\\' in line:
+            for start, end, _ in _fragment_tokens(line):
+                pieces.extend((text[cursor:offset + start], json.dumps(STREAM_OMITTED)))
+                cursor = offset + end
+                count += 1
+        offset += len(line)
+    pieces.append(text[cursor:])
+    return ''.join(pieces), count
 
 
 def _fragment_token(event, container, field, line):
@@ -530,91 +596,141 @@ def _fragment_token(event, container, field, line):
     raise RedactionError('Secret scanner fragment provenance unavailable.')
 
 
-def _stream_spans(text, exact, budget, values):
-    """Append every fragment for a key, independent of start/stop lifecycles.
+def _stream_spans(text, exact):
+    """Scan-only lifetime and lifecycle views, with shared source provenance.
 
-    Only message-start IDs select Claude message identity. Closing a session
-    does no work and never discards fragments or identity. Exec item snapshots
-    and done records receive the ordinary scan and enter the same value index.
+    Starts/stops create segment boundaries without discarding the lifetime.
+    Both views are needed: anomalous early stops must not hide split secrets,
+    while reused keys must not prepend unrelated text to a fresh credential.
     """
-    blocks, messages, lines, coverage, counts = {}, {}, [], {}, Counter()
-    total_bytes = 0
-    def add(key, event, container, field, line, offset):
-        nonlocal total_bytes
+    blocks, messages, identities, epochs, coverage = {}, {}, {}, {}, {}
+    lifecycle = {}
+    work, records, limited = 0, 0, False
+    counts = Counter()
+
+    def add(key, event, container, field, line, offset, epoch=0, boundary=False):
+        nonlocal work, limited
         value = container[field]
-        size_bytes = len(value.encode('utf-8', errors='surrogatepass'))
-        total_bytes += size_bytes
-        if total_bytes > MAX_ASSEMBLED_BYTES:
-            raise RedactionError('Secret scanner assembled-file limit reached.')
-        start, end = offset, offset + len(line)
-        state = blocks.setdefault(key, dict(parts=[], fragments=[], size=0, bytes=0, closed=False))
-        if state['closed']:
-            lines.append((start, end, 1, 'stream-limit')); return
+        work += len(value)
+        if work > MAX_STREAM_WORK:
+            limited = True
+            return
+        state = blocks.setdefault(key, dict(parts=[], fragments=[], size=0, cuts=[0], epoch=epoch))
+        if boundary or state['epoch'] != epoch:
+            state['cuts'].append(state['size'])
+        state['epoch'] = epoch
         size = state['size']
-        token_start, token_end, _ = _fragment_token(event, container, field, line)
-        state['fragments'].append((size, size + len(value), offset + token_start, offset + token_end, start, end))
-        if state['bytes'] + size_bytes > MAX_BLOCK or len(state['fragments']) > MAX_FRAGMENTS:
-            counts['stream-limit'] += 1
-            lines.extend((a, b, 1, 'stream-limit') for _, _, _, _, a, b in state['fragments'])
-            state.update(parts=[], fragments=[], size=0, bytes=0, closed=True)
-        else:
-            state['parts'].append(value)
-            state['size'] += len(value); state['bytes'] += size_bytes
+        a, b, _ = _fragment_token(event, container, field, line)
+        state['fragments'].append((size, size + len(value), offset + a, offset + b))
+        state['parts'].append(value)
+        state['size'] += len(value)
+
+    def cut(key):
+        if key in blocks: blocks[key]['cuts'].append(blocks[key]['size'])
+
     def unique(pairs):
         value = {}
         for key, item in pairs:
             if key in value: raise ValueError('duplicate event field')
             value[key] = item
         return value
+
     offset = 0
     for line in io.StringIO(text, newline='\n'):
-        start, end = offset, offset + len(line); offset = end
-        if not any(mark in line for mark in ('content_block_', 'message_start',
-                                             '.delta', '/delta', 'Delta')): continue
+        start = offset; offset += len(line)
+        if limited: continue
+        if not any(mark in line for mark in ('content_block_', 'message_', '.delta', '.done',
+                                             '/delta', 'Delta', '.completed', '/completed', '\\')): continue
         try: event = json.loads(line, object_pairs_hook=unique)
         except (ValueError, RecursionError): continue
         if not isinstance(event, dict): continue
         inner = event.get('event') if event.get('type') == 'stream_event' else event
         if not isinstance(inner, dict): continue
         kind = inner.get('type')
+        response_kind = kind.replace('.done', '.delta') if isinstance(kind, str) else None
+        if not (kind in ('message_start', 'message_stop', 'content_block_start', 'content_block_delta',
+                         'content_block_stop', 'response.completed', 'response.output_item.done') or
+                response_kind in RESPONSE_DELTAS or event.get('method') in (*APP_DELTAS, 'item/completed', 'turn/completed')):
+            continue
+        records += 1
+        if records > MAX_STREAM_RECORDS:
+            limited = True; continue
         session = (event.get('session_id'), event.get('parent_tool_use_id'))
         if not all(value is None or isinstance(value, str) for value in session): continue
-        if kind == 'message_start':
+        if kind in ('message_start', 'message_stop'):
+            epochs[session] = epochs.get(session, 0) + 1
             message = inner.get('message')
             if isinstance(message, dict) and isinstance(message.get('id'), str):
                 messages[session] = message['id']
-        elif kind in ('content_block_start', 'content_block_delta'):
+        elif kind in ('content_block_start', 'content_block_delta', 'content_block_stop'):
             index = inner.get('index')
-            message = inner.get('message_id', messages.get(session))
-            if type(index) is not int or index < 0 or not (message is None or isinstance(message, str)): continue
+            explicit = inner.get('message_id')
+            if type(index) is not int or index < 0 or not (explicit is None or isinstance(explicit, str)): continue
+            slot = (session, messages.get(session), index)
+            if explicit is not None: identities[slot] = explicit
+            message = explicit if explicit is not None else identities.get(slot, messages.get(session))
             key = ('claude', session, message, index)
+            if kind == 'content_block_stop':
+                cut(key); continue
             delta = inner.get('delta') if kind == 'content_block_delta' else inner.get('content_block')
-            if not isinstance(delta, dict): continue
-            if not isinstance(delta.get('type'), str): continue
+            if not isinstance(delta, dict) or not isinstance(delta.get('type'), str): continue
             field = {'thinking_delta': 'thinking', 'text_delta': 'text', 'input_json_delta': 'partial_json',
-                     'thinking': 'thinking', 'text': 'text'}.get(delta.get('type'))
+                     'signature_delta': 'signature', 'thinking': 'thinking', 'text': 'text'}.get(delta['type'])
             if field and isinstance(delta.get(field), str):
-                add(key, event, delta, field, line, start)
-        elif kind in ('response.output_text.delta', 'response.reasoning_text.delta',
-                      'response.reasoning_summary_text.delta', 'response.function_call_arguments.delta'):
+                add(key, event, delta, field, line, start, epochs.get(session, 0), kind == 'content_block_start')
+        elif kind in RESPONSE_DELTAS or (isinstance(kind, str) and kind.replace('.done', '.delta') in RESPONSE_DELTAS):
             item = inner.get('item_id')
             index = inner.get('content_index', inner.get('summary_index', inner.get('output_index', 0)))
             response = inner.get('response_id')
-            if (isinstance(item, str) and type(index) is int and index >= 0
-                    and (response is None or isinstance(response, str)) and isinstance(inner.get('delta'), str)):
-                add(('codex-response', response, item, index, kind), event, inner, 'delta', line, start)
-        elif event.get('method') in ('item/agentMessage/delta', 'item/reasoning/textDelta',
-                                     'item/reasoning/summaryTextDelta', 'item/commandExecution/outputDelta'):
+            if not (isinstance(item, str) and type(index) is int and index >= 0
+                    and (response is None or isinstance(response, str))): continue
+            key = ('codex-response', response, item, index, kind.replace('.done', '.delta'))
+            if kind.endswith('.done'): cut(key)
+            elif isinstance(inner.get('delta'), str):
+                epoch = (lifecycle.get(('response', response), 0), lifecycle.get(('response-item', response, item), 0))
+                add(key, event, inner, 'delta', line, start, epoch)
+        elif event.get('method') in APP_DELTAS:
             params = event.get('params')
             if not isinstance(params, dict): continue
             ids = tuple(params.get(field) for field in ('threadId', 'turnId', 'itemId'))
             index = params.get('contentIndex', params.get('summaryIndex', 0))
             if (all(isinstance(value, str) for value in ids) and type(index) is int
                     and index >= 0 and isinstance(params.get('delta'), str)):
-                add(('codex-app', *ids, index, event['method']), event, params, 'delta', line, start)
+                epoch = (lifecycle.get(('app-turn', *ids[:2]), 0), lifecycle.get(('app-item', *ids), 0))
+                add(('codex-app', *ids, index, event['method']), event, params, 'delta', line, start, epoch)
+        elif kind == 'response.completed':
+            response = inner.get('response')
+            if isinstance(response, dict) and isinstance(response.get('id'), str):
+                key = ('response', response['id'])
+                lifecycle[key] = lifecycle.get(key, 0) + 1
+        elif kind == 'response.output_item.done':
+            item = inner.get('item')
+            response = inner.get('response_id')
+            if isinstance(item, dict) and isinstance(item.get('id'), str) and (response is None or isinstance(response, str)):
+                key = ('response-item', response, item['id'])
+                lifecycle[key] = lifecycle.get(key, 0) + 1
+        elif event.get('method') in ('item/completed', 'turn/completed'):
+            params = event.get('params')
+            if not isinstance(params, dict): continue
+            ids = [params.get(field) for field in ('threadId', 'turnId', 'itemId')]
+            member = params.get('item' if event['method'] == 'item/completed' else 'turn')
+            slot = 2 if event['method'] == 'item/completed' else 1
+            if isinstance(member, dict): ids[slot] = member.get('id', ids[slot])
+            ids = ids if slot == 2 else ids[:2]
+            if all(isinstance(value, str) for value in ids):
+                key = ('app-item' if slot == 2 else 'app-turn', *ids)
+                lifecycle[key] = lifecycle.get(key, 0) + 1
+
     for state in blocks.values():
-        if state['closed']: continue
-        found, _ = _inspect_json(''.join(state['parts']), exact, 0, budget, values)
+        assembled = ''.join(state['parts'])
+        found, _ = _inspect_json(assembled, exact, 0, [MAX_JSON_WORK])
+        cuts = state['cuts'] + [state['size']]
+        # Segment slices partition the lifetime, so their total work is linear.
+        if len(cuts) > 2:
+            for a, b in zip(cuts, cuts[1:]):
+                if a == b: continue
+                hits, _ = _inspect_json(assembled[a:b], exact, 0, [MAX_JSON_WORK])
+                found.extend((a + c, a + d, p, rule) for c, d, p, rule in hits)
         fragments = state['fragments']
         ends = [part[1] for part in fragments]
         contributed = {}
@@ -622,18 +738,16 @@ def _stream_spans(text, exact, budget, values):
             counts[rule] += 1
             first, last = bisect_right(ends, start), bisect_right(ends, end - 1)
             for index in range(first, last + 1):
-                left, right, a, b, line_start, line_end = fragments[index]
+                left, right, a, b = fragments[index]
                 if right <= left: continue
-                lines.append((line_start, line_end, priority, rule))
                 contributed.setdefault(index, []).append(
                     (max(start, left) - left, min(end, right) - left, priority, rule))
-        # Decode/map each contributing token once, even if it holds many hits.
-        # Never project across intervening records or unrelated event members.
         for index, spans in contributed.items():
             a, b = fragments[index][2:4]
             for hit in _map_decoded_spans(text, a, b, spans):
                 coverage.setdefault(hit[3], []).append(hit)
-    return counts, lines, coverage
+    if limited: counts['stream-limit'] += 1
+    return counts, coverage
 
 
 def _without_stream_duplicates(hits, coverage):
@@ -655,17 +769,28 @@ def _without_stream_duplicates(hits, coverage):
         else: yield hit
 
 
-def redact_stream(text):
-    """Two passes per file: collect values/occurrences, then erase all views."""
-    exact, values = _exact_pattern(None), _DetectedValues()
-    budget = [MAX_JSON_WORK]
-    hits, lines = _inspect_json(text, exact, 0, budget, values)
-    counts, stream_lines, coverage = _stream_spans(text, exact, budget, values)
-    lines.extend(stream_lines)
+def scan_counts(text):
+    """Count original occurrences; assembled text never enters an export."""
+    exact = _exact_pattern(None)
+    hits, _ = _inspect_json(text, exact, 0, [MAX_JSON_WORK])
+    counts, coverage = _stream_spans(text, exact)
     counts.update(rule for _, _, _, rule in _distinct_hits(_without_stream_duplicates(hits, coverage)))
-    token_hits, partial_lines = _substring_replacements(text, hits, values.index())
-    hits.extend(token_hits); lines.extend(partial_lines)
-    output = _replace_detected(text, hits, lines)
+    return +counts
+
+
+def redact_stream(text):
+    """Omit streaming payloads, then apply the ordinary raw/decoded scan.
+
+    Export counts describe detections in individual original records. Only
+    scan_counts assembles fragments; omissions have their own manifest count.
+    """
+    exact = _exact_pattern(None)
+    hits, lines = _inspect_json(text, exact, 0, [MAX_JSON_WORK])
+    counts = Counter(rule for _, _, _, rule in _distinct_hits(hits))
+    text, omissions = _omit_fragments(text)
+    if omissions:
+        hits, lines = _inspect_json(text, exact, 0, [MAX_JSON_WORK])
+    output = _replace_detected(text, hits, lines, preserve_fragments=bool(omissions))
     output, _ = redact(output)
     return output, +counts
 
@@ -817,6 +942,7 @@ def export_run(source, destination):
                     entries.append(dict(file=label, sha256=digest, omitted='not proven UTF-8 text or reserved manifest name')); continue
                 try:
                     redacted, counts = redact_stream(text)
+                    _, omissions = _omit_fragments(text)
                     _, remaining = redact_stream(redacted)
                 except RedactionError:
                     entries.append(dict(file=label, sha256=digest, omitted='left out: scanner limit or failure'))
@@ -828,7 +954,8 @@ def export_run(source, destination):
                 exported = export_path(relative)
                 _write_export(output_directory, exported, redacted)
                 total.update(counts)
-                entries.append(dict(file=label, exported=exported.as_posix(), sha256=digest, rules=dict(sorted(counts.items()))))
+                entries.append(dict(file=label, exported=exported.as_posix(), sha256=digest, fragment_payloads_omitted=omissions,
+                                    rules=dict(sorted(counts.items()))))
         finally:
             files.close(); os.close(directory)
         report = ('Bureau secret redaction ran on this copy. Originals were not changed.\n'
@@ -870,7 +997,7 @@ def main():
                     if file.is_symlink() or not file.is_file(): raise RedactionError('not a regular file')
                     text = _text(file.read_bytes())
                     if text is None: raise RedactionError('not proven text')
-                    _, counts = redact_stream(text)
+                    counts = scan_counts(text)
                     print(json.dumps(dict(file=redact_stream(str(file))[0], rules=dict(sorted(counts.items())))))
                     hits = hits or bool(counts); own = own or bool(counts.get('bureau-own-secret'))
                 except (OSError, RedactionError):

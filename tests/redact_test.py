@@ -142,22 +142,24 @@ class RedactTests(unittest.TestCase):
             mixed = json.dumps({'a': OWN, 'b': OWN}).replace(OWN, r'fixture-credential-4\u0032', 1)
             self.assertEqual(r.redact_stream(mixed)[1], {'bureau-own-secret': 2})
 
-    def check_round_one_export(self, text, expected, absent=()):
+    def check_round_one_export(self, text, expected, absent=(), export_counts=None):
         run = self.root/'run'; run.mkdir()
         original = run/'stdout.jsonl'; original.write_bytes(text.encode())
         before = original.read_bytes()
         destination = self.root/'copy'
         with patch.dict(os.environ, ENV, clear=True):
             output, counts = r.redact_stream(text)
-            self.assertEqual(counts, expected)
+            self.assertEqual(r.scan_counts(text), expected)
+            if export_counts is None: export_counts = expected
+            self.assertEqual(counts, export_counts)
             r.export_run(run, destination)
             exported = (destination/'stdout.jsonl').read_bytes().decode('utf-8')
             self.assertEqual(exported, output)
             for value in absent: self.assertNotIn(value, exported)
             self.assertEqual(r.redact_stream(exported)[1], {})
         rows = (destination/'REDACTION.txt').read_text().splitlines()
-        self.assertEqual(json.loads(rows[1].split(': ', 1)[1]), expected)
-        self.assertEqual(json.loads(rows[3])['rules'], expected)
+        self.assertEqual(json.loads(rows[1].split(': ', 1)[1]), export_counts)
+        self.assertEqual(json.loads(rows[3])['rules'], export_counts)
         self.assertEqual(original.read_bytes(), before)
         return output
 
@@ -190,8 +192,8 @@ class RedactTests(unittest.TestCase):
                                itemId=method, delta=part)) for part in (token[:10], token[10:]))
         records.append(dict(type='assistant', message=dict(content=[dict(type='text', text=token)])))
         text = '\n'.join(map(json.dumps, records)) + '\n'
-        output = self.check_round_one_export(text, {'github-token': 12}, (token[:10], token[10:]))
-        self.assertEqual(output.count('[redacted-line:github-token]'), len(records) - 1)
+        output = self.check_round_one_export(text, {'github-token': 12}, (token[:10], token[10:]), export_counts={'github-token': 1})
+        self.assertEqual(output.count('[stream fragment omitted]'), len(records) - 1)
 
     def test_round_two_lifecycle_anomalies(self):
         token = 'gh' + 'p_' + os.urandom(18).hex()
@@ -208,10 +210,10 @@ class RedactTests(unittest.TestCase):
             records.extend(case)
             with self.subTest(kind=kind), patch.dict(os.environ, ENV, clear=True):
                 output, counts = r.redact_stream('\n'.join(map(json.dumps, case)))
-                self.assertEqual(counts, {'github-token': 1})
+                self.assertEqual(r.scan_counts('\n'.join(map(json.dumps, case))), {'github-token': 1})
                 self.assertNotIn(token[:10], output); self.assertNotIn(token[10:], output)
         self.check_round_one_export('\n'.join(map(json.dumps, records)), {'github-token': 3},
-                                    (token[:10], token[10:]))
+                                    (token[:10], token[10:]), export_counts={})
 
     def test_round_two_final_snapshots(self):
         token = 'gh' + 'p_' + os.urandom(18).hex()
@@ -230,28 +232,6 @@ class RedactTests(unittest.TestCase):
                 self.assertNotIn(partial, output)
         self.check_round_one_export('\n'.join(map(json.dumps, records)), {'github-token': 3}, (partial,))
 
-    def test_round_two_substring_negative_control(self):
-        token = 'gh' + 'p_' + os.urandom(18).hex()
-        # No prefix, no stream assembly, and nested escapes: only the file-wide
-        # substring index can remove this partial. Seven characters stay public.
-        partial = token[9:-1]
-        escaped = ''.join('\\u%04x' % ord(c) for c in partial)
-        partial_line = json.dumps(dict(text='{"note":"' + escaped + '"}'))
-        short_line = json.dumps(dict(text=token[9:16]))
-        threshold_line = json.dumps(dict(text=token[9:17]))
-        text = '\n'.join((partial_line, json.dumps(dict(text=token)), short_line, threshold_line))
-        def check():
-            output, counts = r.redact_stream(text)
-            self.assertEqual(counts, {'github-token': 1})
-            self.assertNotIn(partial_line, output, 'partial fragment survived substring redaction')
-            self.assertIn(short_line, output)
-            self.assertNotIn(threshold_line, output)
-        with patch.dict(os.environ, ENV, clear=True):
-            check()
-            with patch.object(r, '_shares_secret', return_value=False):
-                with self.assertRaisesRegex(AssertionError, 'partial fragment survived'):
-                    check()
-
     def test_round_two_split_counts(self):
         value = os.urandom(12).hex() + 'Z9'
         records = []
@@ -259,7 +239,8 @@ class RedactTests(unittest.TestCase):
                                        ('Authorization: Bearer ' + value[:10], value[10:]))):
             records.extend(self.claude_delta(part, index=index) for part in parts)
         self.check_round_one_export('\n'.join(map(json.dumps, records)),
-                                    {'secret-assignment': 1, 'bearer-token': 1}, (value[:10], value[10:]))
+                                    {'secret-assignment': 1, 'bearer-token': 1}, (value[:10], value[10:]),
+                                    export_counts={'bearer-token': 1, 'secret-assignment': 1})
 
     def test_round_two_session_work_is_linear(self):
         # Count ALL executed Python lines in the real stream processor, rather
@@ -281,7 +262,7 @@ class RedactTests(unittest.TestCase):
             previous = sys.gettrace()
             try:
                 sys.settrace(trace)
-                r.redact_stream('\n'.join(map(json.dumps, records)))
+                r.scan_counts('\n'.join(map(json.dumps, records)))
             finally:
                 sys.settrace(previous)
             self.assertGreaterEqual(visits[0], size)
@@ -312,51 +293,16 @@ class RedactTests(unittest.TestCase):
         text = '\n'.join(map(json.dumps, records)).replace(value[:10], ''.join('\\u%04x' % ord(c) for c in value[:10]))
         self.check_round_one_export(text, {'bearer-token': 2, 'github-token': 2}, (value, token))
 
-    def test_round_two_file_bounds_omit_and_keep_safe_files(self):
-        token = 'gh' + 'p_' + os.urandom(18).hex()
-        text = '\n'.join(map(json.dumps, [self.claude_delta(token[:10]), self.claude_delta(token[10:])]))
-        for name, limits in (('assembly', dict(MAX_ASSEMBLED_BYTES=16)),
-                             ('values', dict(MAX_VALUE_WORK=16))):
-            run = self.root/name; run.mkdir()
-            (run/'bad.jsonl').write_text(text)
-            (run/'safe.txt').write_text('public diagnostic\n')
-            destination = self.root/(name + '-copy')
-            with patch.dict(os.environ, ENV, clear=True), patch.multiple(r, **limits):
-                with self.assertRaises(r.RedactionError) as error: r.redact_stream(text)
-                self.assertNotIn(token[:10], str(error.exception)); self.assertNotIn(str(run), str(error.exception))
-                with patch('sys.argv', ['bureau-redact.py', 'scan', str(run/'bad.jsonl')]), \
-                        patch('sys.stdout', new_callable=io.StringIO) as out, \
-                        patch('sys.stderr', new_callable=io.StringIO) as err:
-                    self.assertEqual(r.main(), 2)
-                self.assertEqual(out.getvalue(), '')
-                self.assertNotIn(str(run), err.getvalue()); self.assertNotIn(token[:10], err.getvalue())
-                with self.assertRaises(r.RedactionError): r.export_run(run, destination)
-            self.assertFalse((destination/'bad.jsonl').exists())
-            self.assertEqual((destination/'safe.txt').read_text(), 'public diagnostic\n')
-            self.assertIn('scanner limit or failure', (destination/'REDACTION.txt').read_text())
-            self.assertIn('Counts per rule: {}', (destination/'REDACTION.txt').read_text())
-            self.assertEqual((run/'bad.jsonl').read_text(), text)
-        with patch.object(r, 'MAX_ASSEMBLED_BYTES', 16):
-            # Global budget crosses keys, and limits are not reset by stops.
-            records = [self.claude_delta(token[:10], index=0), self.claude_delta(token[10:], index=1)]
-            with self.assertRaises(r.RedactionError): r.redact_stream('\n'.join(map(json.dumps, records)))
-        # The per-key byte bound counts UTF-8 bytes, including non-ASCII text.
-        with patch.object(r, 'MAX_BLOCK', 16):
-            output, counts = r.redact_stream(json.dumps(self.claude_delta(chr(0x1f600) * 6)))
-            self.assertEqual(counts, {'stream-limit': 1})
-            self.assertNotIn('\\ud83d', output)
-
     def test_round_two_whole_tokens_and_split_escapes(self):
         token = 'gh' + 'p_' + os.urandom(18).hex()
         inner = json.dumps(dict(text=token)).replace('ghp_', r'\u0067hp_')
         cut = inner.index(r'\u0067') + 3
         records = [self.claude_delta(inner[:cut]), self.claude_delta(inner[cut:]),
                    dict(text='public before ' + token + ' public after')]
-        output = self.check_round_one_export('\n'.join(map(json.dumps, records)), {'github-token': 2},
-                                            ('public before', 'public after', token))
-        self.assertIn(json.dumps(dict(text='[redacted:github-token]')), output)
+        output = self.check_round_one_export('\n'.join(map(json.dumps, records)), {'github-token': 2}, (token,), export_counts={'github-token': 1})
+        self.assertIn(json.dumps(dict(text='public before [redacted:github-token] public after')), output)
 
-    def test_round_one_stream_identity_bounds_and_fallback(self):
+    def test_round_one_stream_identity_and_fallback(self):
         token = 'ghp_' + 'Test42' * 6
         records = [self.claude_delta(token[:10], index=0, message='a'),
                    self.claude_delta(token[10:], index=1, message='a'),
@@ -365,13 +311,8 @@ class RedactTests(unittest.TestCase):
                    dict(type='item.updated', item=dict(id='one', type='agent_message', text=token[10:]))]
         text = '\n'.join(map(json.dumps, records)) + '\n'
         with patch.dict(os.environ, ENV, clear=True):
-            self.assertEqual(r.redact_stream(text), (text, {}))
-            records = [self.claude_delta(token[:10]), self.claude_delta(token[10:])]
-            for limits in (dict(MAX_BLOCK=16), dict(MAX_FRAGMENTS=1)):
-                with patch.multiple(r, **limits):
-                    output, counts = r.redact_stream('\n'.join(map(json.dumps, records)))
-                    self.assertTrue(counts.get('stream-limit'))
-                    self.assertNotIn(token[:10], output); self.assertNotIn(token[10:], output)
+            self.assertEqual(r.scan_counts(text), {})
+            self.assertEqual(r.redact_stream(text)[0].count('[stream fragment omitted]'), 3)
             # Reusing the same index in a later message is a different block.
             records = []
             for message, part in (('a', token[:10]), ('b', token[10:])):
@@ -382,22 +323,292 @@ class RedactTests(unittest.TestCase):
                                      event=dict(type='content_block_stop', index=0)),
                                 dict(type='stream_event', session_id='fixture-session', event=dict(type='message_stop'))))
             body = '\n'.join(map(json.dumps, records))
-            self.assertEqual(r.redact_stream(body), (body, {}))
+            self.assertEqual(r.scan_counts(body), {})
             # Interleaved block IDs do not get concatenated with one another.
             records = [self.claude_delta(token[:10], index=0), self.claude_delta('public', index=1),
                        self.claude_delta(token[10:], index=0)]
             output, counts = r.redact_stream('\n'.join(map(json.dumps, records)))
-            self.assertEqual(counts, {'github-token': 1}); self.assertIn('public', output)
+            self.assertEqual(r.scan_counts('\n'.join(map(json.dumps, records))), {'github-token': 1})
+            self.assertEqual(output.count('[stream fragment omitted]'), 3)
             # Context can cross a delta boundary even if the value does not.
             records = [self.claude_delta('password: '), self.claude_delta(json.dumps('Fake' + 'Value42'))]
             output, counts = r.redact_stream('\n'.join(map(json.dumps, records)))
-            self.assertEqual(counts, {'secret-assignment': 1}); self.assertNotIn('Value42', output)
+            self.assertEqual(r.scan_counts('\n'.join(map(json.dumps, records))), {'secret-assignment': 1})
+            self.assertNotIn('Value42', output)
             # Malformed/unknown envelopes still receive raw AND decoded scans.
             bad_delta = self.claude_delta(token); bad_delta['event']['delta']['type'] = []
             for record in (dict(type='unknown', delta=token), bad_delta,
                            self.claude_delta(token, index=[]), dict(type='stream_event', event=[])):
                 body = json.dumps(record).replace('ghp_', r'\u0067hp_')
                 self.assertEqual(r.redact_stream(body)[1], {'github-token': 1} if token in json.dumps(record) else {})
+
+    def round_three_export(self, records, environment=None):
+        run = self.root/'run'; run.mkdir()
+        text = '\n'.join(map(json.dumps, records)) + '\n'
+        original = run/'stdout.jsonl'; original.write_text(text)
+        before = original.read_bytes()
+        destination = self.root/'copy'
+        with patch.dict(os.environ, ENV if environment is None else environment, clear=True):
+            r.export_run(run, destination)
+        output = (destination/'stdout.jsonl').read_text()
+        manifest = (destination/'REDACTION.txt').read_text().splitlines()
+        entry = json.loads(manifest[3])
+        self.assertEqual(entry['sha256'], hashlib.sha256(before).hexdigest())
+        self.assertEqual(original.read_bytes(), before)
+        self.assertEqual(self.cli('scan', destination).returncode, 0)
+        return output, entry
+
+    def assert_fragments_omitted(self, output, expected):
+        # Inspect actual exported JSON strings, rather than just rescanning for
+        # a recognizable prefix. Exact marker equality leaves no secret edges.
+        payloads = []
+        for line in output.splitlines():
+            if not line.startswith('{'): continue
+            record = json.loads(line)
+            inner = record.get('event', record)
+            if inner.get('type') == 'content_block_delta':
+                payloads.extend(v for k, v in inner['delta'].items() if k != 'type')
+            elif inner.get('type') == 'content_block_start':
+                payloads.extend(v for k, v in inner['content_block'].items() if k != 'type')
+        self.assertTrue(payloads == ['[stream fragment omitted]'] * expected,
+                         'fragment payloads retain recoverable secret characters')
+
+    @staticmethod
+    def unrelated_records():
+        return [dict(type='result', session_id='fixture-session', text='public record %d' % i)
+                for i in range(20)]
+
+    def assert_unrelated_retained(self, output):
+        for record in self.unrelated_records():
+            self.assertIn(json.dumps(record), output, 'unrelated record was erased')
+
+    def test_round_three_short_fragment_reassembly(self):
+        token = 'ghp_' + os.urandom(18).hex()
+        # A detected complete snapshot cannot protect seven-character edges.
+        records = [self.claude_delta(token[i:i + 7]) for i in range(0, len(token) - 1, 7)]
+        records[-1]['event']['delta']['thinking'] = token[35:-1]
+        # Different keys prevent assembly; all forty characters still leaked.
+        records += [self.claude_delta(token[i:i + 7], index=i + 1) for i in range(0, len(token), 7)]
+        fragments = len(records)
+        records += [dict(type='assistant', message=dict(content=[dict(type='text', text=token)]))]
+        records += self.unrelated_records()
+        output, entry = self.round_three_export(records)
+        self.assert_fragments_omitted(output, fragments)
+        self.assert_unrelated_retained(output)
+        self.assertEqual(entry['rules'], {'github-token': 1})
+
+    def test_round_three_key_reuse_collision(self):
+        token = 'ghp_' + os.urandom(18).hex()
+        def start(text):
+            return dict(type='stream_event', session_id='fixture-session',
+                        event=dict(type='content_block_start', index=0,
+                                   content_block=dict(type='text', text=text)))
+        records = [start('unrelated'), dict(type='stream_event', session_id='fixture-session',
+                   event=dict(type='content_block_stop', index=0)), start(token[:10]), self.claude_delta(token[10:])]
+        path = self.root/'scan.jsonl'; path.write_text('\n'.join(map(json.dumps, records)))
+        output, _ = self.round_three_export(records + self.unrelated_records())
+        self.assert_fragments_omitted(output, 3)
+        self.assert_unrelated_retained(output)
+        result = self.cli('scan', path)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['rules'], {'github-token': 1})
+
+    def test_round_three_explicit_start_implicit_delta_collision(self):
+        token = 'ghp_' + os.urandom(18).hex()
+        records = [dict(type='stream_event', session_id='fixture-session',
+                        event=dict(type='content_block_start', index=0, message_id='explicit-message',
+                                   content_block=dict(type='text', text=token[:10]))), self.claude_delta(token[10:])]
+        path = self.root/'scan.jsonl'; path.write_text('\n'.join(map(json.dumps, records)))
+        output, _ = self.round_three_export(records + self.unrelated_records())
+        self.assert_fragments_omitted(output, 2)
+        self.assert_unrelated_retained(output)
+        result = self.cli('scan', path)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['rules'], {'github-token': 1})
+
+    def test_round_three_envelope_propagation(self):
+        body = os.urandom(32).hex()
+        records = [dict(type='result', session_id='fixture-session', text=part) for part in
+                   ('-----BEGIN PRIVATE KEY-----', body, '-----END PRIVATE KEY-----')]
+        output, entry = self.round_three_export(records + self.unrelated_records())
+        self.assertNotIn(body, output)
+        self.assertEqual(entry['rules'], {'private-key': 1})
+        self.assert_unrelated_retained(output)
+
+    def test_round_three_low_information_values_do_not_propagate(self):
+        value = '0' * 8 + '1'
+        records = [dict(text=value)] + [dict(text='0' * 8 + ' public record %d' % i) for i in range(20)]
+        output, _ = self.round_three_export(records, {**ENV, 'GH_TOKEN': value})
+        for record in records[1:]: self.assertIn(json.dumps(record), output)
+
+    def test_round_three_ordinary_long_stream(self):
+        prose = ('ordinary public response with many words. ' * 500)[:20485]
+        records = [self.claude_delta(prose[i:i + 5]) for i in range(0, len(prose), 5)]
+        fragments = len(records)
+        started = time.perf_counter()
+        output, entry = self.round_three_export(records + self.unrelated_records())
+        elapsed = time.perf_counter() - started
+        self.assertLess(elapsed, 15)
+        print('Ordinary 20,485-character stream export/rescan: %.3fs' % elapsed)
+        self.assert_fragments_omitted(output, fragments)
+        self.assert_unrelated_retained(output)
+        self.assertEqual(entry['rules'], {})
+        with patch.dict(os.environ, ENV, clear=True):
+            self.assertEqual(r.scan_counts('\n'.join(map(json.dumps, records))), {})
+
+    def test_round_three_independent_snapshot_budgets(self):
+        # Each escaped snapshot is modest; 65 of them exhausted the old shared
+        # decoding budget although no fragment or secret was present.
+        records = [dict(type='item.updated', item=dict(type='command_execution',
+                        aggregated_output=('public output\n' * 5000)[:65536])) for _ in range(65)]
+        output, entry = self.round_three_export(records)
+        self.assertEqual(output, '\n'.join(map(json.dumps, records)) + '\n')
+        self.assertEqual(entry['rules'], {})
+
+    def test_round_three_scan_provenance_and_reuse(self):
+        token = 'ghp_' + os.urandom(18).hex()
+        records = [self.claude_delta(token[:10]), self.claude_delta(token[10:]),
+                   dict(type='stream_event', session_id='fixture-session', event=dict(type='content_block_stop', index=0)),
+                   dict(type='stream_event', session_id='fixture-session', event=dict(type='content_block_start', index=0,
+                        content_block=dict(type='text', text='unrelated'))),
+                   dict(type='stream_event', session_id='fixture-session', event=dict(type='content_block_stop', index=0)),
+                   dict(type='stream_event', session_id='fixture-session', event=dict(type='content_block_start', index=0,
+                        content_block=dict(type='text', text=token[:10]))), self.claude_delta(token[10:])]
+        text = '\n'.join(map(json.dumps, records)).replace(token[:10], ''.join('\\u%04x' % ord(c) for c in token[:10]))
+        path = self.root/'stream.jsonl'; path.write_text(text)
+        result = self.cli('scan', path)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['rules'], {'github-token': 2})
+
+    def test_round_three_codex_lifecycle_segments(self):
+        token = 'ghp_' + os.urandom(18).hex()
+        def response(part):
+            return dict(type='response.output_text.delta', response_id='response', item_id='item', delta=part)
+        def app(part):
+            return dict(method='item/agentMessage/delta', params=dict(threadId='thread', turnId='turn', itemId='item', delta=part))
+        cases = [(response, dict(type='response.output_text.done', response_id='response', item_id='item', text='')),
+                 (response, dict(type='response.output_item.done', response_id='response', item=dict(id='item'))),
+                 (response, dict(type='response.completed', response=dict(id='response'))),
+                 (app, dict(method='item/completed', params=dict(threadId='thread', turnId='turn', item=dict(id='item')))),
+                 (app, dict(method='turn/completed', params=dict(threadId='thread', turn=dict(id='turn'))))]
+        for index, (delta, done) in enumerate(cases):
+            with self.subTest(lifecycle=index):
+                records = [delta('unrelated'), done, delta(token[:10]), delta(token[10:])]
+                path = self.root/('stream-%d.jsonl' % index); path.write_text('\n'.join(map(json.dumps, records)))
+                result = self.cli('scan', path)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(json.loads(result.stdout)['rules'], {'github-token': 1})
+
+    def test_round_three_manifest_and_classification(self):
+        value = 'probe-' + os.urandom(12).hex()
+        records = [self.claude_delta(value, field) for field in ('text', 'thinking', 'signature')]
+        partial = self.claude_delta(value, 'partial_json'); partial['event']['delta']['type'] = 'input_json_delta'
+        records.append(partial)
+        for kind in ('response.output_text.delta', 'response.reasoning_text.delta',
+                     'response.reasoning_summary_text.delta', 'response.function_call_arguments.delta'):
+            records.append(dict(type=kind, delta=value))  # No IDs needed to omit.
+        for method in ('item/agentMessage/delta', 'item/reasoning/textDelta',
+                       'item/reasoning/summaryTextDelta', 'item/commandExecution/outputDelta'):
+            records.append(dict(method=method, params=dict(delta=value)))
+        records += [dict(type='FUTURE.DELTA', fragment=value),
+                    dict(type='future.delta', payload=dict(chunk=value)),
+                    dict(type='stream_event', event=dict(type='content_block_delta', delta=dict(type='unknown', text=value)))]
+        omitted = len(records)
+        complete = [dict(type='assistant', text=value), dict(type='response.output_text.done', text=value),
+                    dict(type='item.completed', item=dict(type='agent_message', text=value)),
+                    dict(type='tool_result', output=dict(delta=value))]
+        output, entry = self.round_three_export(records + complete)
+        self.assertEqual(entry.get('fragment_payloads_omitted'), omitted,
+                         'manifest must disclose every omitted fragment payload')
+        self.assertEqual(output.count(value), len(complete))
+        self.assertEqual(output.count('[stream fragment omitted]'), omitted)
+        for record in complete: self.assertIn(json.dumps(record), output)
+        for line in output.splitlines(): json.loads(line)
+        self.assertEqual(entry['rules'], {})
+
+    def test_round_three_omission_negative_control(self):
+        value = 'probe-' + os.urandom(12).hex()
+        text = json.dumps(self.claude_delta(value))
+        with patch.dict(os.environ, ENV, clear=True):
+            self.assertNotIn(value, r.redact_stream(text)[0])
+            # Disable only omission. The normal scanner cannot recognize this
+            # harmless-looking partial, so the assertion must now fail.
+            with patch.object(r, '_omit_fragments', side_effect=lambda text: (text, 0)):
+                self.assertIn(value, r.redact_stream(text)[0])
+                with self.assertRaises(AssertionError):
+                    self.assertNotIn(value, r.redact_stream(text)[0])
+
+    def test_round_three_scan_bound_continues_without_export_masking(self):
+        token = 'ghp_' + os.urandom(18).hex()
+        records = [self.claude_delta('public output'), self.claude_delta('more public output'), dict(text=token)]
+        text = '\n'.join(map(json.dumps, records))
+        for limits in (dict(MAX_STREAM_WORK=16), dict(MAX_STREAM_RECORDS=1)):
+            with patch.dict(os.environ, ENV, clear=True), patch.multiple(r, **limits):
+                self.assertEqual(r.scan_counts(text), {'stream-limit': 1, 'github-token': 1})
+                output, counts = r.redact_stream(text)
+                self.assertEqual(counts, {'github-token': 1})
+                self.assert_fragments_omitted(output, 2)
+                self.assertIn('[redacted:github-token]', output)
+
+    def test_round_three_fragment_metadata_and_duplicate_payloads(self):
+        token = 'ghp_' + os.urandom(18).hex()
+        record = self.claude_delta(token[:7], 'text')
+        record['audit'] = token
+        text = json.dumps(record).replace(token, ''.join('\\u%04x' % ord(c) for c in token))
+        duplicate = json.dumps(self.claude_delta('first')).replace('"thinking": "first"',
+                    '"thinking": "first", "thinking": ' + json.dumps(token[7:14]))
+        unknown = json.dumps(dict(type='future.delta', payload=dict(chunk=token[14:])))
+        text += '\n' + duplicate + '\n' + unknown
+        with patch.dict(os.environ, ENV, clear=True):
+            output, counts = r.redact_stream(text)
+        rows = output.splitlines()
+        self.assertTrue(all(line.startswith('{') for line in rows), 'fragment JSON envelope was destroyed')
+        parsed = [json.loads(line) for line in rows]
+        self.assertEqual(parsed[0]['type'], 'stream_event')
+        self.assertEqual(parsed[0]['audit'], '[redacted:github-token]')
+        self.assertEqual(parsed[0]['event']['delta']['text'], '[stream fragment omitted]')
+        self.assertEqual(rows[1].count('[stream fragment omitted]'), 2)
+        self.assertEqual(parsed[2]['payload']['chunk'], '[stream fragment omitted]')
+        self.assertEqual(counts, {'github-token': 1})
+        self.assertNotIn(token[7:14], output)
+        self.assertNotIn(token[14:], output)
+
+    def test_round_three_numeric_fragment_metadata(self):
+        value = str(1000000000 + int.from_bytes(os.urandom(4), 'big'))
+        record = self.claude_delta('probe-' + os.urandom(12).hex())
+        record['audit'] = int(value)
+        with patch.dict(os.environ, {**ENV, 'GH_TOKEN': value}, clear=True):
+            output, counts = r.redact_stream(json.dumps(record))
+        self.assertNotIn(value, output)
+        try: parsed = json.loads(output)
+        except ValueError: self.fail('fragment metadata redaction broke JSON')
+        self.assertEqual(parsed['audit'], '[redacted:bureau-own-secret]')
+        self.assertEqual(parsed['event']['delta']['thinking'], '[stream fragment omitted]')
+        self.assertEqual(counts, {'bureau-own-secret': 1})
+
+    def test_round_three_ambiguous_delta_envelopes(self):
+        value = 'probe-' + os.urandom(12).hex()
+        duplicate = '{"type":"assistant","type":"future.delta","payload":' + json.dumps(value) + '}'
+        array = json.dumps([dict(type='future.delta', chunk=value)])
+        escaped = json.dumps(dict(type='future.delta', chunk=value)).replace('delta', r'\u0064elta')
+        text = '\n'.join((duplicate, array, escaped))
+        with patch.dict(os.environ, ENV, clear=True):
+            output, counts = r.redact_stream(text)
+        self.assertNotIn(value, output)
+        self.assertEqual(output.count('[stream fragment omitted]'), 3)
+        for line in output.splitlines(): json.loads(line)
+        self.assertEqual(counts, {})
+
+    def test_round_three_manifest_counts_each_file(self):
+        run = self.root/'run'; run.mkdir()
+        fragment = json.dumps(self.claude_delta(os.urandom(6).hex()))
+        (run/'two.jsonl').write_text(fragment + '\n' + fragment)
+        (run/'one.jsonl').write_text(fragment)
+        (run/'complete.txt').write_text('public final message')
+        with patch.dict(os.environ, ENV, clear=True): r.export_run(run, self.root/'copy')
+        rows = (self.root/'copy/REDACTION.txt').read_text().splitlines()[3:]
+        self.assertEqual({row['file']: row.get('fragment_payloads_omitted') for row in map(json.loads, rows)},
+                         {'two.jsonl': 2, 'one.jsonl': 1, 'complete.txt': 0})
 
     def test_round_one_nested_json(self):
         token = 'ghp_' + 'Test42' * 6
@@ -499,9 +710,10 @@ class RedactTests(unittest.TestCase):
                 if '"type": "reasoning"' in body:
                     return body, {}
                 return scanner(body)
-            with patch.object(r, 'redact_stream', side_effect=skip_reasoning):
+            with patch.object(r, 'scan_counts', return_value={}):
                 with self.assertRaisesRegex(AssertionError, 'reasoning-only stream was reported clean'):
                     check_scan()
+            with patch.object(r, 'redact_stream', side_effect=skip_reasoning):
                 with self.assertRaisesRegex(AssertionError, 'reasoning-only token survived export'):
                     check_export(self.root/'negative-copy')
         self.assertEqual(original.read_bytes(), before)
@@ -711,7 +923,8 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(TOKEN, (dest/'stdout.jsonl').read_text())
         self.assertEqual((dest/'stdout.jsonl').read_text(), '[redacted-line:github-token]\n')
-        self.assertEqual((dest/'other.jsonl').read_text().count('[redacted:github-token]'), 4)
+        self.assertEqual((dest/'other.jsonl').read_text().count('[redacted:github-token]'), 3)
+        self.assertEqual((dest/'other.jsonl').read_text().count('[stream fragment omitted]'), 1)
         self.assertEqual((dest/'stderr.txt').read_bytes(), (run/'stderr.txt').read_bytes())
         report = (dest/'REDACTION.txt').read_text()
         self.assertIn('redaction ran', report)
@@ -772,10 +985,8 @@ class RedactTests(unittest.TestCase):
                 self.assertEqual(counts, {'private-key': 1})
                 self.assertEqual(output, '[redacted-line:private-key]\n')
                 self.assertEqual(r.redact_stream(output)[1], {})
-                # Isolate block detection: the new independent substring pass
-                # can also remove an entire line via a detected END delimiter.
+                # Isolate block detection from the shared header rule.
                 with patch.object(r, '_private_spans', return_value=iter(())), \
-                        patch.object(r, '_shares_secret', return_value=False), \
                         patch.object(r.secrets, 'SECRET_RULES', tuple(row for row in r.secrets.SECRET_RULES if row[0] != 'private-key-header')):
                     partial, _ = r.redact_stream(text)
                 self.assertIn('QUJDRA==', partial)
@@ -1117,7 +1328,7 @@ class RedactTests(unittest.TestCase):
 
     def test_reasoning_stream_performance(self):
         line = json.dumps(dict(type='item.completed', item=dict(type='reasoning', text='ordinary output ' * 60))) + '\n'
-        times = []
+        times, scan_times = [], []
         with patch.dict(os.environ, ENV, clear=True):
             for size in (5 * 1024 * 1024 // 2, 5 * 1024 * 1024):
                 text = line * (size // len(line))
@@ -1126,6 +1337,12 @@ class RedactTests(unittest.TestCase):
                 (output, counts), elapsed = self.minimum_time(lambda: r.redact_stream(text))
                 times.append(elapsed)
                 self.assertEqual((output, counts), (text, {}))
+                scanned, scan_elapsed = self.minimum_time(lambda: r.scan_counts(text))
+                self.assertEqual(scanned, {})
+                scan_times.append(scan_elapsed)
+        self.assertLess(scan_times[1], 15)
+        self.assert_doubling(*scan_times)
+        print('Reasoning scan timing: 2.5 MiB %.3fs; 5 MiB %.3fs' % tuple(scan_times))
         self.assertLess(times[1], 15)
         self.assert_doubling(*times)
         print('Reasoning JSONL timing: 2.5 MiB %.3fs; 5 MiB %.3fs' % tuple(times))
