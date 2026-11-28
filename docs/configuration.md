@@ -822,6 +822,25 @@ For ordinary gate refusals, a definitive blocker such as a failing CI check or a
 
 Acceptance evidence packets need no enable switch. Existing manual merge/stop settings trigger the same brief delivery; optional `agents.risk_tier` customizes its advisory classification. `evidence/v1/acceptance/NUMBER-HEAD.json` tracks pending/delivered ticket and PR destinations independently. Optional stage observations go to repository-shared `evidence/v1/insights.jsonl` (at most three single-line strings of 280 characters per provider attempt, 2,048 rows/30 days on collection). That advisory file is the explicit free-text exception to metadata-only evidence; it is never applied automatically. Both share the existing global evidence budget. Resync scripts and interfaces together, then restart drivers; see the [acceptance and insights protocol](stage-protocol.md#acceptance-briefs-at-human-merge-boundaries) for privacy, retention and delivery limits.
 
+### Secret scanning and provider-log exports
+
+Two local operator commands scan provider logs without uploading anything:
+
+```bash
+python3 scripts/bureau-redact.py scan logs/provider-runs
+python3 scripts/bureau-redact.py export logs/provider-runs/RUN-ID "$EXPORT_DIR/redacted-run"
+```
+
+Set `EXPORT_DIR` to an existing directory outside repository worktrees. `scan` accepts files or directories, reports counts by file and rule without matched values, and exits 0 for clean text, 1 for hits or 2 for errors. Both commands inspect raw text and standard-library-decoded JSON string tokens, including reasoning, thinking and command output in Claude/Codex event streams. Duplicate members and deeply nested events remain covered because the scanner tokenizes strings rather than parsing event objects. Escaped quotes, surrogate pairs and lone surrogates are handled without a custom escape decoder.
+
+Vendor formats, private-key headers and simple password/secret equals assignments reuse the public `SECRET_RULES` and `rule_matches()` from `bureau-secrets.py`. Log-only extensions cover GitLab, npm, Hugging Face and Linear tokens, Stripe test keys, Bearer authorization values, URL passwords, additional credential names and colon/JSON assignments, and complete private-key blocks including PGP. These extensions do not widen the blocking commit-diff scan. Exact caller credentials of six to 4096 characters match anywhere using the existing provider environment filter's names and prefixes; only exported environment values inherited by the command are visible. Exact matches use rule `bureau-own-secret` and warn that the credential should be rotated.
+
+`export` requires a new destination outside the original run and Git worktrees. It writes separate redacted UTF-8 copies and a `REDACTION.txt` manifest with per-rule counts, original SHA-256 digests, sanitized source/exported names and omissions. Every output is scanned again; files that still match are omitted and export exits 2 after completing safe files. Binary/nonregular files and the reserved manifest name are omitted. Matched names are sanitized and collisions receive numbered names. Raw provider logs, including reasoning and thinking, and metadata evidence remain byte-identical.
+
+Export never follows source symlinks. It holds the destination root open as a directory descriptor, creates/opens descendants relative to held parent descriptors with `O_NOFOLLOW`, and creates copies and the manifest exclusively with mode 0600; directories use mode 0700. Replacing a destination subdirectory with a symlink before it is opened fails closed with a path-free diagnostic and sends no bytes through that link. Partial-output cleanup also uses directory descriptors.
+
+Raw-visible matches become `[redacted:<rule-id>]`. Decoded-only hits and complete private-key ranges replace their contributing raw lines with `[redacted-line:<rule-id>]`; those lines may no longer be valid JSON. Untouched text preserves whitespace, member order and duplicate members byte for byte. Bare hex/base64 strings, paths and the word token alone are not patterns; assignment references and placeholders are excluded. Other encodings, secrets split across files and arbitrary private prose are outside this scanner's coverage, so review an export before sharing it. Publishing to Linear, GitHub and Telegram is outside these commands.
+
 ### Risk tier
 
 The acceptance brief includes a mechanical `low`, `normal` or `high` tier and the counts/paths supporting it. The tier changes no routing, holds, verdicts or merges; a human merges every PR. It does not enable automatic merging or change `agents.merge_mode`. Omitting `agents.risk_tier` uses these defaults:

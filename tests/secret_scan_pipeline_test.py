@@ -180,6 +180,9 @@ jq() {
 
     def test_missing_or_invalid_finding_locators_are_not_measured(self):
         for locator in (None, {}, dict(blob='c' * 41, path_sha256='d' * 16),
+                        dict(blob='c' * 40 + '\n', path_sha256='d' * 16),
+                        dict(blob='c' * 64 + '\n', path_sha256='d' * 16),
+                        dict(blob='c' * 40, path_sha256='d' * 16 + '\n'),
                         dict(blob='c' * 40, path_sha256='d' * 15),
                         dict(blob='x' * 40, path_sha256='d' * 16),
                         dict(blob='c' * 40, path_sha256='x' * 16),
@@ -191,6 +194,33 @@ jq() {
                 else:
                     result['findings'][0]['locator'] = locator
                 self.assert_held_unmeasured(json.dumps(result))
+
+    def test_rule_id_absolute_end_and_locator_negative_control(self):
+        result = json.loads(self.payload())
+        result['findings'][0]['rule_id'] += '\n'
+        self.assert_held_unmeasured(json.dumps(result))
+        result = json.loads(self.payload())
+        result['findings'][0]['locator']['blob'] += '\n'
+        result['findings'][0]['locator']['path_sha256'] += '\n'
+        strict = self.block
+        self.assertIn(r'\\z', strict, 'CONTROL PATCH FAILED: absolute anchor absent')
+        self.block = strict.replace(r'\\z', '$')
+        try:
+            with self.assertRaisesRegex(AssertionError, 'measured'):
+                self.assert_held_unmeasured(json.dumps(result))
+        finally:
+            self.block = strict
+        self.assert_held_unmeasured(json.dumps(result))
+
+    def test_head_oid_requires_exact_length_and_absolute_end(self):
+        source = (review.SCRIPTS / 'code-review-pipeline.sh').read_text()
+        line = next(line for line in source.splitlines() if line.startswith('REVIEW_HEAD=$('))
+        for value in ('c' * 40, 'c' * 64, 'c' * 41, 'c' * 40 + '\n', 'c' * 64 + '\n'):
+            with self.subTest(length=len(value)):
+                process = subprocess.run(['/bin/bash', '-c', line],
+                    env={**os.environ, 'PR_REFS': json.dumps(dict(headRefOid=value))},
+                    capture_output=True, text=True, timeout=10)
+                self.assertEqual(process.returncode, 0 if len(value) in (40, 64) else 18)
 
 
 if __name__ == '__main__':
