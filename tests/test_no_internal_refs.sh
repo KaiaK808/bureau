@@ -2,8 +2,10 @@
 # Check the whole published text tree, with test fixtures limited to full-line comments.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-python3 -B - "$ROOT" <<'PY'
+"${PYTHON:-python3}" -B - "$ROOT" "$@" <<'PY'
+import contextlib
 import importlib.util
+import io
 import os
 from pathlib import Path
 import shutil
@@ -11,8 +13,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-ROOT = Path(sys.argv.pop()).resolve()
+ROOT = Path(sys.argv.pop(1)).resolve()
 spec = importlib.util.spec_from_file_location('preflight', ROOT/'scripts/release_preflight.py')
 preflight = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(preflight)
@@ -26,7 +29,7 @@ class PreflightTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='bureau-preflight-')
         self.addCleanup(self.temp.cleanup)
-        self.scratch = Path(self.temp.name)
+        self.scratch = Path(self.temp.name).resolve()
         self.repo = self.scratch/'repository with spaces'
         # Disable maintenance and legacy auto-gc for every fixture Git child,
         # including scanner children, without changing the source Git config.
@@ -283,6 +286,257 @@ class PreflightTests(unittest.TestCase):
         ref = self.commit()
         self.assertIn('ticket-key', self.scan(1, '--ref', ref))
 
+    def test_later_secret_masks_earlier_and_other_file_findings(self):
+        secret = 'aB3!cD4@eF5#gH6$iJ7%kL8^mN9&'
+        self.write('docs/'+secret+'.txt', KEY+str(1234)+'\npassword='+secret)
+        self.write('aaa/'+secret+'.txt', KEY+str(1234))
+        for args in ((), ('--ref', self.commit())):
+            output = self.scan(1, *args)
+            self.assertNotIn(secret, output)
+            self.assertIn('aaa/[REDACTED].txt:1: ticket-key', output)
+            self.assertIn('docs/[REDACTED].txt:1: ticket-key', output)
+
+    def test_nonsecret_matches_overlapping_secret_spans_are_masked(self):
+        fragment = KEY+str(1234)
+        secret = 'aB3!'+fragment+'@eF5#gH6$iJ7%kL8^mN9&'
+        self.write('docs/overlap.txt', 'password='+secret)
+        output = self.scan(1)
+        self.assertNotIn(secret, output)
+        self.assertNotIn(fragment, output)
+        self.assertIn('ticket-key: [REDACTED]', output)
+        # Partial intersection: only the secret part of a longer path is hidden.
+        home = '/Users/privatefixture/'
+        self.write('docs/overlap.txt', home+'password='+secret)
+        output = self.scan(1)
+        self.assertNotIn(fragment, output)
+        self.assertIn('local-path: '+home+'[REDACTED]', output)
+
+    def test_terms_ancestor_markers_and_git_discovery_environment(self):
+        other = self.scratch/'other'
+        self.git('init', '--template=', '-q', str(other), outside=True)
+        terms = other/'nested/terms'
+        terms.parent.mkdir()
+        terms.write_text('name:Jane Example\n')
+        self.env['GIT_CEILING_DIRECTORIES'] = str(other)
+        with self.subTest(checkout='ordinary'):
+            self.scan(2, '--private-terms', str(terms))
+        self.write('clean.txt', 'clean')
+        self.commit()
+        linked = self.scratch/'linked'
+        self.git('worktree', 'add', '-q', '--detach', str(linked))
+        linked_terms = linked/'nested/terms'
+        linked_terms.parent.mkdir()
+        linked_terms.write_text('name:Jane Example\n')
+        self.env['GIT_CEILING_DIRECTORIES'] = str(linked)
+        with self.subTest(checkout='linked'):
+            self.scan(2, '--private-terms', str(linked_terms))
+        # Discovery redirection must not select the other (clean) repository.
+        self.write('leak.txt', KEY+str(1234))
+        self.env.update(GIT_DIR=str(other/'.git'), GIT_WORK_TREE=str(other),
+                        GIT_COMMON_DIR=str(other/'.git'))
+        self.assertIn('leak.txt:1: ticket-key', self.scan(1))
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_CEILING_DIRECTORIES'):
+                self.assertNotIn(key, preflight.git_env())
+        external = self.scratch/'external-terms'
+        external.write_text('name:Jane Example')
+        original = Path.lstat
+        def inaccessible(path, *args, **kwargs):
+            if path == self.scratch/'.git':
+                raise PermissionError('private marker')
+            return original(path, *args, **kwargs)
+        with mock.patch.object(Path, 'lstat', inaccessible):
+            with self.assertRaises(PermissionError):
+                preflight.private_terms(external, self.repo)
+
+    def test_bare_homes_and_placeholder_delimiters(self):
+        for prefix in ('/Users/', '/home/', 'C:'+chr(92)+'Users'+chr(92)):
+            path = prefix+'privatefixture'
+            for left, right in (('', ''), ('"', '"'), ('(', ')'), ('', '\n'), ('', ',')):
+                with self.subTest(path=path, right=right):
+                    self.assertIn(('local-path', path), self.matcher.matches(left+path+right))
+            for placeholder in preflight.PLACEHOLDERS:
+                self.assertEqual([], self.matcher.matches('"'+prefix+placeholder+'"'))
+
+    def test_emphasis_self_check_and_identifier_boundaries(self):
+        key = KEY+str(1234)
+        host = 'fixture.'+'ts.net'
+        home = '/Users/privatefixture/project'
+        for value, rule in ((key, 'ticket-key'), (host, 'private-hostname'), (home, 'local-path')):
+            for mark in ('_', '*', '__', '**'):
+                self.assertIn((rule, value), self.matcher.matches(mark+value+mark))
+                self.assertIn((rule, value), self.matcher.matches('  # '+mark+value+mark, True))
+                self.assertEqual([], self.matcher.matches('value="'+mark+value+mark+'"', True))
+        for value in ('prefix'+key, 'prefix_'+key, key+'_suffix', 'prefix__'+key+'__suffix'):
+            self.assertEqual([], self.matcher.matches(value))
+        # Preserve every original inline self-check and comment-scope guarantee.
+        lines = ['# provenance '+KEY+str(1), '  # indented comment '+KEY+str(7),
+                 '\t# Python comment '+KEY+str(19), 'ISSUE="'+KEY+str(7)+'"',
+                 '{"identifier":"'+KEY+str(910)+'"}', '# example TEAM-123',
+                 'echo "TEAM-123"', '# EXP- is a prefix; EXP-example has no digit']
+        for comments, expected in ((False, [1, 2, 3, 4, 5]), (True, [1, 2, 3])):
+            self.assertEqual(expected, [i for i, line in enumerate(lines, 1)
+                                        if self.matcher.matches(line, comments)])
+
+    def test_replaced_symlink_ancestor_is_only_link_text(self):
+        self.write('d/file', 'clean')
+        self.write('d/other', 'clean')
+        self.commit()
+        shutil.rmtree(self.repo/'d')
+        outside = self.scratch/('outside-'+KEY+str(1234))
+        outside.mkdir()
+        (outside/'file').write_text(TOKEN)
+        (outside/'other').write_text(TOKEN)
+        (self.repo/'d').symlink_to(outside, target_is_directory=True)
+        output = self.scan(1)
+        self.assertIn('d:1: ticket-key', output)
+        self.assertNotIn('github-token', output)
+        self.assertEqual(1, output.count('ticket-key'))
+
+    def test_usage_never_echoes_supplied_values(self):
+        for args in (('--unknown-option='+TOKEN,), ('--ref', '--'+TOKEN)):
+            output = self.scan(2, *args)
+            self.assertNotIn(TOKEN, output)
+            self.assertNotIn('usage:', output)
+            self.assertIn('Pre-flight error:', output)
+
+    def test_terms_resolution_loop_is_generic_error(self):
+        link = self.scratch/'loop'
+        link.symlink_to(link)
+        output = self.scan(2, '--private-terms', str(link))
+        self.assertNotIn(str(link), output)
+        # Python 3.9 raises RuntimeError here, even on hosts using a newer Python.
+        resolve = Path.resolve
+        def loop(path, *args, **kwargs):
+            if path == link:
+                raise RuntimeError('Symlink loop: '+TOKEN)
+            return resolve(path, *args, **kwargs)
+        with mock.patch.object(Path, 'resolve', loop), mock.patch.dict(os.environ, self.env, clear=True):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                self.assertEqual(2, preflight.main(['--repo', str(self.repo), '--private-terms', str(link)]))
+            self.assertNotIn(TOKEN, stdout.getvalue()+stderr.getvalue())
+            self.assertNotIn('Traceback', stderr.getvalue())
+
+    def test_root_preserves_trailing_space_and_filesystem_bytes(self):
+        renamed = self.scratch/'repository with spaces '
+        self.repo.rename(renamed)
+        self.repo = renamed
+        sibling = self.scratch/'repository with spaces'
+        self.git('init', '--template=', '-q', str(sibling), outside=True)
+        (sibling/'clean.txt').write_text('clean')
+        self.write('leak.txt', KEY+str(1234))
+        self.assertIn('leak.txt:1: ticket-key', self.scan(1))
+        self.assertIn('leak.txt:1: ticket-key', self.scan(1, '--ref', self.commit()))
+        # A root containing non-UTF-8 bytes must reach the file reader unchanged.
+        root_bytes = os.fsencode(self.scratch)+b'/root-\xff '
+        calls = []
+        def files(repo):
+            calls.append(os.fsencode(repo))
+            return iter(())
+        with mock.patch.object(preflight, 'git', return_value=root_bytes+b'\n'), \
+                mock.patch.object(preflight, 'working_files', files), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, preflight.main(['--repo', str(self.repo)]))
+        self.assertEqual([root_bytes], calls)
+
+    def test_release_streams_unique_blobs_and_reports_all_paths(self):
+        content = KEY+str(1234)+'\n# '+KEY+str(5678)+'\n'+'x'*(1024*1024)
+        for name in ('docs/one', 'docs/two', 'tests/fixture'):
+            self.write(name, content)
+        ref = self.commit()
+        real_run = subprocess.run
+        def no_buffered_batch(command, *args, **kwargs):
+            self.assertNotIn('cat-file', command, 'expanded tree must not use capture_output')
+            return real_run(command, *args, **kwargs)
+        # Count the shared matcher's calls on a real streamed Git object.
+        # Three lines, one blob, with path-specific test-comment filtering later.
+        method = SECRETS.rule_ids
+        calls = []
+        def counted(line, *args, **kwargs):
+            calls.append(len(line))
+            return method(line, *args, **kwargs)
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(subprocess, 'run', no_buffered_batch), \
+                mock.patch.object(preflight, 'load_secrets', return_value=SECRETS), \
+                mock.patch.object(SECRETS, 'rule_ids', counted):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(1, preflight.main(['--repo', str(self.repo), '--ref', ref]))
+        self.assertEqual(3, len(calls))
+        self.assertIn('docs/one:1: ticket-key', output.getvalue())
+        self.assertIn('docs/two:1: ticket-key', output.getvalue())
+        self.assertNotIn('tests/fixture:1:', output.getvalue())
+        self.assertIn('tests/fixture:2: ticket-key', output.getvalue())
+        self.assertIn('3 files over 1 MiB', output.getvalue())
+
+    def test_batch_validation_and_unusual_paths(self):
+        names = ('docs/new\nline', 'docs/space name', os.fsdecode(b'docs/byte-\xff'))
+        for name in names[:2]:
+            self.write(name, 'abc\nnot a batch header\n')
+        (self.repo/'link').symlink_to('docs/space name')
+        ref = self.commit()
+        original = preflight.git
+        def unusual_inventory(repo, *args, **kwargs):
+            output = original(repo, *args, **kwargs)
+            if args[0] == 'ls-tree':
+                oid = self.git('rev-parse', ref+':docs/space name').encode()
+                output += b'100644 blob '+oid+b'\t'+os.fsencode(names[2])+b'\0'
+            return output
+        # macOS refuses non-UTF-8 filenames; inject that inventory row while
+        # retaining the real Git object reader and every response validation.
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(preflight, 'git', unusual_inventory):
+            files = list(preflight.release_files(self.repo, ref))
+        flattened = {name: data for group, data in files for name in group}
+        self.assertEqual(set(names+('link',)), set(flattened))
+        self.assertEqual(b'docs/space name', flattened['link'])
+        self.assertEqual(2, len(files))
+        oid = b'a'*40
+        inventory = b'100644 blob '+oid+b'\tdocs/file\0'
+        valid = oid+b' blob 3\nabc\n'
+        for response in (b'', oid+b' missing\n', b'b'*40+b' blob 3\nabc\n',
+                         oid+b' tree 3\nabc\n', oid+b' blob -1\n', oid+b' blob '+b'9'*100+b'\n',
+                         oid+b' blob 3\nab', oid+b' blob 3\nabcX', valid+b'extra'):
+            process = mock.MagicMock()
+            process.__enter__.return_value = process
+            process.stdin = io.BytesIO()
+            process.stdout = io.BytesIO(response)
+            process.wait.return_value = 0
+            process.poll.return_value = 0
+            with self.subTest(response=response), \
+                    mock.patch.object(preflight, 'git', side_effect=[oid+b'\n', inventory]), \
+                    mock.patch.object(subprocess, 'Popen', return_value=process):
+                with self.assertRaises(ValueError):
+                    list(preflight.release_files(self.repo, ref))
+
+    def test_many_paths_request_one_blob_with_bounded_reads(self):
+        oid = b'a'*40
+        count, data = 10000, b'x'*(1024*1024)
+        inventory = b''.join(b'100644 blob '+oid+b'\tdocs/'+str(i).encode()+b'\0'
+                             for i in range(count))
+        inventory += b'160000 commit '+b'b'*40+b'\tsubmodule\0'
+        requests, reads = [], []
+        case = self
+        class BoundedStream(io.BytesIO):
+            def read(self, size=-1):
+                case.assertGreaterEqual(size, 0, 'unbounded response read')
+                case.assertLessEqual(size, len(data))
+                reads.append(size)
+                return super().read(size)
+        process = mock.MagicMock()
+        process.__enter__.return_value = process
+        process.stdin.write.side_effect = requests.append
+        process.stdout = BoundedStream(oid+b' blob '+str(len(data)).encode()+b'\n'+data+b'\n')
+        process.wait.return_value = process.poll.return_value = 0
+        with mock.patch.object(preflight, 'git', side_effect=[oid+b'\n', inventory]), \
+                mock.patch.object(subprocess, 'Popen', return_value=process):
+            files = list(preflight.release_files(self.repo, 'fixture'))
+        self.assertEqual([oid+b'\n'], requests)
+        self.assertEqual([len(data), 1, 1], reads)
+        self.assertEqual(1, len(files))
+        self.assertEqual(count, len(files[0][0]))
+        self.assertEqual(data, files[0][1])
+
     def test_git_and_usage_errors(self):
         self.scan(2, '--unknown-option')
         result = subprocess.run([sys.executable, '-B', str(ROOT/'scripts/release_preflight.py'),
@@ -292,7 +546,8 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn('Traceback', result.stderr)
 
 
-suite = unittest.defaultTestLoader.loadTestsFromTestCase(PreflightTests)
+suite = (unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:], sys.modules[__name__])
+         if len(sys.argv) > 1 else unittest.defaultTestLoader.loadTestsFromTestCase(PreflightTests))
 if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
     sys.exit(1)
 result = subprocess.run([sys.executable, '-B', str(ROOT/'scripts/release_preflight.py'), '--repo', str(ROOT)],
