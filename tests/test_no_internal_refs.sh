@@ -10,9 +10,11 @@ import io
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zlib
 from unittest import mock
@@ -25,6 +27,10 @@ SECRETS = preflight.load_secrets()
 EMPTY = {kind: [] for kind in ('name', 'host', 'key', 'dir')}
 KEY = 'EXP-'  # Build synthetic fixtures without literal private keys.
 TOKEN = 'gh' + 'p_' + 'aB3cD4' * 6
+SECRET_SAMPLES = ['AK'+'IA'+'A'*16, TOKEN, 'sk-'+'ant-api03-'+'a'*90, 'sk-'+'proj-'+'a'*60,
+                  'xox'+'b-'+'1'*10+'-'+'2'*10+'-'+'a'*24, 'sk_'+'live_'+'a'*24,
+                  'AI'+'za'+'a'*35, '-----BEGIN '+'PRIVATE KEY-----',
+                  'password='+'aB3!cD4@eF5#gH6$iJ7%kL8^mN9&']
 
 
 class PreflightTests(unittest.TestCase):
@@ -97,7 +103,8 @@ class PreflightTests(unittest.TestCase):
                     self.assertIn(('private-hostname', host), self.matcher.matches(text))
             for label in ('build-host', 'host7'):
                 self.assertIn(('private-hostname', label+'.'+suffix), self.matcher.matches(label+'.'+suffix))
-            self.assertEqual([], self.matcher.matches(host+'.example.invalid'))
+            # Dots delimit references too, even within a longer dotted string.
+            self.assertIn(('private-hostname', host), self.matcher.matches('https://'+host+'.example.invalid'))
         for neutral in ('localhost', '127.0.0.1', '::1', '192.0.2.1', '198.51.100.2', '203.0.113.3',
                         '2001:db8::1', 'example.invalid'):
             self.assertEqual([], self.matcher.matches(neutral))
@@ -115,10 +122,7 @@ class PreflightTests(unittest.TestCase):
         self.assertIn(('private-hostname', 'x.internal'), matcher.matches('call(x.internal)'))
 
     def test_secret_table_and_no_values_in_output(self):
-        samples = ['AK'+'IA'+'A'*16, TOKEN, 'sk-'+'ant-api03-'+'a'*90, 'sk-'+'proj-'+'a'*60,
-                   'xox'+'b-'+'1'*10+'-'+'2'*10+'-'+'a'*24, 'sk_'+'live_'+'a'*24,
-                   'AI'+'za'+'a'*35, '-----BEGIN '+'PRIVATE KEY-----',
-                   'password='+'aB3!cD4@eF5#gH6$iJ7%kL8^mN9&']
+        samples = SECRET_SAMPLES
         self.assertEqual(set(rule for rule, _, _ in SECRETS.SECRET_RULES),
                          {rule for sample in samples for rule, value in self.matcher.matches(sample) if value is None})
         for sample in samples:
@@ -149,8 +153,9 @@ class PreflightTests(unittest.TestCase):
             self.assertIn(rule, output)
         matcher = preflight.Matcher(preflight.private_terms(terms, self.repo), SECRETS)
         for neutral in ('x'+person, person+'son', 'x'+host, 'xPRIV-'+str(42), '~/'+directory+'ish',
-                        '~/'+directory+'-public', '~/ordinary', 'PRIV-example'):
+                        '~/ordinary', 'PRIV-example'):
             self.assertEqual([], matcher.matches(neutral))
+        self.assertIn(('local-path', '~/'+directory), matcher.matches('~/'+directory+'-public'))
         inside = self.write('private-terms.txt', 'name:'+person)
         self.scan(2, '--private-terms', str(inside))
         link = self.scratch/'linked-terms'
@@ -360,17 +365,22 @@ class PreflightTests(unittest.TestCase):
             for placeholder in preflight.PLACEHOLDERS:
                 self.assertEqual([], self.matcher.matches('"'+prefix+placeholder+'"'))
 
-    def test_emphasis_self_check_and_identifier_boundaries(self):
+    def test_punctuation_boundaries_and_original_self_check(self):
         key = KEY+str(1234)
         host = 'fixture.'+'ts.net'
         home = '/Users/privatefixture/project'
         for value, rule in ((key, 'ticket-key'), (host, 'private-hostname'), (home, 'local-path')):
             for mark in ('_', '*', '__', '**'):
-                self.assertIn((rule, value), self.matcher.matches(mark+value+mark))
-                self.assertIn((rule, value), self.matcher.matches('  # '+mark+value+mark, True))
+                # Path punctuation remains literal; no wrapper trimming occurs.
+                matched = value+mark if rule == 'local-path' else value
+                self.assertIn((rule, matched), self.matcher.matches(mark+value+mark))
+                self.assertIn((rule, matched), self.matcher.matches('  # '+mark+value+mark, True))
                 self.assertEqual([], self.matcher.matches('value="'+mark+value+mark+'"', True))
-        for value in ('prefix'+key, 'prefix_'+key, key+'_suffix', 'prefix__'+key+'__suffix'):
+        for value in ('prefix'+key, '7'+key, key+'suffix', key+'7suffix'):
             self.assertEqual([], self.matcher.matches(value))
+        # These used to protect emphasis handling. Underscores are now boundaries.
+        for value in ('prefix_'+key, key+'_suffix', 'prefix__'+key+'__suffix'):
+            self.assertIn(('ticket-key', key), self.matcher.matches(value))
         # Preserve every original inline self-check and comment-scope guarantee.
         lines = ['# provenance '+KEY+str(1), '  # indented comment '+KEY+str(7),
                  '\t# Python comment '+KEY+str(19), 'ISSUE="'+KEY+str(7)+'"',
@@ -397,16 +407,112 @@ class PreflightTests(unittest.TestCase):
             for mark in ('', '_', '*', '__', '**'):
                 line = mark+value+mark
                 with self.subTest(line=line):
-                    self.assertIn((rule, value), matcher.matches(line))
+                    child_path = '/' in value[2:] or chr(92) in value[3:]
+                    matched = value+mark if rule == 'local-path' and child_path else value
+                    self.assertIn((rule, matched), matcher.matches(line))
                 lines.append(line)
         self.write('docs/underscores.md', '\n'.join(lines))
         for args in ((), ('--ref', self.commit())):
             output = self.scan(1, '--private-terms', str(terms), *args)
             for number, line in enumerate(lines, 1):
                 self.assertIn('docs/underscores.md:'+str(number)+': ', output, line)
-        for value in ('prefix_'+KEY+str(1234), KEY+str(1234)+'_suffix',
-                      'prefix__'+KEY+str(1234)+'__suffix', '~/ordinary/_private/draft'):
-            self.assertEqual([], matcher.matches(value))
+        self.assertEqual([], matcher.matches('~/ordinary/_private/draft'))
+
+    def test_round3_boundary_examples_in_both_modes(self):
+        key = KEY+str(1234)
+        person = 'Jane Example'
+        terms = self.scratch/'private-terms.txt'
+        terms.write_text('name:'+person+'\nhost:example.invalid\ndir:privatefixture\nkey:PRIVATE_FIXTURE\n')
+        # The seven independent misses in the round-3 review log, then its other
+        # asymmetric/nested examples and each configured rule. Keys stay synthetic.
+        samples = [
+            ('_'+key, 'ticket-key'), (key+'_', 'ticket-key'),
+            ('_see '+key+'_', 'ticket-key'), ('**_see '+key+'_**', 'ticket-key'),
+            ('_https://fixture.'+'ts.net_', 'private-hostname'),
+            ('_/Users/privatefixture', 'local-path'), ('_'+person, 'personal-name'),
+            ('**see _'+key+'**_', 'ticket-key'), ('_ssh fixture.'+'internal_', 'private-hostname'),
+            ('_example.invalid', 'private-hostname'), ('example.invalid_', 'private-hostname'),
+            (person+'_', 'personal-name'), ('_~/privatefixture', 'local-path'),
+            ('_PRIVATE_FIXTURE-'+str(42)+'_', 'ticket-key'),
+        ]
+        self.write('docs/boundaries.md', '\n'.join(text for text, _ in samples))
+        for args in ((), ('--ref', self.commit())):
+            output = self.scan(1, '--private-terms', str(terms), *args)
+            for number, (text, rule) in enumerate(samples, 1):
+                with self.subTest(mode=args, text=text):
+                    self.assertIn('docs/boundaries.md:'+str(number)+': '+rule, output)
+
+    def test_ascii_alnum_boundaries_for_every_rule(self):
+        matcher = preflight.Matcher(dict(EMPTY, name=['Jane Example'], host=['example.invalid'],
+                                         key=['PRIVATE_FIXTURE'], dir=['privatefixture']), SECRETS)
+        samples = [('ticket-key', KEY+str(1234)), ('ticket-key', 'PRIVATE_FIXTURE-'+str(42)),
+                   ('personal-name', 'Jane Example'), ('private-hostname', 'example.invalid'),
+                   ('private-hostname', 'fixture.'+'ts.net'), ('local-path', '~/privatefixture'),
+                   ('github-token', TOKEN)]
+        for rule, value in samples:
+            for delimiter in ('_', '*', '-', '/', '.', ':', '!', 'é', 'İ', 'ı', 'ſ', 'K'):
+                with self.subTest(rule=rule, delimiter=delimiter):
+                    self.assertTrue(any(found == rule for found, _ in matcher.matches(delimiter+value+delimiter)))
+            for text in ('a'+value, '7'+value, value+'a', value+'7'):
+                # Generic hosts can absorb an alphanumeric prefix into the host;
+                # only the complete reference, not that substring, may be found.
+                if rule == 'github-token':
+                    self.assertNotIn((rule, None), matcher.matches(text))
+                else:
+                    self.assertNotIn((rule, value), matcher.matches(text))
+        # Body case folding stays Unicode-aware while boundaries stay ASCII-only.
+        unicode_matcher = preflight.Matcher(dict(EMPTY, name=['Jäne Éxample']), SECRETS)
+        self.assertIn(('personal-name', 'jäne éxample'), unicode_matcher.matches('_jäne éxample_'))
+        with self.subTest(host='strict suffix before a generic suffix'):
+            self.assertIn(('private-hostname', 'fixture.'+'ts.net'),
+                          matcher.matches('fixture.'+'ts.net.internal'))
+        for sample in SECRET_SAMPLES:
+            expected = SECRETS.rule_ids(sample)
+            for delimiter in ('_', '*', '-', '/', '.', ':', '!', 'İ'):
+                with self.subTest(secret_rule=expected, delimiter=delimiter):
+                    self.assertEqual(expected, SECRETS.rule_ids(delimiter+sample+delimiter))
+
+    def test_linear_scaling(self):
+        matcher = preflight.Matcher(dict(EMPTY, name=['Jane Example'], host=['example.invalid'],
+                                         key=['PRIVATE_FIXTURE'], dir=['privatefixture']), SECRETS)
+
+        class GrowthExceeded(Exception):
+            pass
+
+        def exceeded(signum, frame):
+            raise GrowthExceeded('64 KiB exceeded 16 times the 8 KiB CPU work')
+
+        def measure(text, repeats):
+            start = time.process_time()
+            for _ in range(repeats):
+                matcher.matches(text)
+            return time.process_time()-start
+
+        # CPU time excludes host scheduling delays. Calibrate the small batch so
+        # timer granularity/call overhead is insignificant; compare equal batches.
+        # A relative CPU timer also bounds the old quadratic engine on 64 KiB.
+        for name, unit in (('stars', '*'), ('underscores', '_'), ('mixed', '*__**_'),
+                           ('dotted', 'a.'), ('hosts', '//a.ts.net '), ('suffixes', 'a.ts.net.local.')):
+            small = (unit*(8192//len(unit)+1))[:8192]
+            large = (unit*(65536//len(unit)+1))[:65536]
+            repeats, small_cpu = 1, 0.0
+            while small_cpu < 0.02:
+                small_cpu = measure(small, repeats)
+                if small_cpu < 0.02:
+                    repeats *= 2
+            previous = signal.signal(signal.SIGPROF, exceeded)
+            try:
+                signal.setitimer(signal.ITIMER_PROF, small_cpu*16)
+                large_cpu = measure(large, repeats)
+            except GrowthExceeded as error:
+                self.fail(name+': '+str(error))
+            finally:
+                signal.setitimer(signal.ITIMER_PROF, 0)
+                signal.signal(signal.SIGPROF, previous)
+            ratio = large_cpu/small_cpu
+            print('SCALING {}: 8 KiB={:.6f}s CPU; 64 KiB={:.6f}s CPU; ratio={:.2f}; repeats={}'
+                  .format(name, small_cpu/repeats, large_cpu/repeats, ratio, repeats), flush=True)
+            self.assertLess(ratio, 16, name+' grew faster than linear tolerance (8x input)')
 
     def test_working_inventory_skips_embedded_checkout_directory(self):
         self.write('clean.txt', 'clean\n')

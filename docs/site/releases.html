@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="4479e8323f0dfa51c15a81b529849af4ca44e270550d7efece4f7e7a506dd116">
+<meta name="bureau-source-sha256" content="57fdc2bfa79a284811989b2faa70a2c5e5dcba3efd3cc64faa85510e80ff20a9">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1343,13 +1343,17 @@ nonblank line is <code>name:&lt;full name&gt;</code>,
 <code>key:&lt;ticket prefix without hyphen&gt;</code> or
 <code>dir:&lt;private directory name without separators&gt;</code>;
 lines beginning with <code>#</code> are comments. Names are configured
-only here, never in a committed list. Terms match case-insensitively on
-word boundaries; a configured directory matches the first component
-after <code>~/</code>. The file and its contents are never printed,
-except for a non-secret term found in scanned text. Without the option,
-one note says private terms were not configured, and only generic rules
-run. A generic pass cannot establish that configured private terms are
-absent.</p>
+only here, never in a committed list. Terms match case-insensitively; a
+configured directory starts immediately after <code>~/</code>. Reference
+boundaries exclude only ASCII letters and digits
+(<code>[A-Za-z0-9]</code>) on either side. Every other character,
+including underscores, asterisks, hyphens, slashes, dots and
+punctuation, can delimit a reference; characters consumed by a rule
+remain literal parts of that match. The file and its contents are never
+printed, except for a non-secret term found in scanned text. Without the
+option, one note says private terms were not configured, and only
+generic rules run. A generic pass cannot establish that configured
+private terms are absent.</p>
 <p>The shared matcher detects ticket keys (<code>ticket-key</code>),
 user home paths and configured private tilde directories
 (<code>local-path</code>), tailnet and private hostname suffixes or
@@ -1362,11 +1366,16 @@ are allowed, case-insensitively: these are conventional anonymous
 documentation identities, and the exemption applies only to that
 username component. Arbitrary usernames remain findings. Loopback
 addresses and documentation IP ranges remain allowed. Bare home paths
-ending at the username are included, as are child paths. Paired Markdown
-<code>_</code> and <code>*</code> wrappers are recognized only around
-complete references on the original line; literal underscores and
-asterisks inside paths or configured terms are preserved. Key-like
-substrings inside code identifiers remain excluded. Configured
+ending at the username are included, as are child paths. Every rule
+scans the original line without interpreting emphasis or wrappers.
+Literal underscores and asterisks inside paths or configured terms are
+preserved, including trailing punctuation consumed by the path rule.
+Letter/digit-adjacent key substrings remain excluded;
+underscore-separated keys are findings. The shared secret bodies and
+entropy floors are retained with the same ASCII letter/digit outer
+boundaries for this scanner; runtime secret scanning is unchanged.
+Hostname chains and their private suffixes are scanned in separate
+linear passes, avoiding retries from every dot. Configured
 tilde-directory findings include the complete matching path. Secret
 findings print only file, line and rule ID; other findings add the
 matched text. All findings and secret values are collected before any
@@ -1444,14 +1453,20 @@ external private-term checks, shared secret-table checks, immutable
 commit and annotated-tag fixtures, binary and large-text behavior,
 invalid inputs and a secret-disabled negative control. Additional
 regressions cover later-secret and overlapping-span masking, inherited
-discovery overrides and linked-worktree terms, bare home paths and
-emphasis boundaries, literal underscores in Unix/Windows paths and
-configured terms in both modes, embedded-checkout directory records and
-replacement symlinks, replaced symlink ancestors, secret-bearing usage
-errors, resolution loops, roots ending in spaces, filesystem-byte
-decoding, malformed batch responses, real zlib-written corrupt loose
-objects declaring impossible sizes through Git's buffered pipe, and
-10,000 paths sharing one blob read in bounded chunks. Use
+discovery overrides and linked-worktree terms, bare home paths and ASCII
+letter/digit boundaries, one-sided and enclosing punctuation in both
+modes, literal underscores in Unix/Windows paths and configured terms in
+both modes, embedded-checkout directory records and replacement
+symlinks, replaced symlink ancestors, secret-bearing usage errors,
+resolution loops, roots ending in spaces, filesystem-byte decoding,
+malformed batch responses, real zlib-written corrupt loose objects
+declaring impossible sizes through Git's buffered pipe, and 10,000 paths
+sharing one blob read in bounded chunks. A Python-3.9-compatible scaling
+regression compares process CPU time (excluding host scheduling delays)
+for equal batches of 8 KiB and 64 KiB star, underscore, mixed-marker,
+dotted, repeated-host and overlapping-suffix lines. It requires less
+than 16x CPU growth for 8x input and interrupts excessive growth with a
+relative CPU budget; it uses no absolute wall-time threshold. Use
 <code>PYTHON=/usr/bin/python3 bash tests/test_no_internal_refs.sh</code>
 to repeat with the system interpreter; optional unittest names select
 focused cases. Scratch repositories disable automatic maintenance and

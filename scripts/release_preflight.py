@@ -19,31 +19,61 @@ BLOB_CHUNK_BYTES = 1024 * 1024
 ERROR = 'Pre-flight error: invalid usage, ref, Git/input failure, private terms location/format, or secret rules unavailable.'
 
 
-def reference_pattern(body, left=r'\w', right=r'\w'):
-    # Only paired outer wrappers are formatting. Match the original line so
-    # underscores inside a path or configured value retain their literal meaning.
-    return re.compile(r'(?<!'+left+r')(?P<mark>[_*]+)?(?P<reference>'+body
-                      +r')(?(mark)(?P=mark))(?!'+right+r')', re.I)
+def reference_pattern(body):
+    # Match original text. Only ASCII letters/digits block a reference boundary;
+    # punctuation inside a rule's body remains literal, with no formatting pass.
+    return re.compile(r'(?<![A-Za-z0-9])(?P<reference>(?i:'+body+r'))(?![A-Za-z0-9])')
 
 
-HOME = reference_pattern(r'''(?:/(?:Users|home)/(?P<unix><name>|[^/\s'"`<>()\[\]{},;:]+?)|[A-Z]:\\Users\\(?P<windows><name>|[^\\\s'"`<>()\[\]{},;:]+?))(?:[/\\][^\s'"`<>]*|(?=$|[\s'"`<>()\[\]{},;:]|(?P=mark)(?![\w/\\])))''', right=r'[\w/\\]')
-HOST = reference_pattern(r'(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:ts\.net|local|internal|lan|home\.arpa)',
-                         left=r'[\w.-]', right=r'[\w-]|\.[\w-]')
+HOME = reference_pattern(r'''(?:/(?:Users|home)/(?P<unix><name>|[^/\s'"`<>()\[\]{},;:]+)|[A-Z]:\\Users\\(?P<windows><name>|[^\\\s'"`<>()\[\]{},;:]+))(?:[/\\][^\s'"`<>]*)?''')
+# Consume each valid dotted chain once, then search its suffixes once. Searching
+# the full hostname expression at every dot would retry overlapping long chains.
+HOST_CHAIN = re.compile(r'[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*', re.I | re.ASCII)
+HOST_SUFFIX = re.compile(r'\.(?:ts\.net|local|internal|lan|home\.arpa)(?![A-Za-z0-9])', re.I | re.ASCII)
 
 
-def host_context(line, match):
+def host_context(line, start, stop):
     # Plain dotted identifiers are common code attributes. Generic private
     # suffixes need host evidence; tailnet and explicitly configured hosts do not.
-    return (match['reference'].lower().endswith('.ts.net')
-            or re.search(r'[-0-9]', match['reference']) is not None
-            or re.search(r'(?://|@|\bssh\s+)$', line[:match.start()], re.I) is not None
-            or re.match(r':[0-9]+', line[match.end():]) is not None)
+    host = line[start:stop]
+    if (host.lower().endswith('.ts.net') or re.search(r'[-0-9]', host) is not None
+            or line[max(0, start-2):start] == '//' or line[max(0, start-1):start] == '@'
+            or (stop+1 < len(line) and line[stop] == ':' and line[stop+1] in '0123456789')):
+        return True
+    # Inspect only adjacent whitespace, never copy/search the growing line prefix.
+    cursor = start
+    while cursor and line[cursor-1].isspace():
+        cursor -= 1
+    return (cursor < start and cursor >= 3 and line[cursor-3:cursor].lower() == 'ssh'
+            and (cursor == 3 or line[cursor-4] not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'))
+
+
+def host_spans(line):
+    for chain in HOST_CHAIN.finditer(line):
+        suffix = strict_suffix = None
+        for suffix in HOST_SUFFIX.finditer(line, chain.start(), chain.end()):
+            if suffix.group().lower() == '.ts.net':
+                strict_suffix = suffix
+        # Prefer the longest qualifying host. If its generic suffix has no host
+        # evidence, an earlier tailnet suffix still qualifies at the dot boundary.
+        # Test context once, rather than rescanning every overlapping prefix.
+        if suffix is not None and host_context(line, chain.start(), suffix.end()):
+            yield chain.start(), suffix.end()
+        elif strict_suffix is not None:
+            yield chain.start(), strict_suffix.end()
 
 
 def load_secrets():
     spec = importlib.util.spec_from_file_location('release_secrets', SOURCE/'templates/scripts/bureau-secrets.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # Share secret bodies/entropy policy with runtime, using the published-text
+    # boundary here too. Assignment value character classes stay part of the body.
+    module.SECRET_RULES = tuple((rule, re.compile(
+        r'(?a:(?<![A-Za-z0-9]))(?:' + pattern.pattern.replace('(?i)', '')
+        .replace(r'(?<![A-Za-z0-9_])', '').replace(r'(?![A-Za-z0-9_-])', '')
+        + r')(?a:(?![A-Za-z0-9]))', pattern.flags), floor)
+        for rule, pattern, floor in module.SECRET_RULES)
     return module
 
 
@@ -105,8 +135,7 @@ class Matcher:
                            for kind, rule in (('name', 'personal-name'), ('host', 'private-hostname'))
                            for value in terms[kind]]
         self.directories = [reference_pattern(r'~/' + re.escape(value)
-                                             + r'''(?:[/\\][^\s'"`<>]*|(?=$|[\s'"`<>)\],;:]|(?P=mark)(?!\w)))''',
-                                             left=r'[\w/~]')
+                                             + r'''(?:[/\\][^\s'"`<>]*)?''')
                             for value in terms['dir']]
 
     def spans(self, line, comments_only=False):
@@ -115,8 +144,7 @@ class Matcher:
         found = [('ticket-key', *m.span('reference')) for m in self.keys.finditer(line)]
         found.extend(('local-path', *m.span('reference')) for m in HOME.finditer(line)
                      if (m['unix'] or m['windows']).casefold() not in PLACEHOLDERS)
-        found.extend(('private-hostname', *m.span('reference')) for m in HOST.finditer(line)
-                     if host_context(line, m))
+        found.extend(('private-hostname', start, stop) for start, stop in host_spans(line))
         found.extend((rule, *m.span('reference')) for rule, pattern in self.configured for m in pattern.finditer(line))
         found.extend(('local-path', *m.span('reference')) for pattern in self.directories for m in pattern.finditer(line))
         found.extend((rule, None, None) for rule in self.secrets.rule_ids(line))
