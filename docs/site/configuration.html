@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="9df1dae556b136b7ffe530bf43b5a0d304c616946dec12e8f93b610861905abf">
+<meta name="bureau-source-sha256" content="e4eebd63d53f9a77fd2e93e5e7dc8321fba48afe096f85b5e7351fe3707b7bda">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4310,10 +4310,12 @@ wrappers may expose a sanitized inner envelope. The same policy applies
 when a delta has no payload. Original values still receive the normal
 raw/decoded-token scan before replacement, and valid fragment records
 keep valid JSON. Malformed delta-like records have no trustworthy
-envelope boundary and are omitted as a whole record. Complete assistant
-messages, final snapshots, done records, tool results and other records
-remain, scanned and redacted normally. Raw logs stay unchanged locally
-for anyone who needs the stream.</p>
+envelope boundary and are omitted as a whole record. An unexpected
+fragment-walker failure also replaces only that whole record with the
+marker, preserving other records and files. Complete assistant messages,
+final snapshots, done records, tool results and other records remain,
+scanned and redacted normally. Raw logs stay unchanged locally for
+anyone who needs the stream.</p>
 <p><code>export</code> requires a new destination outside the original
 run and Git worktrees. It writes separate redacted UTF-8 copies and a
 <code>REDACTION.txt</code> manifest with per-rule counts, original

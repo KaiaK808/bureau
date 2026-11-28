@@ -823,6 +823,80 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(rows[1]['event']['type'], '[stream fragment omitted]')
         self.assertNotIn(kind, output)
 
+    def round_six_export(self, metadata, ending='\n', failure=None):
+        case = self.root / str(len(list(self.root.iterdir())))
+        case.mkdir(); run = case/'run'; run.mkdir()
+        record = ('{"type":"response.output_text.delta","metadata":' + metadata
+                  + ',"delta":"plain"}')
+        safe = json.dumps(dict(type='result', text='public'))
+        sources = {'a.jsonl': safe + ending, 'stdout.jsonl': ending.join((safe, record, safe)) + ending,
+                   'z.jsonl': safe + ending}
+        for name, text in sources.items(): (run/name).write_bytes(text.encode())
+        destination = case/'copy'
+        if failure is None:
+            result = self.cli('export', run, destination)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        else:
+            with patch.dict(os.environ, ENV, clear=True):
+                r.export_run(run, destination)
+        # JSONL records end at LF; a bare CR is legal JSON whitespace within one.
+        rows = {}
+        for name, text in sources.items():
+            output = (destination/name).read_bytes().decode()
+            rows[name] = [json.loads(line) for line in io.StringIO(output, newline='\n')]
+            self.assertEqual((run/name).read_bytes(), text.encode())
+        self.assertEqual(rows['a.jsonl'], [json.loads(safe)])
+        self.assertEqual(rows['z.jsonl'], [json.loads(safe)])
+        marker = '[stream fragment omitted]'
+        expected = marker if failure else dict(type='response.output_text.delta',
+                                               delta=marker, **{marker: marker})
+        self.assertEqual(rows['stdout.jsonl'], [json.loads(safe), expected, json.loads(safe)])
+        entries = list(map(json.loads, (destination/'REDACTION.txt').read_text().splitlines()[3:]))
+        self.assertEqual({entry['exported'] for entry in entries}, set(sources))
+        for entry in entries:
+            self.assertEqual(entry['sha256'], hashlib.sha256(sources[entry['file']].encode()).hexdigest())
+        self.assertEqual(next(entry for entry in entries if entry['file'] == 'stdout.jsonl')
+                         ['fragment_payloads_omitted'], 1)
+        self.assertEqual(self.cli('scan', destination).returncode, 0)
+
+    def test_round_six_whitespace_before_brace(self):
+        self.round_six_export('{"note":"public" }')
+
+    def test_round_six_whitespace_before_bracket(self):
+        for metadata in ('[1 ]', '[{"note":"public" },1]'):
+            with self.subTest(metadata=metadata): self.round_six_export(metadata)
+
+    def test_round_six_empty_object(self):
+        self.round_six_export('{ }')
+
+    def test_round_six_empty_array(self):
+        self.round_six_export('[ ]')
+
+    def test_round_six_nested_arrays_of_objects(self):
+        self.round_six_export('[[{"note":"public" },1 ],[{ },[ ] ] ]')
+
+    def test_round_six_crlf_whitespace(self):
+        self.round_six_export('[{"note":"public" \r},1 \r]', ending='\r\n')
+
+    def test_round_six_tab_whitespace(self):
+        self.round_six_export('[{"note":"public"\t},1\t]')
+
+    def test_round_six_walker_failure_is_record_local(self):
+        for walker in ('_fragment_tokens', '_fragment_envelopes'):
+            with self.subTest(walker=walker):
+                original = getattr(r, walker)
+                def fail_tokens(*args, **kwargs):
+                    # Exhaustion raises after payloads/scopes have been yielded.
+                    yield from original(*args, **kwargs)
+                    raise AttributeError('fixture walker failure')
+                # The envelope walker is not a generator; raise after its real walk.
+                def fail_envelopes(*args, **kwargs):
+                    original(*args, **kwargs)
+                    raise AttributeError('fixture walker failure')
+                with patch.object(r, walker, side_effect=fail_tokens if walker == '_fragment_tokens'
+                                  else fail_envelopes):
+                    self.round_six_export('{"note":"public"}', failure=walker)
+
     def test_round_four_malformed_payload_keys(self):
         chunk = 'probe-' + os.urandom(12).hex()
         text = '{"type":"future.delta","payload":{' + json.dumps(chunk) + ': [null, true, 1]\r\n'

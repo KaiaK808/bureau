@@ -635,7 +635,7 @@ def _fragment_envelopes(line, omissions, scopes, references):
             continue
         if action == 'close':
             start, members = key
-            cursor += 1
+            cursor = JSON_SEPARATORS.match(line, cursor).end() + 1
             scope = bisect_right(scopes, cursor - 1) - 1
             if isinstance(value, _Pairs) and scope >= 0 and scopes[scope] >= start:
                 headers = [item for token, item, a, b in members
@@ -702,11 +702,17 @@ def _omit_fragments(text, references=None, envelopes=None):
         # Escaped JSON names must be decoded before classifying a record.
         if 'delta' in line.lower() or 'content_block_start' in line or '\\' in line:
             scopes = []
-            local = [(start, end) for start, end, _ in _fragment_tokens(line, scopes)]
+            try:
+                local = [(start, end) for start, end, _ in _fragment_tokens(line, scopes)]
+                edits = (_fragment_envelopes(line, local, scopes, references)
+                         if scopes and envelopes is not None else [])
+            except Exception:
+                # No partial walker result is trustworthy. Omit this record,
+                # including dynamic keys, without losing other records/files.
+                local, edits = [(0, len(line.rstrip('\r\n')))], []
             spans.extend((offset + start, offset + end) for start, end in local)
-            if scopes and envelopes is not None:
-                envelopes.extend((offset + a, offset + b, value)
-                                 for a, b, value in _fragment_envelopes(line, local, scopes, references))
+            if envelopes is not None:
+                envelopes.extend((offset + a, offset + b, value) for a, b, value in edits)
         offset += len(line)
     return spans
 
