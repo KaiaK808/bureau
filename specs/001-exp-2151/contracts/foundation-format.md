@@ -1,0 +1,145 @@
+# Contract: foundation file format (version 1)
+
+The validator reads only the headings, tables and field lines named here. Other prose is allowed anywhere and ignored. Tables are GitHub pipe tables; the header row must match exactly (case-insensitive, surrounding spaces ignored). Every failure is reported as `<repo-relative file>:<line>: <code>: <message>`.
+
+The examples use invented content. The scaffold writes its own short text (FR-021).
+
+## Anywhere in the foundation
+
+- A line containing `TODO` (word boundary, any case) fails with `todo`; `TODO confirm` fails with `todo-confirm`. Generated files are checked after regeneration, so a TODO copied into them counts once, at its source.
+- Files under `brand/` are skipped for TODO checks; they are imported data.
+
+## `README.md`
+
+```markdown
+# Design foundation
+
+Read this file first. Read only the files listed for your task.
+
+## Read first
+
+| Task | Read | Budget |
+|---|---|---|
+| design | rules.md, tokens.md, components/, wording.md | 32768 |
+| implement-ui | rules.md, tokens.md, components/ | 32768 |
+| review-ui | rules.md, components/, exceptions.json | 32768 |
+| copy | wording.md, rules.md | 32768 |
+```
+
+- `## Read first` must exist; each of the four tasks exactly once (`route-task`).
+- Paths are foundation-relative; `components/` means every `.md` directly inside; missing path → `route-missing`.
+- Budget is bytes; overrun → `budget` naming task, files and overrun.
+- Links to root `DESIGN.md`/`PRODUCT.md` are plain prose and not routed.
+
+## `rules.md`
+
+```markdown
+## Rules
+
+| ID | Rule | Strength | Verifier | Check | Source | Decided |
+|---|---|---|---|---|---|---|
+| TOK-01 | Colours and lengths come from tokens, never raw values | must | automated | bureau:raw-values | ours: one home for values | Kai 2026-11-24 |
+| LAY-01 | Content reflows without horizontal scroll at 393 px | must | manual | - | WCAG 2.2 1.4.10 (AA) | Kai 2026-11-24 |
+```
+
+Codes: `rule-id`, `rule-duplicate`, `rule-field` (empty or invalid strength, verifier, source, decided), `rule-check` (unknown `bureau:` check), `rule-raw-values-missing` (token file set and no rule has `bureau:raw-values`).
+
+## `tokens.md` and the token source file
+
+```markdown
+Token file: src/lib/styles/tokens.css
+
+## Tokens
+
+| Token | Use for | Avoid | Paired with |
+|---|---|---|---|
+| --accent | primary action fill | body text | --on-accent |
+| --on-accent | text on --accent | any other background | --accent |
+```
+
+- `Token file:` line exactly once; path relative to repository root, inside it, `.css` or `.pcss` (`token-file`).
+- Declared `--x:` in the source file without a row → `token-undocumented`; row without declaration → `token-unknown`; empty cell → `token-field`; `Paired with` naming an unknown token → `token-ref` (`none` allowed).
+- `var(--brand-…)` in the source naming no token in `brand/tokens.css` → `brand-ref`.
+
+## `components/<name>.md`
+
+```markdown
+# Button
+
+## Use for
+- start the main action on a screen
+
+## Never
+- two primary buttons in one view, because the main action must be unambiguous
+
+## Checked by
+- TOK-01
+
+## Tokens
+- --accent
+```
+
+Codes: `contract-section` (missing or empty `Use for`, `Never`, `Checked by`), `contract-ref` (unknown rule ID, check or token). The file stem (`button`) is the contract name.
+
+## `wording.md`
+
+```markdown
+## Wording
+
+| Says | Never says | Why |
+|---|---|---|
+| Save | Submit | says what happens to the data |
+```
+
+Code: `wording-field`.
+
+## `routes.json`
+
+```json
+{ "version": 1, "widths": [393, 768, 1024],
+  "routes": [ { "id": "home", "path": "/" }, { "id": "approval", "path": "/parents/approve", "widths": [393] } ] }
+```
+
+Codes: `routes-json`, `routes-field`. Rules in [data-model.md](../data-model.md#route-routesjson).
+
+## `one-offs.md`
+
+```markdown
+## One-offs
+
+| Name | Job | Ticket | Decision | Date | Uses |
+|---|---|---|---|---|---|
+```
+
+An empty table is valid. Code: `oneoff-field`. Rows are added by `bureau-design.py register add`; people may edit them.
+
+## `exceptions.json` (optional)
+
+```json
+[ { "file": "src/routes/+layout.svelte", "value": "1px", "reason": "hairline under the header, approved in EXP-1234" } ]
+```
+
+Each entry has exactly `file`, `reason` and one of `value` or `line` (exact trimmed line text). Any glob character in `file`, an empty field, an unknown key or both `value` and `line` → `exception` failure, and the raw-value check reports `not_measured`.
+
+## `flows/<name>.md` (optional)
+
+```markdown
+# Parent approval
+
+## Step 1: Request
+Screen: /parents/approve
+Components: card, button
+Allowed when: a child has asked for approval
+Fails:
+- network down → banner "Not sent. Try again." with a retry button
+```
+
+Codes: `flow-field`, `flow-ref` (component neither a contract nor a registered one-off). No `flows/` folder → no flow checks.
+
+## Generated: `coverage.md`, `decisions.md`
+
+First line: `<!-- generated by bureau-design.py refresh; sources: rules.md, components/; do not edit -->`. `coverage.md` lists every rule whose verifier is `assisted` or `manual`, every `automated` rule with check `-`, and every adopter-namespace check (not verified by Bureau), each with ID and strength. `decisions.md` lists each `Use for` job and the contracts serving it. Missing → `generated-missing`; different from a fresh render → `generated-stale` with the refresh command.
+
+## `brand/`
+
+Written only by the import. See [brand-import.md](brand-import.md).
