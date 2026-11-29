@@ -298,7 +298,9 @@ grep -qxF "header = \"Authorization: $PR1_LINEAR\"" "$MARKS/curl.1.stdin" || fai
 grep -qxF "url = \"https://api.telegram.org/bot$PR1_TG_TOKEN/sendMessage\"" "$MARKS/curl.2.stdin" || fail "E: the Telegram URL did not reach curl on stdin"
 grep -qxF "data-urlencode = \"chat_id=$PR1_TG_CHAT\"" "$MARKS/curl.2.stdin" || fail "E: the chat id did not reach curl on stdin"
 if grep -qF FAKE_LEAKED_IN_LOG_0011 "$MARKS/curl.2.argv"; then fail "E: the alert text (log tail) is in curl's argument list"; fi
-grep -q '^data-urlencode = "text=.*FAKE_LEAKED_IN_LOG_0011\\nsecond line' "$MARKS/curl.2.stdin" || fail "E: the alert text did not reach curl on stdin, newline escaped"
+grep -q '^data-urlencode = "text=.*token=\[redacted:secret-assignment\]\\nsecond line' "$MARKS/curl.2.stdin" || fail "E: the redacted alert text did not reach curl on stdin, newline escaped"
+grep -qF 'Bureau redacted 1 value(s) before publishing (rules: secret-assignment).' "$MARKS/curl.2.stdin" || fail "E: the alert has no redaction notice"
+if grep -qF FAKE_LEAKED_IN_LOG_0011 "$MARKS/curl.2.stdin"; then fail "E: the alert published its secret assignment"; fi
 grep -qx -- '-K' "$MARKS/curl.1.argv" && grep -qx -- '-K' "$MARKS/curl.2.argv" || fail "E: curl was not told to read its config from stdin"
 # Control: the recorder sees a key passed the v3.0.2 way (-H on the command line).
 rm -f "$MARKS"/curl.*

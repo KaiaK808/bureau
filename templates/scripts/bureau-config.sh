@@ -143,9 +143,10 @@ bureau_acceptance_brief() {
   bureau_ticket_checkpoint "$issue"
   shift 2
   spec_dir=$(bureau_spec_dir_for_branch "$branch" 2>/dev/null) || spec_dir=""
-  ( bureau_exec_runtime python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-acceptance.py" --repo "$PWD" \
+  ( _bureau_redact_snapshot 2>/dev/null | bureau_exec_runtime python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-acceptance.py" --repo "$PWD" \
       --issue "$issue" --branch "$branch" --spec "${spec_dir:+$spec_dir/spec.md}" \
-      --config-script "$_BUREAU_SCRIPTS_DIR/bureau-config.sh" --publish "$@" ) || brief_rc=$?
+      --config-script "$_BUREAU_SCRIPTS_DIR/bureau-config.sh" --publish --secrets-fd 3 "$@" \
+      3<&0 <&4 4<&- ) 4<&0 || brief_rc=$?
   [ "$brief_rc" != 130 ] || exit 130
   bureau_ticket_checkpoint "$issue" latched
   return 0
@@ -1500,15 +1501,68 @@ sys.stdout.buffer.write(head + note(len(data) - len(head) - len(tail)) + tail)
 ' "${2:-$BUREAU_COMMENT_MAX_BYTES}"
 }
 
-# Post a markdown comment to an issue. The body is fitted to the comment size
-# limit first (bureau_cap_comment), so a long comment never fails the stage.
+# Scanner children receive no environment, only text and a private snapshot.
+_bureau_redact_python() {
+(
+  { set +x; } 2>/dev/null
+  local interpreter
+  interpreter=$(type -P python3) || return 1
+  /usr/bin/env -i "$interpreter" -I -B "$_BUREAU_SCRIPTS_DIR/bureau-redact.py" "$@"
+)
+}
+
+# Complete only after copying every value. Prefix candidates include unexported
+# shell variables; only their names enter Python, validated against provider AST.
+_bureau_redact_snapshot() {
+  { set +x; } 2>/dev/null
+  local IFS=$' \t\n' names name
+  names=$(compgen -A variable | _bureau_redact_python names --shell-names 2>/dev/null) || return 1
+  printf '%s\0' BUREAU_REDACT_V1 || return 1
+  for name in $names; do
+    if [ "${!name+x}" = x ]; then
+      printf '%s\0%s\0' "$name" "${!name}" || return 1
+    fi
+  done
+  printf '\0'
+}
+
+# Capture the complete protocol before forwarding anything. FD 3 carries the
+# snapshot; FD 4 restores stdin and is closed before the scanner starts.
+bureau_redact() {
+(
+  { set +x; } 2>/dev/null
+  local output
+  if output=$(
+       { _bureau_redact_snapshot 2>/dev/null | _bureau_redact_python publish-shell --secrets-fd 3 \
+           3<&0 <&4 4<&- 2>/dev/null && printf x; } 4<&0
+     ); then
+    output=${output%x}
+    case "$output" in
+      ok$'\n'*) ;;
+      own$'\n'*) echo 'Bureau warning: bureau-own-secret detected; the secret should be rotated.' >&2 ;;
+      *) echo 'Secret scanner failed; publication stopped.' >&2; return 1 ;;
+    esac
+    printf '%s' "${output#*$'\n'}"
+  else
+    echo 'Secret scanner failed; publication stopped.' >&2
+    return 1
+  fi
+)
+}
+
+# Post a markdown comment to an issue. Redact before fitting the comment size
+# limit (bureau_cap_comment), so a long comment never fails the stage.
 # Usage: post_comment <issue-id-or-key> <body>
 post_comment() {
   local ref="$1" body="$2" capped
+  if [ "${BUREAU_DRY_RUN:-0}" != 1 ]; then
+    body=$(printf '%s' "$body" | bureau_redact && printf x) || return 1
+    body=${body%x}
+  fi
   # Ordinary automation cannot impersonate a decision or a runtime hold.
   case "$body" in 'Answer:'*|'<!-- bureau-implement-hold:'*) body="## Bureau update"$'\n\n'"$body" ;; esac
-  if capped=$(bureau_cap_comment "$body"); then
-    body="$capped"
+  if capped=$(bureau_cap_comment "$body" && printf x); then
+    body="${capped%x}"
   else
     echo "post_comment: could not fit the comment for $ref to the size limit; posting it unchanged" >&2
   fi
@@ -1523,6 +1577,8 @@ _bureau_post_comment() {
     echo "[DRY_RUN] post_comment $ref ($(printf '%s' "$body" | head -c 80 | tr '\n' ' ')...)" >&2
     return 0
   fi
+  body=$(printf '%s' "$body" | bureau_redact && printf x) || return 1
+  body=${body%x}
   local uuid
   uuid=$(_resolve_issue_uuid "$ref") || return $?
   if [ -z "$uuid" ]; then
@@ -1737,7 +1793,12 @@ comment_on_branch_pr() {
     [ "${3:-}" != required ] || return 18
     return 0
   fi
-  if out=$(printf '%s\n' "$text" | gh pr comment "$pr" --body-file - 2>&1); then
+  text=$(printf '%s\n' "$text" | bureau_redact && printf x) || {
+    [ "${3:-}" != required ] || return 18
+    return 0
+  }
+  text=${text%x}
+  if out=$(printf '%s' "$text" | gh pr comment "$pr" --body-file - 2>&1); then
     :
   else
     rc=$?
@@ -1844,10 +1905,14 @@ bureau_implementation_context() {
 post_implementation_hold() {
   local issue="$1" branch="$2" body="$3" key="${4:-${BUREAU_STAGE_ATTEMPT_ID:-${BUREAU_RUN_ID:-}}}" record prepared
   if [ "${BUREAU_DRY_RUN:-0}" = 1 ]; then echo "[DRY_RUN] publish implementation hold for $issue" >&2; return 0; fi
-  body=$(bureau_comment_projection "$body")
+  body=$(bureau_comment_projection "$body" && printf x) || return 24
+  body=${body%x}
+  body=$(printf '%s' "$body" | bureau_redact && printf x) || return 24
+  body=${body%x}
   record="$(bureau_common_dir)/bureau/implementation-holds/$issue.json" || return 24
   prepared=$(printf '%s' "$body" | python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-hold-context.py" reserve \
-    --record "$record" --branch "$branch" --key "$key" --max-bytes "${BUREAU_COMMENT_MAX_BYTES:-60000}") || return 24
+    --record "$record" --branch "$branch" --key "$key" --max-bytes "${BUREAU_COMMENT_MAX_BYTES:-60000}" && printf x) || return 24
+  prepared=${prepared%x}
   _bureau_post_comment "$issue" "$prepared" || return 24
   if [ "${BUREAU_DRY_RUN:-0}" != 1 ]; then
     python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-hold-context.py" posted --record "$record" || return 24
@@ -2767,6 +2832,8 @@ alert_telegram() {
   if [ -n "$log_tail" ]; then
     body=$(printf '%s\n\nLog tail:\n```\n%s\n```' "$body" "$log_tail")
   fi
+  body=$(printf '%s' "$body" | bureau_redact && printf x) || return 0
+  body=${body%x}
   # The token (it is in the URL), the chat id and the text (its log tail can
   # hold whatever a failing tool printed) reach curl on stdin (-K -), never in
   # its argument list, which `ps` shows; curl starts without the secrets in its

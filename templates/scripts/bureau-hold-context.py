@@ -103,6 +103,12 @@ def main():
                 if room < 128: raise ValueError('comment cap cannot hold decision metadata and instructions')
                 if len(body.encode()) > room:
                     note = '\n[Questions truncated; reissue if needed.]'
+                    # Outbound redaction precedes this cap. Retain its fixed
+                    # notice even when the questions themselves must be cut.
+                    last = body.rstrip('\r\n').rsplit('\n', 1)[-1]
+                    if re.fullmatch(r'Bureau redacted [1-9][0-9]* value\(s\) before publishing \(rules: [a-z-]+(?:, [a-z-]+)*\)\.', last):
+                        note += '\n' + last
+                    if len(note.encode()) > room: raise ValueError('comment cap cannot hold publication notice')
                     body = body.encode()[:room - len(note.encode())].decode('utf-8', 'ignore') + note
                 record['body'] = prefix + body
                 save(args.record, record)

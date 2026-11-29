@@ -14,6 +14,23 @@ set -uo pipefail
 calls_log="${GH_STUB_CALLS:-${SANDBOX:-/tmp}/gh_calls.log}"
 { printf 'gh'; for a in "$@"; do printf '\t%s' "$a"; done; printf '\n'; } >> "$calls_log"
 
+if [ -n "${GH_STUB_PUBLICATIONS:-}" ] && [ "${1:-}" = pr ]; then
+  case "${2:-}" in
+    comment|create|merge|review)
+      python3 -I -B -c '
+import json, os, sys
+args = sys.argv[1:]
+body = sys.stdin.read() if "--body-file" in args else args[args.index("--body") + 1] if "--body" in args else ""
+title = args[args.index("--title") + 1] if "--title" in args else args[args.index("--subject") + 1] if "--subject" in args else ""
+with open(os.environ["GH_STUB_PUBLICATIONS"], "a") as output:
+    output.write(json.dumps(dict(argv=args, body=body, title=title)) + "\n")
+' "$@"
+      [ "${2:-}" != create ] || echo "https://github.com/test/repo/pull/${GH_STUB_NEW_PR:-99}"
+      exit 0
+      ;;
+  esac
+fi
+
 if [ "${1:-}" = "pr" ]; then
   shift
   case "${1:-}" in
@@ -39,6 +56,7 @@ if [ "${1:-}" = "pr" ]; then
       # gh pr view <num> --json url --jq '.url'
       num="${2:-99}"
       case " $* " in
+        *' --json title,body '*) cat "${GH_STUB_TITLE_BODY:?title/body fixture required}" ;;
         *' --json comments '*) echo '{"comments":[]}' ;;
         *' --json number,headRefOid,baseRefOid,url '*)
           jq -n --argjson number "${GH_STUB_EXISTING_PR:-99}" --arg head "$(git rev-parse HEAD)" \

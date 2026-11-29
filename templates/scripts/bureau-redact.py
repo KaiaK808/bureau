@@ -27,9 +27,15 @@ import sys
 
 
 sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location('redact_secrets', Path(__file__).resolve().with_name('bureau-secrets.py'))
-secrets = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(secrets)
+try:
+    spec = importlib.util.spec_from_file_location('redact_secrets', Path(__file__).resolve().with_name('bureau-secrets.py'))
+    secrets = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(secrets)
+except Exception:
+    if __name__ == '__main__':
+        print('Secret scanner failed.', file=sys.stderr)
+        sys.exit(2)
+    raise RuntimeError('Secret scanner failed.') from None
 
 
 class RedactionError(Exception):
@@ -63,11 +69,17 @@ def credential_policy():
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id in wanted:
+                    if target.id in values: raise RedactionError('Secret scanner credential policy unavailable.')
                     values[target.id] = ast.literal_eval(node.value)
     names = values['UNTRUSTED_REMOVE']
-    prefixes = tuple(prefix for group in values['AGENT_KEEP_PREFIXES'].values() for prefix in group)
-    if not names or not prefixes or not all(isinstance(v, str) and v for v in (*names, *prefixes)):
+    groups = values['AGENT_KEEP_PREFIXES']
+    valid = lambda value: isinstance(value, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,255}', value)
+    if (not isinstance(names, (tuple, list)) or not names or not all(valid(v) for v in names)
+            or len(set(names)) != len(names) or not isinstance(groups, dict) or not groups
+            or not all(valid(key) and isinstance(group, (tuple, list)) and group and all(valid(v) for v in group)
+                       for key, group in groups.items())):
         raise RedactionError('Secret scanner credential policy unavailable.')
+    prefixes = tuple(prefix for group in groups.values() for prefix in group)
     return names, prefixes
 
 
@@ -243,6 +255,59 @@ def redact(text, environ=None):
         raise RedactionError('Secret scanner pass limit reached.')
     except Exception:
         raise RedactionError('Secret scanner failed.') from None
+
+
+# Byte bounds for the private transport, independent of the exact-match policy
+# (6 through 4096 characters). Four UTF-8 bytes per character fit this value cap.
+MAX_SNAPSHOT_VALUE = 16384
+MAX_SNAPSHOT_BYTES = 1024 * 1024
+
+
+def credential_names(candidates=()):
+    names, prefixes = credential_policy()
+    result = set(names)
+    for name in candidates:
+        if isinstance(name, str) and (name in names or name.startswith(prefixes)):
+            # Never silently omit a credential the shell cannot snapshot safely.
+            if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,255}', name):
+                raise RedactionError('Secret scanner credential policy unavailable.')
+            result.add(name)
+    return sorted(result)
+
+
+def private_environ(stream):
+    """Accept only a complete, bounded snapshot; never merge process credentials."""
+    try:
+        data = stream.read(MAX_SNAPSHOT_BYTES + 1)
+        if len(data) > MAX_SNAPSHOT_BYTES: raise ValueError
+        fields = data.split(b'\0')
+        if len(fields) < 3 or fields[0] != b'BUREAU_REDACT_V1' or fields[-2:] != [b'', b'']:
+            raise ValueError
+        fields = fields[1:-2]
+        if len(fields) % 2: raise ValueError
+        result = {}
+        names, prefixes = credential_policy()
+        for raw_name, raw_value in zip(fields[::2], fields[1::2]):
+            name = raw_name.decode('ascii')
+            if (not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,255}', name)
+                    or not (name in names or name.startswith(prefixes))
+                    or name in result or len(raw_value) > MAX_SNAPSHOT_VALUE): raise ValueError
+            result[name] = raw_value.decode('utf-8')
+        return result
+    except Exception:
+        raise RedactionError('Secret scanner failed.') from None
+
+
+def publication(text, warn=True, environ=None):
+    body, counts = redact(text, environ)
+    if counts:
+        ending = body[len(body.rstrip('\r\n')):]
+        body = body.rstrip('\r\n') + '\nBureau redacted %d value(s) before publishing (rules: %s).' % (
+            sum(count for _, count in counts), ', '.join(rule for rule, _ in counts)) + ending
+    own = any(rule == 'bureau-own-secret' for rule, _ in counts)
+    if own and warn:
+        print('Bureau warning: bureau-own-secret detected; the secret should be rotated.', file=sys.stderr)
+    return body, own
 
 
 def _json_tokens(text):
@@ -1128,8 +1193,29 @@ def main():
     scan.add_argument('paths', nargs='+', type=Path)
     export = commands.add_parser('export', help='write a separate redacted copy of one run')
     export.add_argument('run_dir', type=Path); export.add_argument('dest_dir', type=Path)
+    commands.add_parser('publish', help='redact stdin before publication')
+    shell = commands.add_parser('publish-shell', help=argparse.SUPPRESS)
+    shell.add_argument('--secrets-fd', required=True, type=int)
+    names = commands.add_parser('names', help=argparse.SUPPRESS)
+    names.add_argument('--shell-names', action='store_true', help=argparse.SUPPRESS)
     try:
         args = parser.parse_args()
+        if args.command == 'names':
+            candidates = sys.stdin.buffer.read().decode('ascii').splitlines() if args.shell_names else os.environ
+            output = '\n'.join(credential_names(candidates)) + '\n'
+            sys.stdout.buffer.write(output.encode('ascii'))
+            return 0
+        if args.command in ('publish', 'publish-shell'):
+            environ = None
+            if args.command == 'publish-shell':
+                with os.fdopen(args.secrets_fd, 'rb') as private:
+                    environ = private_environ(private)
+            body, own = publication(sys.stdin.buffer.read().decode('utf-8'),
+                                    warn=args.command == 'publish', environ=environ)
+            output = (('own\n' if own else 'ok\n') if args.command == 'publish-shell' else '') + body
+            # Encode everything before the first write, including on Python 3.9.
+            sys.stdout.buffer.write(output.encode('utf-8'))
+            return 0
         if args.command == 'export':
             counts = export_run(args.run_dir, args.dest_dir)
             if counts.get('bureau-own-secret'):

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b26d5a2bd46474aea9bce1a8e61a0ae42e3a2574fa3282d6c88df55fbcb72121">
+<meta name="bureau-source-sha256" content="2e0aac3bc7ef913619b93e24107e3d7a395b9f4140abaac92571d108aa3d8ded">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -760,7 +760,18 @@ overlap exit 29 stays distinct and quiet (<code>other</code> cause). See
 <a href="stage-protocol.html#failure-learning-records">failure learning
 records</a> for the exact mapping, local-only ledgers and retention.
 Resync all scripts including <code>bureau-insights.sh</code> and restart
-drivers; no configuration or backfill.</p></main>
+drivers; no configuration or backfill.</p>
+<p>Outbound publication redaction adds no stage exit codes. Scanner
+refusal returns 1 from <code>bureau_redact</code> and ordinary
+<code>post_comment</code>; callers retain their existing required or
+best-effort handling. Required branch feedback, PR creation, review PR
+publication and merge-message preparation retain 18, and required
+implementation holds retain 24. Optional branch/merge-gate comments and
+Telegram alerts withhold the publication and continue; acceptance briefs
+retain a pending delivery for retry without failing the stage. The
+scanner CLI exits 2 on malformed snapshots, invalid UTF-8 or scanner
+errors; the shell helper also withholds text when the interpreter fails.
+Original text is never forwarded on failure.</p></main>
 </div>
 </body>
 </html>

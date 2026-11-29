@@ -130,24 +130,36 @@ review_text_from_merger() {
   fi
 }
 
-# Reserve the ASCII binding footer before capping; append it only afterwards.
+# Redact first, then reserve the binding footer and publication notice before capping.
 # Keep the uncapped body if capping fails. Body fence state is irrelevant.
 cap_review_comment() {
-  local body="$1" limit="$BUREAU_COMMENT_MAX_BYTES"
-  if [ -n "${REVIEW_RUN_FOOTER:-}" ]; then
-    limit=$((limit - ${#REVIEW_RUN_FOOTER} - 1))
+  local body limit="$BUREAU_COMMENT_MAX_BYTES" suffix="${REVIEW_RUN_FOOTER:-}" notice
+  body=$(printf '%s' "$1" | bureau_redact && printf x) || return $?
+  body=${body%x}
+  notice=${body##*$'\n'}
+  case "$notice" in
+    'Bureau redacted '*') before publishing (rules: '*').')
+      body=${body%$'\n'*}
+      if [ -n "$suffix" ]; then suffix+=$'\n'; fi
+      suffix+="$notice"
+      ;;
+  esac
+  if [ -n "$suffix" ]; then
+    limit=$((limit - ${#suffix} - 1))
   fi
   if [ "$limit" -gt 0 ]; then
-    body=$(bureau_cap_comment "$1" "$limit") || body="$1"
+    local capped
+    capped=$(bureau_cap_comment "$body" "$limit" && printf x) && body=${capped%x}
   fi
   printf '%s' "$body"
-  if [ -n "${REVIEW_RUN_FOOTER:-}" ]; then printf '\n%s' "$REVIEW_RUN_FOOTER"; fi
+  if [ -n "$suffix" ]; then printf '\n%s' "$suffix"; fi
 }
 
 post_review_comment() {
   local body="$2" rc
   if [ -n "${REVIEW_RUN_FOOTER:-}" ]; then
-    body=$(cap_review_comment "$body") || return $?
+    body=$(cap_review_comment "$body" && printf x) || return 1
+    body=${body%x}
     # The body already reserves the footer, or uses the uncapped fallback.
     # A second cap must not truncate either. Keep this override in a subshell.
     (
@@ -1063,7 +1075,8 @@ if [ "$REUSED_GATE_WAIT" = 1 ] && [ "$VERDICT" = APPROVE ]; then
 else
   # GitHub refuses a comment over 65,536 characters;
   # the cap keeps the header with the verdict the merge gate reads.
-  REVIEW_COMMENT_BODY=$(cap_review_comment "$REVIEW_COMMENT")
+  REVIEW_COMMENT_BODY=$(cap_review_comment "$REVIEW_COMMENT" && printf x) || exit 18
+  REVIEW_COMMENT_BODY=${REVIEW_COMMENT_BODY%x}
   bureau_ticket_checkpoint "$ISSUE"
   if ! gh pr comment "$PR_NUMBER" --body "$REVIEW_COMMENT_BODY"; then
     echo "  ERROR: review publication to PR #$PR_NUMBER failed; retained review output needs reconciliation." >&2

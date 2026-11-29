@@ -75,7 +75,8 @@ grep -qx 'TELEGRAM_ALERT_CHAT_ID=env-only-chat' <<< "$out" || c1_fail "A: a key 
 if grep -q '^LINEAR_API_KEY=' <<< "$out"; then c1_fail "A: the key .env defines is exported next to an environment-only key"; fi
 # The stages copy the key into API_KEY after sourcing bureau-config.sh; an API_KEY the operator's
 # shell exported must not carry that copy to the stage's children.
-mkdir -p "$TMP/cfg/scripts"; cp "$SCRIPTS"/bureau-config.sh "$SCRIPTS"/bureau-env.sh "$TMP/cfg/scripts/"
+mkdir -p "$TMP/cfg/scripts"; cp "$SCRIPTS"/bureau-config.sh "$SCRIPTS"/bureau-env.sh \
+  "$SCRIPTS"/bureau-redact.py "$SCRIPTS"/bureau-provider.py "$SCRIPTS"/bureau-secrets.py "$SCRIPTS"/bureau-scan.py "$TMP/cfg/scripts/"
 printf '{"linear":{"teams":[{"id":"t","key":"EXP","states":{}}],"labels":{}},"agents":{},"repo":{}}\n' > "$TMP/cfg/.bureau.json"
 c1_env_file "$TMP/cfg/.env"
 out=$(cd "$TMP/cfg" && env API_KEY=operator-value BUREAU_CONFIG="$TMP/cfg/.bureau.json" /bin/bash -c \
@@ -173,7 +174,8 @@ c1_no_secret() {
     if grep -qF -- "$v" "$1"; then c1_fail "$2: $(grep -F -- "$v" "$1" | sed -n 1,2p | cut -c1-160 | tr '\n' ';')"; fi
   done
 }
-D="$TMP/d"; mkdir -p "$D/scripts" "$TMP/dbin"; cp "$SCRIPTS"/bureau-config.sh "$SCRIPTS"/bureau-env.sh "$D/scripts/"
+D="$TMP/d"; mkdir -p "$D/scripts" "$TMP/dbin"; cp "$SCRIPTS"/bureau-config.sh "$SCRIPTS"/bureau-env.sh \
+  "$SCRIPTS"/bureau-redact.py "$SCRIPTS"/bureau-provider.py "$SCRIPTS"/bureau-secrets.py "$SCRIPTS"/bureau-scan.py "$D/scripts/"
 git -C "$D" init -q -b main; git -C "$D" config maintenance.auto false
 printf '{"linear":{"teams":[{"id":"t","key":"EXP","states":{}}],"labels":{}},"agents":{},"repo":{}}\n' > "$D/.bureau.json"
 c1_env_file "$D/.env"

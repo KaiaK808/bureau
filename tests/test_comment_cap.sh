@@ -124,7 +124,8 @@ echo 'PASS 1 bureau_cap_comment: unchanged when it fits; otherwise at most the l
 
 # ── 2. the real post_comment ───────────────────────────────────────────────
 mkdir -p "$T/linear/bin" "$T/linear/scripts" "$T/linear/payloads"
-cp "$REAL" "$REPO_ROOT/templates/scripts/bureau-env.sh" "$T/linear/scripts/"
+cp "$REAL" "$REPO_ROOT/templates/scripts/bureau-env.sh" "$REPO_ROOT/templates/scripts/bureau-redact.py" \
+  "$REPO_ROOT/templates/scripts/bureau-provider.py" "$REPO_ROOT/templates/scripts/bureau-secrets.py" "$REPO_ROOT/templates/scripts/bureau-scan.py" "$T/linear/scripts/"
 cat > "$T/linear/.bureau.json" <<'EOF'
 {"linear":{"teams":[{"id":"team-id","key":"EXP","name":"Test","states":{"triage":"s1","spec":"s2","spec_review":"s3","design":"s4","build":"s5","build_review":"s6","done":"s7"}}],
  "labels":{"lane2":{"id":"l1","name":"lane-2"},"needs_human":{"id":"l2","name":"needs-human"},"needs_ux":{"id":"l3","name":"needs-ux"},"ai_implementable":{"id":"l4","name":"ai-implementable"}},"projects":[]},
@@ -176,7 +177,7 @@ echo 'PASS 2 post_comment posts a 200 KB comment fitted; a short one unchanged'
 python3 - "$T/linear/scripts/bureau-config.sh" <<'PY'
 import sys
 p = sys.argv[1]; src = open(p).read()
-old = '  if capped=$(bureau_cap_comment "$body"); then\n'
+old = '  if capped=$(bureau_cap_comment "$body" && printf x); then\n'
 assert src.count(old) == 1, 'cap call not found'
 open(p, 'w').write(src.replace(old, '  if false; then\n'))
 PY
@@ -202,9 +203,9 @@ review_long() {  # [nocap]
     python3 - "$SCRIPTS_DIR/code-review-pipeline.sh" <<'PY'
 import sys
 p = sys.argv[1]; src = open(p).read()
-old = 'REVIEW_COMMENT_BODY=$(cap_review_comment "$REVIEW_COMMENT")\n'
+old = '    capped=$(bureau_cap_comment "$body" "$limit" && printf x) && body=${capped%x}\n'
 assert src.count(old) == 1, 'PR comment cap not found'
-open(p, 'w').write(src.replace(old, 'REVIEW_COMMENT_BODY="$REVIEW_COMMENT"\n'))
+open(p, 'w').write(src.replace(old, '    :\n'))
 PY
   fi
   run_pipeline code-review-pipeline.sh EXP-804
@@ -245,6 +246,7 @@ helpers = 'BUREAU_COMMENT_MAX_BYTES=60000\n' + function('bureau_cap_comment', co
 helpers += '\n' + function('bureau_cap_comment', config).replace('bureau_cap_comment()', 'real_cap()')
 helpers += '\n' + '\n'.join(function(name, review) for name in ('cap_review_comment', 'post_review_comment'))
 helpers += '\n' + function('post_comment', config) + '\n' + function('_bureau_post_comment', config)
+helpers += '\n' + '\n'.join(function(name, config) for name in ('_bureau_redact_python', '_bureau_redact_snapshot', 'bureau_redact'))
 (scratch/'review-helpers.sh').write_text(helpers)
 body = 'Review fallback sentinel.\n' + 'A' * 62000 + '\nOriginal body ends here.'
 (scratch/'fallback-body').write_text(body)
@@ -271,6 +273,7 @@ cap_review_comment "$body" > "$SCRATCH/review-pr-body"
 post_review_comment T-1 "$body"
 echo continued
 '''], env={**os.environ, 'SCRATCH':str(scratch), 'MODE':mode, 'BUREAU_DRY_RUN':'0',
+           '_BUREAU_SCRIPTS_DIR':str(scripts),
            'REVIEW_RUN_FOOTER':'' if mode == 'legacy' else footer},
         capture_output=True, text=True, timeout=10)
     assert result.returncode == 0 and result.stdout.strip() == 'continued', (mode, result.stderr)

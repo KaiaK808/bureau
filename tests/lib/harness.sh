@@ -105,6 +105,7 @@ PY
   # copied above with every other file.
   sed -n -e '/^BUREAU_EXIT_LINEAR_UNUSABLE=/p' -e '/^halt_if_linear_unusable() {/,/^}/p' \
     -e '/^commit_stage_changes() {/,/^}/p' \
+    -e '/^_bureau_redact_python() {/,/^}/p' -e '/^_bureau_redact_snapshot() {/,/^}/p' -e '/^bureau_redact() {/,/^}/p' \
     -e '/^bureau_gh_pr_retry() {/,/^}/p' \
     -e '/^_bureau_gh_pr_retry() {/,/^}/p' -e '/^bureau_open_pr_number() {/,/^}/p' \
     -e '/^bureau_guard_branch_reset() {/,/^}/p' \

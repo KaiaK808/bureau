@@ -590,9 +590,16 @@ def main():
     parser.add_argument('--pr', type=int); parser.add_argument('--head'); parser.add_argument('--url')
     parser.add_argument('--branch'); parser.add_argument('--spec'); parser.add_argument('--base')
     parser.add_argument('--verdict'); parser.add_argument('--review-head'); parser.add_argument('--config-script', type=Path)
+    parser.add_argument('--secrets-fd', type=int, help=argparse.SUPPRESS)
     parser.add_argument('--publish', action='store_true')
     args = parser.parse_args()
     if os.environ.get('BUREAU_DRY_RUN') == '1': return
+    scanner_environ, scanner_ready = None, True
+    if args.secrets_fd is not None:
+        try:
+            with os.fdopen(args.secrets_fd, 'rb') as private:
+                scanner_environ = sibling('bureau-redact').private_environ(private)
+        except Exception: scanner_ready = False
     def interrupted(signum, frame): raise PublicationInterrupted('acceptance publication interrupted')
     for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
         signal.signal(getattr(signal, name), interrupted)
@@ -637,7 +644,7 @@ def main():
                           'bureau-acceptance-delivery', str(args.config_script.resolve()), issue]
                 # post_comment can cooperatively exit this shell 0 without
                 # posting. Only a successful return reaches the acknowledgment.
-                command = ['bash', '-c', setup + 'body=$(cat); post_comment "$2" "$body" >/dev/null && printf published',
+                command = ['bash', '-c', setup + 'body=$(cat && printf x); body=${body%x}; post_comment "$2" "$body" >/dev/null && printf published',
                            'bureau-acceptance-delivery', str(args.config_script.resolve()), issue]
             else:
                 lookup = ['gh', 'pr', 'view', str(args.pr), '--json', 'comments']
@@ -650,7 +657,13 @@ def main():
             if any(isinstance(c, dict) and c.get('body', '').splitlines()[:1] == [marker] for c in comments): return True
             code, allowed = bounded(check, repo, diagnostics=True)
             if code or allowed != 'authorized': return False
-            code, completed = bounded(command, repo, body)
+            try:
+                if not scanner_ready: raise ValueError
+                body, _ = sibling('bureau-redact').publication(body, environ=scanner_environ)
+            except Exception:
+                print('Secret scanner failed; publication stopped.', file=sys.stderr)
+                return False
+            code, completed = bounded(command, repo, body, diagnostics=destination == 'ticket')
             return code == 0 and (destination != 'ticket' or completed == 'published')
         result = publish(store, issue, args.pr, args.head, build, deliver)
         if 'pending' in (result['ticket'], result['pull_request']): e.warn()

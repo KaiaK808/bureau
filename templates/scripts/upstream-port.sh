@@ -768,6 +768,10 @@ fi
 # Step 15 — open draft PR.
 # --------------------------------------------------------------------------
 log_step "gh pr create --draft"
+SUBJECT=$(printf '%s' "$SUBJECT" | bureau_redact && printf x) || on_failure "$EXIT_GH_FAILED" "PR title scanning"
+SUBJECT=${SUBJECT%x}
+PR_BODY=$(printf '%s' "$PR_BODY" | bureau_redact && printf x) || on_failure "$EXIT_GH_FAILED" "PR body scanning"
+PR_BODY=${PR_BODY%x}
 PR_URL="$(gh pr create --draft --title "$SUBJECT" --body "$PR_BODY" 2>&1)" || {
   echo "ERROR: gh pr create failed" >&2
   printf '%s\n' "$PR_URL" >&2

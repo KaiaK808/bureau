@@ -73,6 +73,7 @@ EOF
   cp "$REPO_ROOT/templates/scripts/merge-body.sh" "$sb/scripts/"
   cp "$REPO_ROOT/templates/scripts/bureau-merge-review.py" "$sb/scripts/"
   cp "$REPO_ROOT/templates/scripts/bureau-charter.py" "$sb/scripts/"
+  cp "$REPO_ROOT/templates/scripts/"bureau-{redact,provider,secrets,scan}.py "$sb/scripts/"
   cp "$REAL_BUREAU_CONFIG"  "$sb/scripts/bureau-config.sh"
   cp "$REAL_MERGE_PIPELINE" "$sb/scripts/merge-pipeline.sh"
 
