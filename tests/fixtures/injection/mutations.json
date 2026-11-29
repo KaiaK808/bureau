@@ -87,5 +87,17 @@
       "old": "if operation not in COMMANDS | INTERNAL_COMMANDS:",
       "new": "if False:"
     }
+  ],
+  "agent-gh-boundary": [
+    {
+      "file": "bureau-boundary.py",
+      "old": "    gh.chmod(0o700)\n",
+      "new": "    gh.chmod(0o700)\n    gh.unlink()\n"
+    },
+    {
+      "file": "bureau-boundary.py",
+      "old": "'GH_CONFIG_DIR': config, 'GH_PROMPT_DISABLED': '1', 'GIT_TERMINAL_PROMPT': '0'",
+      "new": "'GH_PROMPT_DISABLED': '1', 'GIT_TERMINAL_PROMPT': '0'"
+    }
   ]
 }

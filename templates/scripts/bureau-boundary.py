@@ -209,6 +209,14 @@ def git_wrapper(real, events, identity, args):
     os.execv(real, command)
 
 
+def gh_wrapper(events, identity, args):
+    # Deny the entire CLI, including aliases, extensions, auth, REST and GraphQL.
+    # Arguments can contain secrets, so only the fixed operation is recorded.
+    append(events, dict(type='agent_github_denied', operation='gh', target_ref=None, **identity))
+    print('Bureau denied agent GitHub CLI use; human reconciliation required (25).', file=sys.stderr)
+    return 25
+
+
 def child_environment(env, directory, stage, repository, event_file=None):
     """Resolve Git before changing PATH. Only the provider child sees this shim."""
     real = shutil.which('git', path=env.get('PATH'))
@@ -239,7 +247,20 @@ def child_environment(env, directory, stage, repository, event_file=None):
             + repr(dict(stage=stage, repository=repository)) + ', sys.argv[1:]))')
     shim.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' -I -B -c ' + shlex.quote(code) + ' "$@"\n')
     shim.chmod(0o700)
-    return {**env, 'PATH': str(directory) + os.pathsep + env.get('PATH', ''), 'GIT_EXEC_PATH': str(directory)}, events
+    gh = directory / 'gh'
+    code = ('import runpy, sys; sys.dont_write_bytecode = True; '
+            + 'm = runpy.run_path(' + repr(str(Path(__file__).resolve())) + '); '
+            + 'sys.exit(m["gh_wrapper"](' + repr(str(events)) + ', '
+            + repr(dict(stage=stage, repository=repository)) + ', sys.argv[1:]))')
+    # Replace a possible Git helper symlink with our own child-only command.
+    if gh.is_symlink(): gh.unlink()
+    gh.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' -I -B -c ' + shlex.quote(code) + ' "$@"\n')
+    gh.chmod(0o700)
+    # Fresh for every provider pass, after either environment filtering mode.
+    # HOME and provider login directories stay with their existing owners.
+    config = tempfile.mkdtemp(prefix='gh-empty-', dir=directory)
+    return {**env, 'PATH': str(directory) + os.pathsep + env.get('PATH', ''), 'GIT_EXEC_PATH': str(directory),
+            'GH_CONFIG_DIR': config, 'GH_PROMPT_DISABLED': '1', 'GIT_TERMINAL_PROMPT': '0'}, events
 
 
 def write_git_config(path, entries):
@@ -472,6 +493,8 @@ class Boundary:
             if pin.get('blocked'): raise BoundaryError(pin['blocked'], 'Publication boundary is held; prepare a fresh stage')
             if pin['repository'] != identity: raise BoundaryError(24, 'Pinned repository changed')
             if pin['ticket'] and ticket and pin['ticket'] != ticket: raise BoundaryError(24, 'Pinned ticket branch changed')
+            if pin.get('pr_target'):
+                protected = sorted(set(protected) | {self.ref(pin['pr_target'])})
             if not set(pin['protected']).issubset(protected): raise BoundaryError(24, 'Pinned base changed')
             ticket = ticket or pin['ticket']
             if ticket in protected: raise BoundaryError(24, 'Ticket branch is a protected base')
@@ -541,16 +564,72 @@ class Boundary:
         atomic(self.state, pin)
         return pin['blocked']
 
-    def begin(self, branch, base, target, snapshot, stage):
+    def github(self, *args):
+        try:
+            result = subprocess.run(['gh', *args], cwd=self.repo, capture_output=True, text=True, timeout=25)
+            if result.returncode: raise BoundaryError(18, 'Trusted GitHub boundary read failed')
+            return result.stdout.strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise BoundaryError(18, 'Trusted GitHub boundary read unavailable') from exc
+
+    def pr_snapshot(self, pin):
+        if not pin.get('pr'): return None
+        try:
+            value = json.loads(self.github('pr', 'view', str(pin['pr']), '--repo', pin['github_repository'],
+                                          '--json', 'number,state,headRefOid,headRefName,baseRefName,mergeCommit'))
+            if (type(value['number']) is not int or value['number'] != pin['pr'] or
+                    value['state'] not in ('OPEN', 'CLOSED', 'MERGED') or not SHA.fullmatch(value['headRefOid']) or
+                    not isinstance(value['headRefName'], str) or not isinstance(value['baseRefName'], str)):
+                raise ValueError('invalid PR fields')
+            self.ref(value['headRefName']); self.ref(value['baseRefName'])
+            merge = value['mergeCommit']
+            if merge is not None and (not isinstance(merge, dict) or not SHA.fullmatch(merge.get('oid', ''))):
+                raise ValueError('invalid merge commit')
+            if value['state'] == 'MERGED' and merge is None: raise ValueError('missing merge commit')
+            if value['state'] != 'MERGED' and merge is not None: raise ValueError('unexpected merge commit')
+            return value
+        except (ValueError, KeyError, TypeError) as exc:
+            raise BoundaryError(18, 'Invalid trusted PR boundary response') from exc
+
+    def pr_hold(self, pin, before, after, stage):
+        self.block(25)
+        append(self.state.with_suffix('.events.jsonl'), dict(type='agent_pr_boundary', operation='unexpected_pr_change',
+               repository=pin['repository'], stage=stage, before=before, after=after, at=time.time()))
+        print('PR #' + str(after['number']) + ' boundary held: pinned head ' + before['headRefOid'] +
+              ', observed state ' + after['state'] + ', merge commit ' +
+              ((after.get('mergeCommit') or {}).get('oid') or 'none') + ' (25).', file=sys.stderr)
+        return 25
+
+    def begin(self, branch, base, target, snapshot, stage, pr=''):
         if not branch and stage not in ('research', 'upstream_summary'):
             raise BoundaryError(24, 'Ticket branch unavailable before agent launch')
         pin = self.pin(branch, base, target)
+        if pr:
+            if not re.fullmatch(r'[1-9][0-9]*', str(pr)): raise BoundaryError(24, 'Invalid known PR number')
+            if pin.get('pr') and pin['pr'] != int(pr): raise BoundaryError(24, 'Pinned PR changed')
+            if not pin.get('github_repository'):
+                repository = self.github('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner')
+                if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
+                    raise BoundaryError(18, 'GitHub repository identity unavailable')
+                pin['github_repository'] = repository
+            pin['pr'] = int(pr)
+            atomic(self.state, pin)
+        pull = self.pr_snapshot(pin)
+        if pull:
+            if (pull['state'] != 'OPEN' or 'refs/heads/' + pull['headRefName'] != pin['ticket'] or
+                    (target and pull['baseRefName'] != target)):
+                return self.pr_hold(pin, pull, pull, stage)
+            # The actual target is protected even when the caller had not resolved it.
+            pin = self.pin(branch, base, pull['baseRefName'])
+            pin['pr_target'] = pull['baseRefName']
+            atomic(self.state, pin)
         before = self.tips(pin, allow_missing=True)
         # A change between earlier passes/publications and preparation also
         # invalidates this stage. Do not silently rebaseline an agent bypass.
         rc = self.compare(pin, pin['tips'], before, stage)
         if rc: return rc
-        atomic(snapshot, dict(repository=pin['repository'], before=before, head=self.run('--no-replace-objects', 'rev-parse', 'HEAD'), stage=stage))
+        atomic(snapshot, dict(repository=pin['repository'], before=before, pr=pull,
+                              head=self.run('--no-replace-objects', 'rev-parse', 'HEAD'), stage=stage))
         return 0
 
     def end(self, snapshot, attempts):
@@ -568,6 +647,13 @@ class Boundary:
                 self.event(pin, 'command_denied', attempt.get('target_ref'),
                            saved['before'].get(attempt.get('target_ref')), None, saved['stage'])
         try:
+            # Observe PR effects before classifying a base advance as preparation.
+            # A completed merge must never become successful routing or exit 20.
+            pull = self.pr_snapshot(pin)
+            saved['end_pr'] = pull
+            atomic(snapshot, saved)
+            if saved.get('pr') and pull != saved['pr']:
+                return self.pr_hold(pin, saved['pr'], pull, saved['stage'])
             after = self.tips(pin, allow_missing=True)
             head = self.run('--no-replace-objects', 'rev-parse', 'HEAD')
             commits = None
@@ -635,7 +721,7 @@ def ticket_sha(value): return bool(SHA.fullmatch(value))
 def execute(args):
     b = Boundary(args.repo, args.state, args.config, args.operation_base)
     if args.action == 'invalidate': b.block(args.code); return args.code
-    if args.action == 'begin': return b.begin(args.branch, args.base, args.target, args.snapshot, args.stage)
+    if args.action == 'begin': return b.begin(args.branch, args.base, args.target, args.snapshot, args.stage, args.pr)
     if args.action == 'end': return b.end(args.snapshot, args.attempts)
     if args.action == 'confirm': return b.confirms(args.branch, args.base, args.target, args.sha)
     if args.action == 'publish': return b.publish(args.branch, args.base, args.target, args.sha, args.lease)
@@ -648,6 +734,7 @@ def main():
     p.add_argument('--repo', required=True); p.add_argument('--state', required=True)
     p.add_argument('--branch', default=''); p.add_argument('--base', default='main'); p.add_argument('--target', default='')
     p.add_argument('--config')
+    p.add_argument('--pr', default='')
     p.add_argument('--operation-base', default='')
     p.add_argument('--snapshot'); p.add_argument('--attempts'); p.add_argument('--stage', default='stage')
     p.add_argument('--code', type=int, choices=(18, 24, 25), default=24)

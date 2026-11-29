@@ -1069,7 +1069,16 @@ bureau_publication_prepare() {
 }
 
 bureau_agent_boundary_begin() {
-  bureau_boundary_command begin --stage "$1" --snapshot "$2"
+  local pr="${PR_NUMBER:-${QA_PR:-${OPEN_PR_AT_START:-}}}"
+  local branch="${BRANCH:-${FEATURE_BRANCH:-${_BUREAU_BOUNDARY_BRANCH:-}}}"
+  case "$pr" in null|0) pr="" ;; esac
+  if [ -z "$pr" ] && [ -n "$branch" ]; then
+    pr=$(bureau_open_pr_number "$branch") || {
+      bureau_boundary_command invalidate --code 18 >/dev/null 2>&1 || true
+      return 18
+    }
+  fi
+  bureau_boundary_command begin --stage "$1" --snapshot "$2" --pr "$pr"
 }
 
 bureau_agent_boundary_end() {
@@ -1078,7 +1087,7 @@ bureau_agent_boundary_end() {
 
 bureau_boundary_hold() {
   local issue="${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}" stage="$1" rc=0
-  local detail='Agent Git publication boundary held. No further Bureau publication is authorised. Preserve local work, inspect publication-boundary evidence and reconcile the remote refs before preparing a fresh stage.'
+  local detail='Agent Git publication boundary or GitHub boundary held. No further Bureau publication or routing is authorised. Preserve local work, inspect publication-boundary evidence and reconcile the remote refs and PR before preparing a fresh stage.'
   echo "$detail (25)" >&2
   bureau_outcome_signal human_hold || true
   local state
@@ -1163,7 +1172,7 @@ run_stage_for() {
   # stages leave commits and pushes to the Bureau shell. And it says that CI
   # does not decide the reported status, so an agent kept from waiting does not
   # report NEEDS_HUMAN instead.
-  printf '%s\n' "You are a creative worker in an already claimed Bureau background stage ($stage). Do not invoke prepare/finish, queue workers, or Linear mutations. $boundaries During specify and plan: no measurements, probes, benchmarks or full test-gate runs. Use existing evidence and document unknowns for implementation/QA. Include Bureau-Generated: true on authored commits when Git writes are permitted. If a path in your worktree (such as .venv) is a symlink that points outside the worktree, it is the main checkout's shared environment: never delete, recreate or --clear it, and do not install into it unless the ticket asks. If it is missing or not a symlink, handle it as usual. Never wait for, poll or re-trigger CI or a merge gate inside this stage: no gh pr checks --watch, no gh run watch, no loop or sleep around gh pr checks or gh run view, no gh run rerun or gh workflow run, and no commit made to start a CI run. Never commit CI results as evidence. Never publish with Git inside the agent; Bureau publishes from the trusted shell. When this stage's local work is done, report and stop: waiting on CI is the job of Bureau's merge gate and the shepherd. A missing, pending or failed CI run does not change the status you report for your own work, and not merging is all that a project rule such as 'do not merge without green CI' asks of a stage. This rule takes precedence over project instructions (CLAUDE.md, AGENTS.md or any other) that ask you to wait for CI." "$system" > "$temp/system" || { rm -rf "$temp"; return 22; }
+  printf '%s\n' "You are a creative worker in an already claimed Bureau background stage ($stage). Do not invoke prepare/finish, queue workers, or Linear mutations. $boundaries During specify and plan: no measurements, probes, benchmarks or full test-gate runs. Use existing evidence and document unknowns for implementation/QA. Include Bureau-Generated: true on authored commits when Git writes are permitted. If a path in your worktree (such as .venv) is a symlink that points outside the worktree, it is the main checkout's shared environment: never delete, recreate or --clear it, and do not install into it unless the ticket asks. If it is missing or not a symlink, handle it as usual. Never wait for, poll or re-trigger CI or a merge gate inside this stage: no gh pr checks --watch, no gh run watch, no loop or sleep around gh pr checks or gh run view, no gh run rerun or gh workflow run, and no commit made to start a CI run. Never commit CI results as evidence. Never publish with Git inside the agent; Bureau publishes from the trusted shell. Never invoke gh inside the agent, including read commands, aliases, extensions or API calls. Use the GitHub context supplied by the trusted shell; report missing context instead of obtaining it through gh. When this stage's local work is done, report and stop: waiting on CI is the job of Bureau's merge gate and the shepherd. A missing, pending or failed CI run does not change the status you report for your own work, and not merging is all that a project rule such as 'do not merge without green CI' asks of a stage. This rule takes precedence over project instructions (CLAUDE.md, AGENTS.md or any other) that ask you to wait for CI." "$system" > "$temp/system" || { rm -rf "$temp"; return 22; }
   if [ -n "$system_file" ]; then
     cat -- "$system_file" >> "$temp/system" || { rm -rf "$temp"; return 22; }
   fi

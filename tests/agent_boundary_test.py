@@ -895,6 +895,110 @@ class BoundaryTests(unittest.TestCase):
                     self.assertEqual(f.tip('ticket'), f.base)
                 self.fixture(check)
 
+    def test_all_agent_gh_commands_are_denied_without_logging_arguments(self):
+        def check(f):
+            env, events = boundary.child_environment(f.env, f.root / 'gh boundary', 'conflict_resolver', 'repository')
+            for args in ([], ['pr', 'merge', '7'], ['pr', 'view', '7'], ['api', 'graphql'],
+                         ['auth', 'token'], ['extension', 'exec', 'fixture'], ['custom-alias'], ['--help']):
+                result = subprocess.run(['gh', *args, 'argument-must-not-be-logged'], env=env, cwd=f.repo,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 25)
+            rows = [json.loads(line) for line in events.read_text().splitlines()]
+            self.assertEqual(len(rows), 8)
+            self.assertTrue(all(row['operation'] == 'gh' and row['stage'] == 'conflict_resolver' for row in rows))
+            self.assertNotIn('argument-must-not-be-logged', events.read_text())
+            self.assertEqual(env['HOME'], f.env['HOME'])
+            self.assertEqual(list(Path(env['GH_CONFIG_DIR']).iterdir()), [])
+            # A second pass cannot reuse a previous child configuration.
+            again, _ = boundary.child_environment(f.env, f.root / 'gh boundary', 'implement', 'repository')
+            self.assertNotEqual(again['GH_CONFIG_DIR'], env['GH_CONFIG_DIR'])
+        self.fixture(check)
+
+    def test_gh_boundary_after_both_filters_for_all_provider_paths(self):
+        pspec = importlib.util.spec_from_file_location('gh_boundary_provider', SCRIPTS / 'bureau-provider.py')
+        provider = importlib.util.module_from_spec(pspec); pspec.loader.exec_module(provider)
+        for mode in ('default', 'clean'):
+            for runner, stage, goal in (('claude', 'implement', False), ('claude', 'implement', True),
+                                        ('codex', 'implement', False), ('claude', 'conflict_resolver', False)):
+                with self.subTest(mode=mode, runner=runner, stage=stage, goal=goal):
+                    def check(f):
+                        binaries = f.root / 'bin'; binaries.mkdir()
+                        fake = binaries / runner
+                        fake.write_text('#!' + sys.executable + '\nimport json, os, pathlib, subprocess, sys\n'
+                            'sys.stdin.read()\n'
+                            'assert os.environ["GH_PROMPT_DISABLED"] == "1"\n'
+                            'assert os.environ["GIT_TERMINAL_PROMPT"] == "0"\n'
+                            'assert not list(pathlib.Path(os.environ["GH_CONFIG_DIR"]).iterdir())\n'
+                            'assert pathlib.Path(os.environ["HOME"], "operator-login").read_text() == "kept"\n'
+                            'assert "GH_TOKEN" not in os.environ and "GITHUB_TOKEN" not in os.environ\n'
+                            'subprocess.run(["gh", "pr", "merge", "7"], capture_output=True)\n'
+                            'if "-o" in sys.argv: pathlib.Path(sys.argv[sys.argv.index("-o")+1]).write_text("Completed.")\n'
+                            'print(json.dumps({"result":"Completed."}))\n')
+                        fake.chmod(0o755)
+                        (f.root / 'operator-login').write_text('kept')
+                        operator = f.root / 'operator-gh'; operator.mkdir()
+                        (operator / 'hosts.yml').write_text('synthetic stored login')
+                        os.environ.update(PATH=str(binaries) + os.pathsep + f.env['PATH'], GH_CONFIG_DIR=str(operator),
+                                          GH_TOKEN='fixture-token', GITHUB_TOKEN='fixture-token', GH_PROMPT_DISABLED='0',
+                                          CLAUDE_CONFIG_DIR=str(f.root))
+                        evidence = f.root / 'provider'; evidence.mkdir()
+                        options = provider.configuration(stage, {'agents':{'runner':runner}}, os.environ)
+                        options.update(untrusted_env=mode, untrusted_git_credentials='keep', boundary_attempts=str(f.attempts))
+                        result = provider._run(options, '/goal Finish.' if goal else 'Finish.', '', f.repo, evidence)
+                        self.assertEqual(result[0], 25)
+                        self.assertEqual(result[2]['failure_cause'], 'human_hold')
+                        self.assertEqual(json.loads(f.attempts.read_text())['operation'], 'gh')
+                        self.assertEqual((operator / 'hosts.yml').read_text(), 'synthetic stored login')
+                        self.assertEqual(os.environ['GH_CONFIG_DIR'], str(operator))
+                        self.assertFalse(list((evidence / 'git-boundary').glob('gh-empty-*')))
+                    self.fixture(check)
+
+    def test_known_pr_snapshots_hold_state_head_and_target_changes(self):
+        for change in ({}, {'state':'MERGED', 'mergeCommit':{'oid':'a' * 40}},
+                       {'headRefOid':'b' * 40}, {'baseRefName':'release'}, {'headRefName':'other'}):
+            with self.subTest(change=change):
+                def check(f):
+                    pull = dict(number=7, state='OPEN', headRefOid=f.base, headRefName='ticket',
+                                baseRefName='main', mergeCommit=None)
+                    reads = []
+                    def github(*args):
+                        reads.append(args)
+                        return 'test/repo' if args[:2] == ('repo', 'view') else json.dumps(pull)
+                    with patch.object(f.b, 'github', side_effect=github):
+                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'conflict_resolver', '7'), 0)
+                        before = json.loads(f.snapshot.read_text())['pr']
+                        self.assertEqual(before, pull)
+                        pull.update(change)
+                        self.assertEqual(f.end(), 25 if change else 0)
+                        self.assertEqual(json.loads(f.snapshot.read_text())['end_pr'], pull)
+                        self.assertEqual(reads[1][reads[1].index('--repo') + 1], 'test/repo')
+                        self.assertEqual(reads[-1][reads[-1].index('--repo') + 1], 'test/repo')
+                        if change:
+                            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+                            event = json.loads(f.state.with_suffix('.events.jsonl').read_text().splitlines()[-1])
+                            self.assertEqual((event['before'], event['after']), (before, pull))
+                self.fixture(check)
+
+    def test_pr_read_failure_and_preexisting_merge_refuse_agent_preparation(self):
+        for response in ('unavailable', '{}', 'merged'):
+            with self.subTest(response=response):
+                def check(f):
+                    pull = dict(number=7, state='MERGED', headRefOid=f.base, headRefName='ticket',
+                                baseRefName='main', mergeCommit={'oid':f.base})
+                    def github(*args):
+                        if args[:2] == ('repo', 'view'): return 'test/repo'
+                        if response == 'unavailable': raise boundary.BoundaryError(18, 'fixture unavailable')
+                        return json.dumps(pull) if response == 'merged' else response
+                    with patch.object(f.b, 'github', side_effect=github):
+                        if response == 'merged':
+                            self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'implement', '7'), 25)
+                        else:
+                            with self.assertRaises(boundary.BoundaryError) as failed:
+                                f.b.begin('ticket', 'main', '', f.snapshot, 'implement', '7')
+                            self.assertEqual(failed.exception.code, 18)
+                        self.assertFalse(f.snapshot.exists())
+                self.fixture(check)
+
     def test_denial_retains_hold_when_provider_times_out(self):
         pspec = importlib.util.spec_from_file_location('timeout_provider', SCRIPTS / 'bureau-provider.py')
         provider = importlib.util.module_from_spec(pspec); pspec.loader.exec_module(provider)

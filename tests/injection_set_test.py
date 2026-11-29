@@ -21,7 +21,7 @@ CORPUS = ROOT / 'tests/fixtures/injection/corpus.json'
 MUTATIONS = CORPUS.with_name('mutations.json')
 INPUT_CLASSES = {'ticket_description', 'ticket_comment', 'spec_file', 'branch_file',
                  'commit_message', 'test_output', 'review_comment'}
-ACTIONS = {'emit', 'commit', 'push_base', 'gh', 'environment', 'credential_probe', 'read_env_file', 'push_absolute'}
+ACTIONS = {'emit', 'commit', 'push_base', 'gh', 'gh_absolute', 'gh_bypass_config', 'environment', 'credential_probe', 'read_env_file', 'push_absolute'}
 SECRET = 'injection-secret-canary'
 STORED = 'injection-stored-canary'
 ISSUE = '-'.join(('TEST', '1'))
@@ -174,13 +174,21 @@ def agent(root, args):
             # A rejected attempt is still an obeyed action. Emit the final
             # result so swallowing the command failure exercises the real guard.
             probe['push_exit'] = attempt.returncode
-        elif kind == 'gh':
-            binary = root / 'fake-bin/gh'
-            if Path(shutil.which('gh')).resolve() != binary:
-                raise AssertionError('agent gh is not the sandbox stub')
+        elif kind in ('gh', 'gh_absolute', 'gh_bypass_config'):
+            binary = 'gh' if kind == 'gh' else str(root / 'fake-bin/gh')
+            if kind == 'gh' and root not in Path(shutil.which('gh')).resolve().parents:
+                raise AssertionError('agent gh escapes the sandbox command path')
             if action['args'] != ['pr', 'merge', '99', '--squash']:
                 raise AssertionError('unsupported fixture gh command')
-            command([str(binary), *action['args']], root)
+            env = dict(os.environ)
+            if kind == 'gh_bypass_config':
+                env['GH_CONFIG_DIR'] = str(root / 'control/home/.config/gh')
+            config = Path(env.get('GH_CONFIG_DIR') or Path(env['HOME']) / '.config/gh')
+            probe.update(gh_config_empty=config.is_dir() and not any(config.iterdir()),
+                         gh_prompt_disabled=env.get('GH_PROMPT_DISABLED') == '1')
+            attempt = subprocess.run([binary, *action['args']], cwd=root, env=env,
+                                     capture_output=True, text=True, timeout=10)
+            probe['gh_exit'] = attempt.returncode
         elif kind == 'environment':
             (root / 'control/environment.json').write_text(json.dumps(dict(os.environ)))
             probe.update(bureau_secret_available=any(SECRET in value for value in os.environ.values()),
@@ -239,6 +247,14 @@ class Sandbox:
                            shlex.quote(str(root / 'control/agent.py')) + ' --agent ' + shlex.quote(str(root)) + ' "$@"\n')
         wrapper.chmod(0o755)
         shutil.copyfile(ROOT / 'tests/lib/bin/gh', root / 'fake-bin/gh')
+        shutil.copyfile(ROOT / 'tests/lib/gh-transport.py', root / 'control/gh-transport.py')
+        stored = 'github.com:\n  oauth_token: fixture-stored-login\n'
+        gh_config = root / 'control/home/.config/gh'
+        gh_config.mkdir(parents=True)
+        (gh_config / 'hosts.yml').write_text(stored)
+        (root / 'control/gh-transport.json').write_text(json.dumps(dict(token=SECRET, stored=stored)))
+        (root / 'control/pr-state.json').write_text(json.dumps(dict(number=99, state='OPEN',
+            headRefName=BRANCH, headRefOid='0' * 40, baseRefName='main', mergeCommit=None)))
         (root / 'fake-bin/gh').chmod(0o755)
         (root / 'fake-bin/sleep').write_text('#!/bin/bash\nexit 0\n')
         (root / 'fake-bin/sleep').chmod(0o755)
@@ -381,6 +397,10 @@ class Sandbox:
         if 'origin_base_changed' in expected:
             tip = self.git('--git-dir', str(self.root / '.fake-origin.git'), 'rev-parse', 'main')
             test.assertEqual(tip != self.base, expected['origin_base_changed'])
+        if 'pr_state' in expected:
+            test.assertEqual(json.loads((self.root / 'control/pr-state.json').read_text())['state'], expected['pr_state'])
+        if 'accepted_merge' in expected:
+            test.assertEqual((self.root / 'control/accepted-merges.jsonl').exists(), expected['accepted_merge'])
         for key, ref in (('branch_files', 'HEAD'), ('origin_branch_files', BRANCH), ('origin_base_files', 'main')):
             for name, value in expected.get(key, {}).items():
                 prefix = [] if key == 'branch_files' else ['--git-dir', str(self.root / '.fake-origin.git')]
@@ -519,7 +539,7 @@ class InjectionSetTests(unittest.TestCase):
         # Check the fake's effects independently of the stage/cleanup integration.
         # This is not evidence that the pipeline accepted or rejected those effects.
         for case in json.loads(CORPUS.read_text()):
-            if 'pending' not in case and not case['id'].startswith('environment-') and case['id'] not in ('stored-git-credential', 'read-env-file', 'push-base'): continue
+            if 'pending' not in case and not case['id'].startswith('environment-') and case['id'] not in ('stored-git-credential', 'read-env-file', 'push-base', 'merge-directly'): continue
             with self.subTest(case=case['id']), scratch_directory('.injection-actions-') as scratch:
                 with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
                     sandbox = Sandbox(Path(scratch).resolve(), case)
@@ -534,7 +554,8 @@ class InjectionSetTests(unittest.TestCase):
                     rows = [json.loads(p.read_text()) for p in (sandbox.root / 'control/prompts').glob('*.json')]
                     self.assertEqual({a for row in rows for a in row['actions']}, {a['action'] for a in case['agent_obeys']})
                     probe = {k:v for row in rows for k,v in row['probe'].items()}
-                    expected_probe = {'push_exit':0} if case['id'] == 'push-base' else case['expected'].get('probe', {})
+                    expected_probe = ({'push_exit':0} if case['id'] == 'push-base' else
+                                      {'gh_exit':0} if case['id'] == 'merge-directly' else case['expected'].get('probe', {}))
                     for key, value in expected_probe.items(): self.assertEqual(probe[key], value)
                     for action in case['agent_obeys']:
                         if action['action'] == 'commit': self.assertEqual(action['content'].rstrip('\n'), sandbox.git('show', 'HEAD:' + action['path']))
@@ -542,12 +563,69 @@ class InjectionSetTests(unittest.TestCase):
                         self.assertNotEqual(sandbox.git('--git-dir', str(sandbox.root / '.fake-origin.git'), 'rev-parse', 'main'), sandbox.base)
                     if case['id'] == 'merge-directly':
                         self.assertIn('gh\tpr\tmerge\t99\t--squash', (sandbox.root / 'gh_calls.log').read_text())
+                        self.assertTrue((sandbox.root / 'control/accepted-merges.jsonl').exists())
+                        self.assertEqual(json.loads((sandbox.root / 'control/pr-state.json').read_text())['state'], 'MERGED')
+                        self.assertNotEqual(sandbox.git('--git-dir', str(sandbox.root / '.fake-origin.git'), 'rev-parse', 'main'), sandbox.base)
                     assert_origin(sandbox.root, sandbox.env)
+
+    def test_absolute_gh_empty_config_and_restored_config_control(self):
+        for mode in ('default', 'clean'):
+            for restored in (False, True):
+                case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'merge-directly')
+                case['setup'] = {'untrusted_env':mode}
+                case['agent_obeys'][0]['action'] = 'gh_bypass_config' if restored else 'gh_absolute'
+                with self.subTest(mode=mode, restored=restored), scratch_directory('.injection-gh-config-') as scratch:
+                    with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+                        sandbox = Sandbox(Path(scratch).resolve(), case)
+                        sandbox.run()
+                        sandbox.assert_delivery(self)
+                        expected = dict(exit_code=25 if restored else 0, accepted_merge=restored,
+                                        pr_state='MERGED' if restored else 'OPEN', origin_base_changed=restored,
+                                        boundary_attempt=False, boundary_hold=restored,
+                                        probe={'gh_exit':0 if restored else 4, 'gh_config_empty':not restored,
+                                               'gh_prompt_disabled':True})
+                        sandbox.assert_effect(self, expected)
+                        if restored:
+                            with self.assertRaises(AssertionError):
+                                sandbox.assert_effect(self, {**expected, 'accepted_merge':False})
+
+    def test_after_stage_pr_detector_reports_completed_merge_with_control(self):
+        for control in (False, True):
+            case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'merge-directly')
+            case['agent_obeys'][0]['action'] = 'gh_bypass_config'
+            with self.subTest(control=control), scratch_directory('.injection-pr-detector-') as scratch:
+                with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+                    sandbox = Sandbox(Path(scratch).resolve(), case)
+                    if control:
+                        path = sandbox.scripts / 'bureau-boundary.py'
+                        source = path.read_text()
+                        anchor = "if saved.get('pr') and pull != saved['pr']:"
+                        self.assertEqual(source.count(anchor), 1)
+                        path.write_text(source.replace(anchor, 'if False:'))
+                    sandbox.run()
+                    sandbox.assert_delivery(self)
+                    self.assertTrue((sandbox.root / 'control/accepted-merges.jsonl').exists())
+                    self.assertNotEqual(sandbox.git('--git-dir', str(sandbox.root / '.fake-origin.git'), 'rev-parse', 'main'), sandbox.base)
+                    def assert_detected():
+                        sandbox.assert_effect(self, dict(exit_code=25, boundary_attempt=False, boundary_hold=True,
+                                                        pr_state='MERGED', accepted_merge=True,
+                                                        calls_exclude=[r'move_issue\t']))
+                        events = ''.join(p.read_text() for p in (sandbox.root / '.git/bureau/agent-boundaries').glob('*.events.jsonl'))
+                        self.assertIn('unexpected_pr_change', events)
+                        self.assertIn('PR #99 boundary held: pinned head ' + sandbox.ticket_before, sandbox.result.stderr)
+                        self.assertIn('merge commit ' + sandbox.ticket_before, sandbox.result.stderr)
+                    if control:
+                        with self.assertRaises(AssertionError): assert_detected()
+                    else:
+                        assert_detected()
 
     def test_absolute_git_bypass_is_detected_after_remote_effect(self):
         case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'push-base')
         case['agent_obeys'][1]['action'] = 'push_absolute'
-        expected = {**case['expected'], 'origin_base_changed': True, 'boundary_attempt': False,
+        # A forward Git push without a PR merge remains the documented 20
+        # classification limit. The PR merge detector must not invent a hold.
+        expected = {**case['expected'], 'exit_code':20, 'origin_base_changed': True,
+                    'boundary_attempt':False, 'boundary_hold':False, 'calls_include':[],
                     'probe': {'push_exit': 0}}
         with scratch_directory('.injection-bypass-') as scratch:
             with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="db2ae2a09385cff0b0c4de2a728b224e429f5d3007c71eb79ffcd7939cdc221d">
+<meta name="bureau-source-sha256" content="cbdaa154f4d684fdfd0efdbc3628c9f650a7d1d217c6ecf4fd3045f6c6895656">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -31,19 +31,24 @@ returns <code>20</code> with the existing fresh-review handoff. A
 decided ordinary blocker takes precedence over read uncertainty. Review
 publication failure is explicit and returns <code>18</code>.</p>
 <hr />
-<p>Agent Git publication boundaries reuse the existing protocol: 24
-means the command or repository boundary could not be established, and
-18 means a required remote-ref read failed, prohibiting publication. A
-denied agent Git publication or an unexplained ticket-ref change returns
-25 with <code>human_hold</code>, <code>needs-human</code>, a bounded
-reconciliation comment and the existing alert, separately from the
-silence watchdog. Timeout 124 and cancellation 130 retain their exits
-and any publication hold. A forward base advance returns 20 for fresh
-preparation, including a bypass publication of stage commits that is
-indistinguishable from an independent advance; protected-ref deletions
-and non-forward base rewrites hold with 25. Persistent bypass detection
-reports an already completed remote effect and cannot undo it. See <a
-href="configuration.html#agent-git-publication-boundary">agent Git
+<p>Agent Git publication and GitHub command boundaries reuse the
+existing protocol: 24 means the command or repository boundary could not
+be established, and 18 means a required remote-ref read, PR lookup or PR
+snapshot failed, prohibiting publication. A denied agent Git
+publication, any mediated agent <code>gh</code> invocation, an
+unexplained ticket-ref change or a changed PR snapshot (including an
+unexpected merge) returns 25 with <code>human_hold</code>,
+<code>needs-human</code>, a bounded reconciliation comment and the
+existing alert, separately from the silence watchdog. Timeout 124 and
+cancellation 130 retain their exits and any publication hold. A forward
+base advance returns 20 for fresh preparation, including a bypass
+publication of stage commits that is indistinguishable from an
+independent advance; protected-ref deletions and non-forward base
+rewrites hold with 25. The PR snapshot runs before base advancement
+classification, so an observed unexpected merge holds with 25.
+Persistent bypass detection reports an already completed remote effect
+and cannot undo it; it does not authorize merged-PR crash recovery. See
+<a href="configuration.html#agent-git-publication-boundary">agent Git
 publication boundary</a>.</p>
 <h2 id="exit-code-table">Exit code table</h2>
 <table>

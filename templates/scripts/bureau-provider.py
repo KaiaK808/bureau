@@ -768,15 +768,19 @@ def _run(options, prompt, system, repo, evidence, schema=None):
     signal.signal(signal.SIGALRM, lambda signum, frame: kill(signal.SIGKILL))
     tempdir = None
     boundary_events = None
+    gh_config = None
     try:
         child_env = untrusted_env(os.environ, options.get('untrusted_env', 'default'), runner, options.get('untrusted_git_credentials', 'off'))
         child_env = claude_env(options, env=child_env)
         try:
+            # Mandatory after both default/clean filtering and provider login setup.
+            # Conflict resolvers use this same boundary even under the merge stage.
             child_env, boundary_events = boundary.child_environment(child_env, evidence/'git-boundary', options['stage'],
                                                                   hashlib.sha256(str(repo.resolve()).encode()).hexdigest(),
                                                                   event_file=options.get('boundary_attempts'))
+            gh_config = child_env.get('GH_CONFIG_DIR')
         except (OSError, boundary.BoundaryError) as exc:
-            raise PermissionError('Git command boundary could not be established (24)') from exc
+            raise PermissionError('Git/GitHub command boundary could not be established (24)') from exc
         tempdir = codex_tmpdir(runner, child_env, repo, required=private_scratch)
         if private_scratch:
             command[command.index('-C') + 1] = tempdir
@@ -905,6 +909,9 @@ def _run(options, prompt, system, repo, evidence, schema=None):
                 if tempdir:
                     try: shutil.rmtree(tempdir)
                     except OSError as exc: note('Bureau provider: could not remove ' + tempdir + ': ' + str(exc))
+                if gh_config:
+                    try: shutil.rmtree(gh_config)
+                    except OSError: note('Bureau provider: could not remove child GitHub configuration')
                 events = boundary_events or evidence/'git-boundary'/'attempts.jsonl'
                 if events.exists() and events.stat().st_size:
                     options['_boundary_denied'] = True

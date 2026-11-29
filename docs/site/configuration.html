@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f14038512602dcf9f77c5cbbea1f8c99e1f6129768738295648dcb8548821711">
+<meta name="bureau-source-sha256" content="f2ce29aa60ea89357b6770d1ca30b171ec4f9db1abfae48cf07f3bb21dd729d2">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4754,6 +4754,21 @@ configuration overrides, <code>core.sshCommand</code>,
 denied, and every boundary ancestry, reachability and object check
 disables replacement objects, including publication confirmation. Custom
 stages must publish from the trusted shell.</p>
+<p>Every provider child also receives a <code>gh</code> wrapper that
+denies every invocation, including reads, merges, aliases, extensions,
+authentication and REST or GraphQL commands. This is command mediation,
+not recognition of selected merge spellings. The same child boundary
+runs after both <code>default</code> and <code>clean</code> environment
+filtering and provider login setup. It forces a fresh empty
+<code>GH_CONFIG_DIR</code>, <code>GH_PROMPT_DISABLED=1</code> and
+<code>GIT_TERMINAL_PROMPT=0</code>; GitHub token variables remain
+removed by the existing filter. The operator HOME and Claude/Codex login
+directories are not changed. The child configuration directory is
+removed after the provider and its owned children stop. A mediated
+invocation records a URL-free machine boundary event and holds with 25
+even if the agent ignores its command exit. There is no general
+agent-side <code>gh</code> exemption. Any GitHub context needed by an
+agent must come from trusted shell reads.</p>
 <p>Immediately before each provider launch,
 <code>bureau_agent_boundary_begin</code> pins repository identity, the
 canonical origin publication destination (including an existing single
@@ -4770,6 +4785,29 @@ provider and its owned children stop,
 pinned destination. Local <code>origin/*</code> refs cannot establish
 that the remote stayed unchanged. A ticket branch equal to a protected
 base is refused before launch.</p>
+<p>The same before/after boundary helpers snapshot a known PR number,
+state, head SHA, head branch, target branch and merge commit. The shell
+uses its known number or looks up the open PR for the ticket branch; an
+unavailable lookup or malformed PR response stops with 18. The initial
+trusted read pins the GitHub repository identity, and later PR reads
+select that repository explicitly. The actual PR target joins the
+protected refs. After the provider and its owned children stop, the PR
+read precedes base-ref advancement classification. A changed PR
+snapshot, including an unexpectedly merged PR, stops further publication
+and routing with 25 and the same durable hold and alert. Evidence and
+the operator log report the PR number, pinned head and observed merge
+commit. A completed merge is an observed effect, not successful Bureau
+completion and not prevented or reversed by this check.</p>
+<p>The merge stage retains authenticated GitHub CLI use in the trusted
+shell. Its final <code>_merge_pr()</code> call stays outside the
+provider child environment, with both independent gate evaluations,
+final target checks and <code>--match-head-commit</code> unchanged. A
+conflict-resolver provider started during merge base refresh receives
+the full agent boundary; being a child of the merge stage grants no
+merge authority. A PR observed as merged during an agent pass is held
+before routing and is separate from the merge stage recovery path for an
+earlier completed merge after a crash. Reconcile the hold before
+resuming; the detector does not authorize that recovery.</p>
 <p>Bureau's shell publishers use <code>bureau_publish_stage</code> with
 an exact commit SHA and explicit
 <code>refs/heads/&lt;ticket-branch&gt;</code>. The destination and
@@ -4882,15 +4920,24 @@ executable, a directly invoked helper executable, or a replaced PATH or
 comparison detects a persistent change to the observed refs only after
 its remote effect. A push followed by restoration between observations,
 direct SSH, another executable or clone, other refs and shared-user
-credential access remain possible. The <code>gh</code> command,
-protected paths and filesystem write scope are outside this boundary.
-Server-side base-branch protection that denies direct pushes by the
-automation identity is the stronger backstop.</p>
+credential access remain possible. An absolute <code>gh</code>
+executable can bypass PATH mediation; the empty configuration removes
+the normal stored CLI login but does not isolate credentials. An agent
+can override <code>GH_CONFIG_DIR</code>, read accessible credentials or
+call an API directly. PR and ref snapshots detect some persistent
+effects only after completion; transient effects between observations
+can escape detection. Protected paths and filesystem write scope remain
+outside this boundary. Server-side permissions that separate
+agent-accessible credentials from merge authority, together with
+base-branch protection denying direct pushes by the automation identity,
+are the stronger backstop.</p>
 <p>Upgrade by resyncing the complete <code>scripts</code> scope and
 restarting drivers. <code>--update</code> alone changes configuration
 and does not install this boundary. Move any custom stage push from the
-agent into the trusted shell. Existing remote URLs and Git configuration
-require no mutation.</p></main>
+agent into the trusted shell. Custom stages that use <code>gh</code>
+inside the agent need shell-supplied context or an explicitly designed
+read broker. No GitHub logout, operator credential migration, remote URL
+change or Git configuration mutation is needed.</p></main>
 </div>
 </body>
 </html>
