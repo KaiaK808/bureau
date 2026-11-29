@@ -979,6 +979,122 @@ class BoundaryTests(unittest.TestCase):
                             self.assertEqual((event['before'], event['after']), (before, pull))
                 self.fixture(check)
 
+    def test_shell_branch_fallback_discovers_pr_and_holds_accepted_merge(self):
+        def check(f):
+            config = f.repo / '.bureau.json'; config.write_text('{}')
+            head = f.commit('accepted merge')
+            f.git('push', '-q', 'origin', 'ticket')
+            pull = dict(number=7, state='OPEN', headRefOid=head, headRefName='ticket',
+                        baseRefName='main', mergeCommit=None)
+            response = f.root / 'pull.json'; response.write_text(json.dumps(pull))
+            binaries = f.root / 'bin'; binaries.mkdir()
+            fake = binaries / 'gh'
+            fake.write_text('#!' + sys.executable + '\nimport json, os, pathlib, subprocess, sys\n'
+                'args = sys.argv[1:]\n'
+                'with open(os.environ["FIXTURE_READS"], "a") as log: log.write(json.dumps(args) + "\\n")\n'
+                'response = pathlib.Path(os.environ["FIXTURE_PULL"])\n'
+                'pull = json.loads(response.read_text())\n'
+                'if args[:2] == ["pr", "list"]:\n'
+                '    assert args[args.index("--head") + 1] == "ticket"\n'
+                '    print(pull["number"])\n'
+                'elif args[:2] == ["repo", "view"]: print("test/repo")\n'
+                'elif args[:2] == ["pr", "view"]: print(json.dumps(pull))\n'
+                'elif args[:2] == ["pr", "merge"]:\n'
+                '    subprocess.run(["git", "--git-dir=" + os.environ["FIXTURE_ORIGIN"], "update-ref",\n'
+                '                    "refs/heads/main", pull["headRefOid"]], check=True, timeout=10)\n'
+                '    pull.update(state="MERGED", mergeCommit={"oid":pull["headRefOid"]})\n'
+                '    response.write_text(json.dumps(pull))\n'
+                'else: sys.exit(99)\n')
+            fake.chmod(0o755)
+            reads = f.root / 'reads.jsonl'
+            script = '''set -euo pipefail
+source "$1"
+unset BRANCH FEATURE_BRANCH _BUREAU_BOUNDARY_BRANCH PR_NUMBER QA_PR OPEN_PR_AT_START
+unset BUREAU_BOUNDARY_BASE_REF PR_BASE_REF QA_BASE_REF
+bureau_agent_boundary_begin implement "$2"
+gh pr merge 7
+bureau_agent_boundary_end "$2" "$3"
+'''
+            result = subprocess.run(['/bin/bash', '-c', script, 'fixture', str(SCRIPTS / 'bureau-config.sh'),
+                                     str(f.snapshot), str(f.attempts)], cwd=f.repo,
+                                    env={**f.env, 'BUREAU_CONFIG':str(config), 'PATH':str(binaries) + os.pathsep + f.env['PATH'],
+                                         'FIXTURE_READS':str(reads), 'FIXTURE_PULL':str(response), 'FIXTURE_ORIGIN':str(f.origin)},
+                                    capture_output=True, text=True, timeout=25)
+            self.assertEqual(result.returncode, 25, result.stderr)
+            self.assertEqual(json.loads(f.snapshot.read_text())['pr'], pull)
+            self.assertEqual(f.tip('main'), head)
+            calls = [json.loads(line) for line in reads.read_text().splitlines()]
+            self.assertEqual(calls[0][:4], ['pr', 'list', '--head', 'ticket'])
+            events = list((f.repo / '.git/bureau/agent-boundaries').glob('*.events.jsonl'))
+            rows = [json.loads(line) for path in events for line in path.read_text().splitlines()]
+            self.assertTrue(any(row['operation'] == 'unexpected_pr_change' for row in rows))
+        self.fixture(check)
+
+    def test_shell_branch_resolution_is_shared_and_runs_once_before_lookup(self):
+        def check(f):
+            config = f.repo / '.bureau.json'; config.write_text('{}')
+            prefix = '''set -euo pipefail
+source "$1"
+unset BRANCH FEATURE_BRANCH _BUREAU_BOUNDARY_BRANCH PR_NUMBER QA_PR OPEN_PR_AT_START
+unset BUREAU_BOUNDARY_BASE_REF PR_BASE_REF QA_BASE_REF
+'''
+            # Discovery changes HEAD after resolving it. The Git snapshot must
+            # still pin the same ticket branch, without resolving HEAD again.
+            script = prefix + '''bureau_open_pr_number() {
+  [ "$1" = ticket ] || return 99
+  git checkout -q main
+}
+bureau_agent_boundary_begin implement "$2"
+'''
+            result = subprocess.run(['/bin/bash', '-c', script, 'fixture', str(SCRIPTS / 'bureau-config.sh'), str(f.snapshot)],
+                                    cwd=f.repo, env={**f.env, 'BUREAU_CONFIG':str(config)},
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            pins = list((f.repo / '.git/bureau/agent-boundaries').glob('*.json'))
+            self.assertEqual(len(pins), 1)
+            self.assertEqual(json.loads(pins[0].read_text())['ticket'], 'refs/heads/ticket')
+            for branch, target in (('main', ''), ('ticket', 'ticket'), ('detached', '')):
+                with self.subTest(branch=branch, target=target):
+                    if branch == 'detached': f.git('checkout', '-q', '--detach')
+                    else: f.git('checkout', '-q', branch)
+                    refused = prefix + '''bureau_open_pr_number() { exit 99; }
+PR_BASE_REF="$3"
+bureau_agent_boundary_begin implement "$2"
+'''
+                    result = subprocess.run(['/bin/bash', '-c', refused, 'fixture', str(SCRIPTS / 'bureau-config.sh'),
+                                             str(f.root / 'refused.snapshot'), target], cwd=f.repo,
+                                            env={**f.env, 'BUREAU_CONFIG':str(config)}, capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 24, result.stderr)
+                    self.assertFalse((f.root / 'refused.snapshot').exists())
+        self.fixture(check)
+
+    def test_cli_invalid_pr_refs_exit_and_latch_github_failure(self):
+        for field in ('headRefName', 'baseRefName'):
+            for value in ('', 'bad..name', '-invalid'):
+                for action in ('begin', 'end'):
+                    with self.subTest(field=field, value=value, action=action):
+                        def check(f):
+                            pull = dict(number=7, state='OPEN', headRefOid=f.base, headRefName='ticket',
+                                        baseRefName='main', mergeCommit=None)
+                            with patch.object(f.b, 'github', side_effect=lambda *args:
+                                              'test/repo' if args[:2] == ('repo', 'view') else json.dumps(pull)):
+                                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'implement', '7'), 0)
+                            if action == 'begin': f.snapshot.unlink()
+                            pull[field] = value
+                            binaries = f.root / 'bin'; binaries.mkdir()
+                            fake = binaries / 'gh'
+                            fake.write_text('#!' + sys.executable + '\nprint(' + repr(json.dumps(pull)) + ')\n')
+                            fake.chmod(0o755)
+                            result = subprocess.run([sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-boundary.py'), action,
+                                                     '--repo', str(f.repo), '--state', str(f.state), '--branch', 'ticket',
+                                                     '--snapshot', str(f.snapshot), '--attempts', str(f.attempts)],
+                                                    env={**f.env, 'PATH':str(binaries) + os.pathsep + f.env['PATH']},
+                                                    capture_output=True, text=True, timeout=15)
+                            self.assertEqual(result.returncode, 18, result.stderr)
+                            self.assertEqual(json.loads(f.state.read_text())['blocked'], 18)
+                            self.assertEqual(f.snapshot.exists(), action == 'end')
+                        self.fixture(check)
+
     def test_pr_read_failure_and_preexisting_merge_refuse_agent_preparation(self):
         for response in ('unavailable', '{}', 'merged'):
             with self.subTest(response=response):
@@ -1198,7 +1314,7 @@ set +x
             config = f.repo / '.bureau.json'; config.write_text('{}')
             decoy = f.root / 'decoy.git'; f.git('init', '-q', '--bare', str(decoy))
             head = f.commit('shell helper work')
-            script = ('set -euo pipefail; source "$1"; BRANCH=ticket; '
+            script = ('set -euo pipefail; source "$1"; BRANCH=ticket; bureau_open_pr_number() { :; }; '
                       'captured=$(bureau_agent_boundary_begin implement "$2"); '
                       'bureau_agent_boundary_end "$2" "$3"; '
                       'git remote set-url origin "$4"; bureau_publish_stage "$5"; '

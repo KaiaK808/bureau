@@ -1,0 +1,3 @@
+section: Fixed
+
+- Resolve the ticket branch once before PR discovery and reuse it for the Git boundary snapshot, preserving symbolic HEAD fallback and protected base exclusions. Invalid PR head or base refs now exit and latch 18 as malformed GitHub responses. **Upgrade:** resync scripts and restart drivers; no configuration migration is required. Validation: offline boundary regressions cover missing branch variables, accepted merge detection, HEAD changes during discovery, protected base exclusions and invalid refs at preparation and completion. Live GitHub behavior and the full suite remain unverified.

@@ -1027,16 +1027,27 @@ bureau_boundary_path() {
   printf '%s/bureau/agent-boundaries/%s.json\n' "$common" "${key%% *}"
 }
 
+bureau_boundary_branch() {
+  local base="$1" target="$2" branch
+  branch="${BRANCH:-${FEATURE_BRANCH:-${_BUREAU_BOUNDARY_BRANCH:-}}}"
+  if [ -z "$branch" ]; then
+    branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
+    case "$branch" in "$base"|"$target") branch="" ;; esac
+  fi
+  printf '%s\n' "$branch"
+}
+
 bureau_boundary_command() {
   local action="$1" state base branch target config="${BUREAU_CONFIG:-}"; shift
   if [ -z "$config" ] && [ -f .bureau.json ]; then config="$PWD/.bureau.json"; fi
   state=$(bureau_boundary_path) || return 24
   base=$(bureau_get '.repo.base_branch // "main"') || return 24
-  branch="${BRANCH:-${FEATURE_BRANCH:-${_BUREAU_BOUNDARY_BRANCH:-}}}"
   target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
-  if [ -z "$branch" ]; then
-    branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
-    case "$branch" in "$base"|"$target") branch="" ;; esac
+  # Preparation passes the exact branch used for PR discovery, including empty.
+  if [ "${1:-}" = --resolved-branch ]; then
+    branch="$2"; shift 2
+  else
+    branch=$(bureau_boundary_branch "$base" "$target") || return 24
   fi
   ( # Disable tracing before inspecting secrets. The subshell restores the
     # caller's tracing state on every return, including environment failures.
@@ -1070,15 +1081,17 @@ bureau_publication_prepare() {
 
 bureau_agent_boundary_begin() {
   local pr="${PR_NUMBER:-${QA_PR:-${OPEN_PR_AT_START:-}}}"
-  local branch="${BRANCH:-${FEATURE_BRANCH:-${_BUREAU_BOUNDARY_BRANCH:-}}}"
+  local base branch target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
+  base=$(bureau_get '.repo.base_branch // "main"') || return 24
+  branch=$(bureau_boundary_branch "$base" "$target") || return 24
   case "$pr" in null|0) pr="" ;; esac
   if [ -z "$pr" ] && [ -n "$branch" ]; then
     pr=$(bureau_open_pr_number "$branch") || {
-      bureau_boundary_command invalidate --code 18 >/dev/null 2>&1 || true
+      bureau_boundary_command invalidate --resolved-branch "$branch" --code 18 >/dev/null 2>&1 || true
       return 18
     }
   fi
-  bureau_boundary_command begin --stage "$1" --snapshot "$2" --pr "$pr"
+  bureau_boundary_command begin --resolved-branch "$branch" --stage "$1" --snapshot "$2" --pr "$pr"
 }
 
 bureau_agent_boundary_end() {

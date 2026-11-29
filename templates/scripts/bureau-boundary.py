@@ -581,7 +581,10 @@ class Boundary:
                     value['state'] not in ('OPEN', 'CLOSED', 'MERGED') or not SHA.fullmatch(value['headRefOid']) or
                     not isinstance(value['headRefName'], str) or not isinstance(value['baseRefName'], str)):
                 raise ValueError('invalid PR fields')
-            self.ref(value['headRefName']); self.ref(value['baseRefName'])
+            try:
+                self.ref(value['headRefName']); self.ref(value['baseRefName'])
+            except BoundaryError as exc:
+                raise ValueError('invalid PR refs') from exc
             merge = value['mergeCommit']
             if merge is not None and (not isinstance(merge, dict) or not SHA.fullmatch(merge.get('oid', ''))):
                 raise ValueError('invalid merge commit')

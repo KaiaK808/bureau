@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f2ce29aa60ea89357b6770d1ca30b171ec4f9db1abfae48cf07f3bb21dd729d2">
+<meta name="bureau-source-sha256" content="0b0f6a01fba51146dfed25e6dab4d4ddf36a0947492150c04bf19a420b4b9c41">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4787,17 +4787,23 @@ that the remote stayed unchanged. A ticket branch equal to a protected
 base is refused before launch.</p>
 <p>The same before/after boundary helpers snapshot a known PR number,
 state, head SHA, head branch, target branch and merge commit. The shell
-uses its known number or looks up the open PR for the ticket branch; an
-unavailable lookup or malformed PR response stops with 18. The initial
-trusted read pins the GitHub repository identity, and later PR reads
-select that repository explicitly. The actual PR target joins the
-protected refs. After the provider and its owned children stop, the PR
-read precedes base-ref advancement classification. A changed PR
-snapshot, including an unexpectedly merged PR, stops further publication
-and routing with 25 and the same durable hold and alert. Evidence and
-the operator log report the PR number, pinned head and observed merge
-commit. A completed merge is an observed effect, not successful Bureau
-completion and not prevented or reversed by this check.</p>
+resolves the ticket branch once before PR discovery, using the same
+branch for the PR lookup and Git snapshot. Explicit branch variables
+retain precedence; otherwise symbolic HEAD supplies the branch,
+excluding the configured base and selected target. Detached HEAD
+supplies no fallback branch. The shell uses its known number or looks up
+the open PR for that resolved branch; an unavailable lookup or malformed
+PR response, including an empty or invalid head or base ref, stops and
+latches 18. The initial trusted read pins the GitHub repository
+identity, and later PR reads select that repository explicitly. The
+actual PR target joins the protected refs. After the provider and its
+owned children stop, the PR read precedes base-ref advancement
+classification. A changed PR snapshot, including an unexpectedly merged
+PR, stops further publication and routing with 25 and the same durable
+hold and alert. Evidence and the operator log report the PR number,
+pinned head and observed merge commit. A completed merge is an observed
+effect, not successful Bureau completion and not prevented or reversed
+by this check.</p>
 <p>The merge stage retains authenticated GitHub CLI use in the trusted
 shell. Its final <code>_merge_pr()</code> call stays outside the
 provider child environment, with both independent gate evaluations,
