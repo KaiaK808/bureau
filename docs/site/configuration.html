@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="9f0fc361066977e4c3cbaa9aaa51ad93ec907ecfd8a94a06f8bc4c825f70a08b">
+<meta name="bureau-source-sha256" content="5a5126432a3eb87d6480c3adddcbb2987e72ba046ffca5e5819fd314b093b553">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4722,13 +4722,32 @@ and, where their stage permits it, commit. The wrapper mirrors Git's
 helper directory through a private <code>GIT_EXEC_PATH</code>, so nested
 plain <code>git</code> commands from helpers such as
 <code>submodule foreach</code> still enter the wrapper. The read-only
-exec-path query and fixed internal submodule helpers remain available;
-executable-path overrides do not. Agent Git disables repository hooks,
-configured hook commands and fsmonitor, denies command-executing helper
-transports such as <code>ext::</code> and <code>fd::</code>, and permits
-only the built-in file, HTTP, HTTPS, Git and SSH transports. It refuses
-custom upload/receive-pack programs, remote helper and proxy commands,
-clone configuration overrides, <code>core.sshCommand</code>,
+exec-path query and fixed internal helpers remain available;
+executable-path overrides do not. Pack-transfer and local-operation
+helpers include <code>index-pack</code> (pack ingestion),
+<code>unpack-objects</code> (loose-object ingestion),
+<code>fetch-pack</code> (fetch negotiation), <code>upload-pack</code>
+(serving a local repository read), <code>pack-objects</code> (fetch
+responses and local gc), <code>rev-list</code> (connectivity and
+ancestry), <code>cat-file</code> (object reads),
+<code>for-each-ref</code> (ref enumeration) and
+<code>submodule--helper</code> (submodule reads and local checkout
+operations). <code>fetch-pack</code> cannot select an upload program,
+and <code>upload-pack</code> accepts only a local repository and fixed
+read-service options. The <code>remote-http</code> and
+<code>remote-https</code> helpers accept only the read protocol:
+capabilities, list, fetch, approved read options and connections to
+<code>git-upload-pack</code>. Push, export, list-for-push, receive-pack
+connections and service-path overrides are denied; only a successfully
+accepted upload-pack connection becomes an opaque stream, while fallback
+stays filtered. <code>sh-i18n--envsubst</code> supplies Git script
+localization. Local pack construction grants no remote-write authority.
+Agent Git disables repository hooks, configured hook commands and
+fsmonitor, denies command-executing helper transports such as
+<code>ext::</code> and <code>fd::</code>, and permits only the built-in
+file, HTTP, HTTPS, Git and SSH transports. It refuses custom
+upload/receive-pack programs, remote helper and proxy commands, clone
+configuration overrides, <code>core.sshCommand</code>,
 <code>core.gitProxy</code>, <code>GIT_SSH*</code> and
 <code>GIT_PROXY_COMMAND</code>. Custom stages must publish from the
 trusted shell.</p>
@@ -4798,18 +4817,25 @@ exit 25 over a later read failure, while timeout 124 and cancellation
 130 retain precedence. An independently advanced base invalidates the
 snapshot with exit 20 and a fresh-preparation message, without an
 injection accusation or <code>needs-human</code>. Review handoff reports
-request fresh preparation where supported. Wrapped fetches record
-imported commit provenance separately from denial events, scoped to the
-repository identity. Commits absent from the local object database
-before that fetch are imported history, so adopting an independently
-advanced base through fetch/rebase returns 20. An existing stage commit
-cannot become imported history by fetching it back. A base change
-containing unvalidated local stage commits, or deletion of a protected
-ref, requires a human hold. Imports outside the wrapper lack this
-provenance and may require reconciliation; rewriting or deleting the
-same-user evidence is outside this boundary. These checks prevent
-further Bureau publication; they cannot reverse a remote write that
-already happened.</p>
+request fresh preparation where supported. Commit provenance uses
+reachability only: stage-added commits are reachable from end HEAD and
+are not reachable from start HEAD or from the protected base tips Bureau
+reads from the pinned remote at the end using its own credentials.
+Bureau fetches those exact tips for ancestry checks; object presence,
+wrapped-fetch object deltas and local tracking refs such as
+<code>origin/main</code> grant no exemption. History predating
+preparation keeps its provenance through start HEAD. End snapshots
+record end HEAD, the observed base tips and the stage-added commit IDs.
+A forward base advance returns 20, including when the stage branch
+gained only history reachable from that remote base tip; deletion or a
+non-forward rewrite of a protected base requires a human hold. A bypass
+push of a stage commit to the base that is indistinguishable from an
+independent base advance also returns 20. This is a classification
+limit, not proof of independent authorship; server-side branch
+protection denying direct base pushes by the automation identity is the
+backstop. Rewriting or deleting same-user evidence is outside this
+boundary. These checks prevent further Bureau publication; they cannot
+reverse a remote write that already happened.</p>
 <p>This is not containment of arbitrary same-user code. An absolute Git
 executable, a directly invoked helper executable, or a replaced PATH or
 <code>GIT_EXEC_PATH</code> can bypass the wrapper; the after-stage

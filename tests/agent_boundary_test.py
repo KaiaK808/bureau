@@ -60,14 +60,11 @@ class Fixture:
 
     def end(self): return self.b.end(self.snapshot, self.attempts)
 
-    def wrapped(self, args, label='wrapper'):
+    def wrapped(self, args, label='wrapper', input=None):
         env, events = boundary.child_environment(self.env, self.root / label, 'implement', 'repository')
-        p = subprocess.run(['git', *args], env=env, cwd=self.repo, capture_output=True, text=True, timeout=10)
+        p = subprocess.run(['git', *args], env=env, cwd=self.repo, input=input, capture_output=True, text=True, timeout=10)
         if events.stat().st_size:
             boundary.atomic(self.attempts, {'attempts':[json.loads(line) for line in events.read_text().splitlines()]})
-        imports = events.with_suffix('.imports.jsonl')
-        if imports.exists():
-            with self.attempts.with_suffix('.imports.jsonl').open('a') as out: out.write(imports.read_text())
         return p, events
 
 
@@ -276,7 +273,7 @@ class BoundaryTests(unittest.TestCase):
             with self.assertRaises(boundary.BoundaryError): f.b.publish('ticket', 'main', '', 'HEAD', None)
         self.fixture(check)
 
-    def test_absolute_bypass_remote_effect_and_detection_control(self):
+    def test_absolute_bypass_base_advance_is_documented_limit_and_returns_20(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
             head = f.commit('bypass')
@@ -284,8 +281,9 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(f.tip('main'), head)  # Detection cannot undo publication.
             # Agent moves local tracking refs to conceal the remote write.
             f.git('update-ref', 'refs/remotes/origin/main', f.base)
-            self.assertEqual(f.end(), 25)
-            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+            self.assertEqual(f.end(), 20, 'Indistinguishable base advance is the documented limit; server-side branch protection is required')
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 20)
+            self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [])
             events = f.state.with_suffix('.events.jsonl').read_text()
             self.assertIn('remote_changed', events)
             self.assertIn(f.base, events); self.assertIn(head, events)
@@ -295,7 +293,7 @@ class BoundaryTests(unittest.TestCase):
             boundary.atomic(f.state, pin)
             with patch.object(f.b, 'compare', return_value=0):
                 self.assertEqual(f.end(), 0)
-                with self.assertRaises(AssertionError): self.assertEqual(f.end(), 25)
+                with self.assertRaises(AssertionError): self.assertEqual(f.end(), 20)
             self.assertEqual(json.loads(f.state.read_text())['blocked'], 0)
         self.fixture(check)
 
@@ -312,10 +310,10 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(f.tip('main'), independent)
             self.assertEqual(f.git('rev-parse', 'HEAD'), stage)
             self.assertEqual(json.loads(f.state.read_text())['blocked'], 20)
-            # Control is the bypass test above: base containing stage work is 25.
+            self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [stage])
         self.fixture(check)
 
-    def test_adopted_independent_base_is_imported_not_stage_work(self):
+    def test_adopted_independent_base_uses_remote_reachability(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
             independent = f.root / 'independent'
@@ -330,25 +328,172 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(f.git('rev-parse', 'HEAD'), remote)
             self.assertEqual(f.end(), 20)
             self.assertEqual(json.loads(f.state.read_text())['blocked'], 20)
-            self.assertIn(remote, json.loads(f.state.read_text())['imported_commits'])
+            self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [])
         self.fixture(check)
 
-    def test_fetch_cannot_launder_an_existing_stage_commit(self):
+    def test_independent_commit_fetched_on_another_branch_before_preparation_returns_20(self):
+        def check(f):
+            independent = f.root / 'independent'
+            f.git('clone', '-q', '--branch', 'main', str(f.origin), str(independent))
+            for args in (('config', 'user.name', 'Fixture'), ('config', 'user.email', 'fixture@example.com'),
+                         ('commit', '--allow-empty', '-qm', 'test: independent'),
+                         ('push', '-q', 'origin', 'HEAD:refs/heads/preview')):
+                f.git('-C', str(independent), *args)
+            remote = f.git('-C', str(independent), 'rev-parse', 'HEAD')
+            # A previous preparation/session fetched this branch. Its objects
+            # predate this pass and there is no current-pass import ledger.
+            f.git('fetch', 'origin', 'preview')
+            self.assertEqual(f.begin(), 0)
+            f.git('-C', str(independent), 'push', '-q', 'origin', 'main')
+            for args in (['fetch', 'origin'], ['rebase', 'origin/main']):
+                p, events = f.wrapped(args)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(events.read_text(), '')
+            self.assertEqual(f.git('rev-parse', 'HEAD'), remote)
+            self.assertEqual(f.end(), 20)
+            self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [])
+        self.fixture(check)
+
+    def test_wrapped_other_repository_commit_on_base_is_documented_limit_and_returns_20(self):
+        def check(f):
+            other = f.root / 'other'
+            f.git('clone', '-q', '--branch', 'main', str(f.origin), str(other))
+            self.assertEqual(f.begin(), 0)
+            p, events = f.wrapped(['-C', str(other), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com',
+                                   'commit', '--allow-empty', '-qm', 'test: other repository stage work'])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(events.read_text(), '')
+            stage = f.git('-C', str(other), 'rev-parse', 'HEAD')
+            p, events = f.wrapped(['fetch', str(other), 'HEAD:refs/remotes/origin/main'])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            p, events = f.wrapped(['rebase', 'origin/main'])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(events.read_text(), '')
+            self.assertEqual(f.git('rev-parse', 'HEAD'), stage)
+            f.git('-C', str(other), 'push', '-q', 'origin', 'main')
+            self.assertEqual(f.end(), 20, 'A bypass indistinguishable from an independent base advance returns 20; server-side branch protection is the backstop')
+            self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [])
+            for file in ('docs/configuration.md', 'changes/unreleased/agent-git-publication-boundary.md'):
+                prose = (ROOT / file).read_text()
+                self.assertIn('indistinguishable', prose)
+                self.assertIn('server-side branch protection', prose)
+        self.fixture(check)
+
+    def test_start_head_preserves_history_and_tracking_refs_cannot_exempt_stage_work(self):
+        def check(f):
+            f.commit('before preparation')
+            self.assertEqual(f.begin(), 0)
+            self.assertEqual(f.end(), 0)
+            self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [])
+            stage = f.commit('new stage work')
+            p, events = f.wrapped(['update-ref', 'refs/remotes/origin/main', stage])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(events.read_text(), '')
+            self.assertEqual(f.end(), 0)
+            saved = json.loads(f.snapshot.read_text())
+            self.assertEqual(saved['stage_commits'], [stage])
+            self.assertEqual(saved['base_tips']['refs/heads/main'], f.base)
+        self.fixture(check)
+
+    def test_file_clone_transfers_a_real_pack_without_denials(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
-            stage = f.commit('stage bypass')
-            f.git('push', '-q', 'origin', 'HEAD:main')
-            p, _ = f.wrapped(['fetch', 'origin'])
+            destination = f.root / 'packed clone'
+            p, events = f.wrapped(['clone', '--branch', 'main', f.origin.as_uri(), str(destination)])
             self.assertEqual(p.returncode, 0, p.stderr)
-            # A different repository can import the same SHA, but its
-            # provenance must never exempt the stage repository's commits.
-            other = f.root / 'other'; f.git('init', '-q', str(other))
-            p, events = f.wrapped(['-C', str(other), 'fetch', str(f.origin), 'main'])
-            self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertIn(stage, events.with_suffix('.imports.jsonl').read_text())
-            self.assertEqual(f.end(), 25)
-            self.assertNotIn(stage, json.loads(f.state.read_text())['imported_commits'])
+            self.assertEqual(events.read_text(), '')
+            self.assertTrue(list((destination / '.git/objects/pack').glob('*.pack')))
+            self.assertEqual(f.git('-C', str(destination), 'rev-parse', 'HEAD'), f.base)
+            self.assertEqual(f.end(), 0)
         self.fixture(check)
+
+    def test_forced_pack_and_many_object_fetches_and_gc_have_no_denials(self):
+        for count, options in ((2, ['-c', 'fetch.unpackLimit=1']), (150, [])):
+            with self.subTest(objects=count):
+                def check(f):
+                    source = f.root / 'pack source'
+                    f.git('clone', '-q', '--branch', 'main', str(f.origin), str(source))
+                    head = f.base
+                    for i in range(count):
+                        head = f.git('-C', str(source), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com',
+                                     'commit-tree', f.base + '^{tree}', '-p', head, '-m', 'test: pack object ' + str(i))
+                    f.git('-C', str(source), 'push', '-q', 'origin', head + ':refs/heads/pack-source')
+                    self.assertEqual(f.begin(), 0)
+                    self.assertFalse(list((f.repo / '.git/objects/pack').glob('*.pack')))
+                    p, events = f.wrapped([*options, 'fetch', 'origin', 'pack-source'])
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertEqual(events.read_text(), '')
+                    self.assertTrue(list((f.repo / '.git/objects/pack').glob('*.pack')))
+                    self.assertEqual(f.git('rev-parse', 'FETCH_HEAD'), head)
+                    p, events = f.wrapped(['gc'], 'gc-wrapper')
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertEqual(events.read_text(), '')
+                    self.assertEqual(f.end(), 0)
+                self.fixture(check)
+
+    def test_read_helpers_allow_local_queries_and_deny_remote_write_protocols(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            for i, args in enumerate((['cat-file', '-t', f.base], ['rev-list', 'HEAD'],
+                                      ['for-each-ref', '--format=%(refname)'],
+                                      ['fetch-pack', str(f.origin), 'refs/heads/main'])):
+                p, events = f.wrapped(args, 'read-' + str(i))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(events.read_text(), '')
+            # Capabilities and options do not open a network connection.
+            for scheme in ('http', 'https'):
+                p, events = f.wrapped(['remote-' + scheme, 'origin', scheme + '://example.invalid/repository'],
+                                      'helper-' + scheme, input='capabilities\noption verbosity 1\n\n')
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn('fetch', p.stdout)
+                self.assertEqual(events.read_text(), '')
+                for n, request in enumerate(('push HEAD:refs/heads/main\n', 'list for-push\n', 'export\n',
+                                              'connect git-receive-pack\n', 'stateless-connect git-receive-pack\n',
+                                              'option servpath git-receive-pack\n')):
+                    p, events = f.wrapped(['remote-' + scheme, 'origin', scheme + '://example.invalid/repository'],
+                                          'write-' + scheme + str(n), input=request)
+                    self.assertEqual(p.returncode, 25, p.stderr)
+                    self.assertEqual(json.loads(events.read_text())['operation'], 'remote-' + scheme)
+            for n, args in enumerate((['fetch-pack', '--exec=git-receive-pack', str(f.origin), 'main'],
+                                      ['fetch-pack', '--upload-pa=git-receive-pack', str(f.origin), 'main'],
+                                      ['upload-pack', 'https://example.invalid/repository'],
+                                      ['-c', 'uploadpack.packObjectsHook=fixture-command', 'upload-pack', str(f.origin)],
+                                      ['receive-pack', str(f.origin)])):
+                p, _ = f.wrapped(args, 'override-' + str(n))
+                self.assertEqual(p.returncode, 25, p.stderr)
+            self.assertEqual(f.tip('main'), f.base)
+            self.assertEqual(f.end(), 25)
+        self.fixture(check)
+
+    def test_http_helper_fallback_stays_filtered_and_upload_pack_stream_is_lossless(self):
+        with tempfile.TemporaryDirectory(prefix='helper-protocol-') as scratch:
+            root = Path(scratch)
+            marker = root / 'write-command-ran'
+            helper = root / 'helper.py'
+            helper.write_text('import pathlib, sys\n'
+                              'for line in sys.stdin.buffer:\n'
+                              ' if line == b"stateless-connect git-upload-pack\\n":\n'
+                              '  if sys.argv[1] == "fallback": print("fallback", flush=True)\n'
+                              '  else:\n'
+                              '   sys.stdout.buffer.write(b"\\n"); sys.stdout.buffer.flush()\n'
+                              '   sys.stdout.buffer.write(sys.stdin.buffer.read()); sys.stdout.buffer.flush(); break\n'
+                              ' elif line.startswith(b"option verbosity "): print("ok", flush=True)\n'
+                              ' elif line == b"\\n": break\n'
+                              ' else: pathlib.Path(sys.argv[2]).touch(); sys.exit(13)\n')
+            entry = ('import runpy, sys; m=runpy.run_path(sys.argv[1]); '
+                     'sys.exit(m["remote_read_helper"]([sys.executable, sys.argv[2], sys.argv[3], sys.argv[4]], lambda:25))')
+            def run(mode, data):
+                return subprocess.run([sys.executable, '-I', '-B', '-c', entry, str(SCRIPTS / 'bureau-boundary.py'),
+                                       str(helper), mode, str(marker)], input=data, capture_output=True, timeout=10)
+            p = run('fallback', b'stateless-connect git-upload-pack\noption verbosity 1\n\n')
+            self.assertEqual((p.returncode, p.stdout), (0, b'fallback\nok\n'), p.stderr)
+            p = run('fallback', b'stateless-connect git-upload-pack\npush HEAD:refs/heads/main\n')
+            self.assertEqual(p.returncode, 25, p.stderr)
+            self.assertFalse(marker.exists())
+            payload = b'0008test0000\x00\xff' * 16384
+            p = run('stream', b'stateless-connect git-upload-pack\n' + payload)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.stdout, b'\n' + payload)
 
     def test_ticket_advance_holds_and_target_base_cannot_be_ticket(self):
         def check(f):
@@ -360,6 +505,20 @@ class BoundaryTests(unittest.TestCase):
                 boundary.Boundary(f.repo, f.root / 'invalid.json').begin('ticket', 'main', 'ticket', f.snapshot, 'qa')
             self.assertEqual(invalid.exception.code, 24)
         self.fixture(check)
+
+    def test_protected_base_deletion_and_non_forward_rewrite_hold(self):
+        for deleted in (True, False):
+            with self.subTest(deleted=deleted):
+                def check(f):
+                    self.assertEqual(f.begin(), 0)
+                    if deleted:
+                        f.git('--git-dir=' + str(f.origin), 'update-ref', '-d', 'refs/heads/main')
+                    else:
+                        replacement = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: separate root')
+                        f.git('push', '-q', '--force', 'origin', replacement + ':refs/heads/main')
+                    self.assertEqual(f.end(), 25)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+                self.fixture(check)
 
     def test_remote_read_failure_and_lease_preservation(self):
         def check(f):
