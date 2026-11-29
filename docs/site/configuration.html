@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="e4eebd63d53f9a77fd2e93e5e7dc8321fba48afe096f85b5e7351fe3707b7bda">
+<meta name="bureau-source-sha256" content="35055a3f64200eb287a44f14a48b288be3f4ddeafc2cae9851f190b24a2915d9">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4250,22 +4250,22 @@ bounded format/pattern detection, not proof that all secrets were
 found.</p>
 <p>Vendor formats, private-key headers and simple password/secret equals
 assignments reuse the public <code>SECRET_RULES</code> and
-<code>rule_matches()</code> from <code>bureau-secrets.py</code>.
-Log-only extensions cover GitLab, npm, Hugging Face and Linear tokens,
-Stripe test keys, Bearer authorization values, URL passwords, additional
-credential names and colon/JSON assignments, and complete private-key
-blocks including PGP. These extensions do not widen the blocking
-commit-diff scan. Exact caller credentials of six to 4096 characters
-match anywhere using the existing provider environment filter's names
-and prefixes; only exported environment values inherited by the command
-are visible. Exact matches use rule <code>bureau-own-secret</code> and
-warn that the credential should be rotated. Qualifying shared
-password/secret equals assignments remove the complete quoted value,
-including escaped quotes and tails, without changing the shared
-thresholds. Decoded sensitive keys retain quoted-value context across up
-to 4096 raw characters of whitespace/colon context, including newlines.
-An unterminated sensitive JSON string value is redacted through its raw
-line boundary.</p>
+<code>rule_matches()</code> from <code>bureau-secrets.py</code>. Log and
+publication extensions cover GitLab, npm, Hugging Face and Linear
+tokens, Stripe test keys, Bearer authorization values, URL passwords,
+additional credential names and colon/JSON assignments, and complete
+private-key blocks including PGP. These extensions do not widen the
+blocking commit-diff scan. Exact caller credentials of six to 4096
+characters match anywhere using the existing provider environment
+filter's names and prefixes; only exported environment values inherited
+by the command are visible. Exact matches use rule
+<code>bureau-own-secret</code> and warn that the credential should be
+rotated. Qualifying shared password/secret equals assignments remove the
+complete quoted value, including escaped quotes and tails, without
+changing the shared thresholds. Decoded sensitive keys retain
+quoted-value context across up to 4096 raw characters of
+whitespace/colon context, including newlines. An unterminated sensitive
+JSON string value is redacted through its raw line boundary.</p>
 <p><strong>Exports omit streaming fragment text, whatever its content,
 and keep complete messages.</strong> Each fragment payload subtree
 becomes the string <code>[stream fragment omitted]</code>, including all
@@ -4382,8 +4382,97 @@ byte. Bare hex/base64 strings, paths and the word token alone are not
 patterns; assignment references and placeholders (including the fixed
 fragment-omission marker) are excluded. Other encodings, secrets split
 across files and arbitrary private prose remain outside detection
-coverage, so review an export before sharing it. Publishing to Linear,
-GitHub and Telegram is outside these commands.</p>
+coverage, so review an export before sharing it. The <code>scan</code>
+and <code>export</code> commands remain local; outbound publication uses
+the separate path below.</p>
+<p>Bureau redacts outbound Linear comments (including implementation
+holds and acceptance briefs), GitHub PR comments, draft/ready/upstream
+PR titles and bodies, squash/merge commit subjects and bodies, and
+Telegram alert text and log tails before sending them. The publication
+commands reuse <code>redact()</code> with the shared rules, the
+extension table above and exact caller credentials. They scan UTF-8
+text, without the log export command's JSON/stream decoding or fragment
+omission. Redaction precedes comment capping; titles and bodies are
+scanned independently. Permitted clean text and trailing LF are
+preserved. Rebase merge messages and commits pushed directly to GitHub
+are outside this publication path. Structured state/label changes and
+the human-approval status (fixed context/state, validated GitHub login
+and event URL) carry no generated prose and retain their existing
+protocol.</p>
+<p>Publication input rejects NUL, CR and all other C0 control characters
+except HT (tab) and LF, plus DEL and C1 controls (U+007F through
+U+009F). Both <code>publish</code> and <code>publish-shell</code> exit 2
+with no stdout and the fixed scanner diagnostic on refusal;
+<code>bureau_redact</code> withholds the input as a scanner failure.
+Rejection happens before scanning, rather than removing bytes that could
+join token fragments. HT, LF and other valid UTF-8 text pass unchanged
+through the shell, JSON and form transports; scanner capture uses a
+sentinel to retain trailing LF. The <code>publish-shell</code> protocol
+is a status line (<code>ok</code> or <code>own</code>), a notice line
+(empty when there are no hits), then the redacted body, with LF
+separating the fields. <code>bureau_redact --parts</code> preserves
+these separate fields for callers that cap or split text;
+<code>--text</code> appends the notice for direct delivery. Ordinary
+comments, review comments, implementation holds and Linear acceptance
+briefs reserve only the separate scanner notice before capping the body
+and append it afterward. Acceptance delivery passes the scanner fields
+into its shell cap before using the shared Linear transport. Body text
+that imitates a notice is ordinary text and receives no reserved space;
+a capped message may discard excess trailing blank lines. Review
+comments place the binding footer before the optional notice, and
+evidence readers skip that notice and trailing blank lines before
+reading the footer.</p>
+<p>Under <code>bash -x</code>, a stage traces the text it is about to
+publish before redaction, as it traces every other value it handles;
+Bureau's own credential variables, their snapshot, the scanner run and
+the helper's handoff to the transport stay untraced. Each publication
+helper restores the caller's previous xtrace state when it returns;
+xtrace output is local debugging output and must not be shared. If
+errexit or a checkpoint exit ends the stage inside a publication helper,
+the EXIT trap may run with xtrace off; this traces less and never
+exposes a value.</p>
+<p>On a hit, the published text includes one line
+<code>Bureau redacted N value(s) before publishing (rules: a, b).</code>
+containing counts and rule IDs produced by the scanner only, bounded to
+1024 ASCII bytes; exceeding this bound fails closed without publication.
+An exact caller-credential hit also logs
+<code>Bureau warning: bureau-own-secret detected; the secret should be rotated.</code>
+to stderr. Shell helpers include unexported credentials and variables
+matching the provider credential prefixes. They pass a private snapshot
+on a descriptor, never as arguments or in the scanner child's
+environment. <code>names</code> reads the provider's literal
+declarations with AST parsing, without executing it;
+<code>names --shell-names</code> accepts candidate shell variable names
+on stdin, without values. The snapshot is
+<code>BUREAU_REDACT_V1\0</code>, then <code>name\0value\0</code> pairs
+and one final empty record <code>\0</code>. Names are provider-policy
+names or prefix matches, valid shell identifiers of at most 256 ASCII
+characters. Values are limited to 16,384 UTF-8 bytes each and the
+complete snapshot to 1,048,576 bytes. Duplicate/unknown names,
+incomplete records, invalid UTF-8 and unreadable descriptors fail
+closed. The exact-match window remains six through 4096 characters;
+shorter and longer values are ignored by exact matching.</p>
+<p>A failed interpreter or scanner publishes nothing, including any
+partial scanner output, and logs
+<code>Secret scanner failed; publication stopped.</code> Helper loading
+captures stdout and stderr outside the publication protocol; import
+output or any load failure makes the scanner exit 2 with only
+<code>Secret scanner failed.</code> on stderr. Best-effort branch
+comments, implementation/review/merge abort and recovery notices,
+merge-gate comments, acceptance briefs and Telegram alerts remain
+best-effort. A failed merge-message scan also withholds its diagnostic
+comment without preventing the human hold or exit 18. Acceptance
+delivery remains pending for retry. Required PR creation, merge
+messages, review round reservations and review verdict publications
+retain failure code 18, as does required PR feedback; required
+implementation holds retain 24. A failed review round reservation stops
+before specialist calls. If the secret check is unavailable, that
+stopped attempt retains local <code>not_measured</code> evidence and a
+conservative <code>REQUEST_CHANGES</code> verdict with
+<code>SECRET FLOOR</code> in operator output. Ordinary
+<code>post_comment</code> retains its nonzero failure contract, so its
+caller still decides whether to continue. Dry runs keep their existing
+behavior and make no publication calls.</p>
 <h3 id="risk-tier">Risk tier</h3>
 <p>The acceptance brief includes a mechanical <code>low</code>,
 <code>normal</code> or <code>high</code> tier and the counts/paths

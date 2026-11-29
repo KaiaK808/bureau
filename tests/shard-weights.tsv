@@ -210,3 +210,5 @@ test_wrapper_negative.sh	60	120
 test_claude_profile.sh	60	120
 # Provider-log scanner driver is unmeasured on hosted runners; use default estimates.
 test_redact.sh	60	120
+# Outbound publication driver is unmeasured on hosted runners; default estimates.
+test_outbound_scanning.sh	60	120

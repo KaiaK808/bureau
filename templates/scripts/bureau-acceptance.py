@@ -590,9 +590,16 @@ def main():
     parser.add_argument('--pr', type=int); parser.add_argument('--head'); parser.add_argument('--url')
     parser.add_argument('--branch'); parser.add_argument('--spec'); parser.add_argument('--base')
     parser.add_argument('--verdict'); parser.add_argument('--review-head'); parser.add_argument('--config-script', type=Path)
+    parser.add_argument('--secrets-fd', type=int, help=argparse.SUPPRESS)
     parser.add_argument('--publish', action='store_true')
     args = parser.parse_args()
     if os.environ.get('BUREAU_DRY_RUN') == '1': return
+    scanner_environ, scanner_ready = None, True
+    if args.secrets_fd is not None:
+        try:
+            with os.fdopen(args.secrets_fd, 'rb') as private:
+                scanner_environ = sibling('bureau-redact').private_environ(private)
+        except Exception: scanner_ready = False
     def interrupted(signum, frame): raise PublicationInterrupted('acceptance publication interrupted')
     for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
         signal.signal(getattr(signal, name), interrupted)
@@ -635,9 +642,19 @@ def main():
                 # All Linear CRUD stays in the existing helper. No provider call.
                 lookup = ['bash', '-c', setup + 'get_issue_comments "$2"',
                           'bureau-acceptance-delivery', str(args.config_script.resolve()), issue]
-                # post_comment can cooperatively exit this shell 0 without
+                # The transport can cooperatively exit this shell 0 without
                 # posting. Only a successful return reaches the acknowledgment.
-                command = ['bash', '-c', setup + 'body=$(cat); post_comment "$2" "$body" >/dev/null && printf published',
+                # The private scanner result stays split until the body cap.
+                command = ['bash', '-c', setup + '_bureau_acceptance_publish() { '
+                           'case $- in (*x*) set +x; local trace=1 ;; (*) local trace=0 ;; esac; '
+                           'local parts body notice capped rc limit=${BUREAU_COMMENT_MAX_BYTES:-60000}; '
+                           'parts=$(cat && printf x); parts=${parts%x}; parts=${parts#*$\'\\n\'}; '
+                           'notice=${parts%%$\'\\n\'*}; body=${parts#*$\'\\n\'}; '
+                           'if [ -n "$notice" ]; then limit=$((limit - ${#notice} - 1)); fi; '
+                           'if capped=$(bureau_cap_comment "$body" "$limit" && printf x); then body=${capped%x}; fi; '
+                           'if [ -n "$notice" ]; then body+=$\'\\n\'"$notice"; fi; '
+                           '_bureau_post_comment "$2" "$body" >/dev/null && printf published; rc=$?; '
+                           'if [ "$trace" = 1 ]; then set -x; fi; return "$rc"; }; _bureau_acceptance_publish "$@"',
                            'bureau-acceptance-delivery', str(args.config_script.resolve()), issue]
             else:
                 lookup = ['gh', 'pr', 'view', str(args.pr), '--json', 'comments']
@@ -650,7 +667,16 @@ def main():
             if any(isinstance(c, dict) and c.get('body', '').splitlines()[:1] == [marker] for c in comments): return True
             code, allowed = bounded(check, repo, diagnostics=True)
             if code or allowed != 'authorized': return False
-            code, completed = bounded(command, repo, body)
+            try:
+                if not scanner_ready: raise ValueError
+                redactor = sibling('bureau-redact')
+                body, notice, own = redactor.publication(body, environ=scanner_environ)
+                body = (('own\n' if own else 'ok\n') + notice + '\n' + body
+                        if destination == 'ticket' else redactor.append_publication_notice(body, notice))
+            except Exception:
+                print('Secret scanner failed; publication stopped.', file=sys.stderr)
+                return False
+            code, completed = bounded(command, repo, body, diagnostics=destination == 'ticket')
             return code == 0 and (destination != 'ticket' or completed == 'published')
         result = publish(store, issue, args.pr, args.head, build, deliver)
         if 'pending' in (result['ticket'], result['pull_request']): e.warn()

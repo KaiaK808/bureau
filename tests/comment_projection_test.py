@@ -30,7 +30,8 @@ class CommentProjectionTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         config = (SCRIPTS/'bureau-config.sh').read_text()
         self.helpers = '\n'.join(function(config, name) for name in
-                                 ('bureau_comment_projection', 'parse_claude_json', 'post_comment', '_bureau_post_comment'))
+                                 ('bureau_comment_projection', 'parse_claude_json', 'post_comment', '_bureau_post_comment',
+                                  '_bureau_redact_python', '_bureau_redact_snapshot', 'bureau_redact'))
         self.helpers += '''
 bureau_ticket_checkpoint() { :; }
 bureau_cap_comment() { printf '%s' "$1"; }
@@ -41,7 +42,7 @@ linear_raw() { printf '%s' "$1" > "$PAYLOAD"; echo '{"data":{"commentCreate":{"s
     def run_shell(self, source, value):
         result = subprocess.run(['bash', '-euo', 'pipefail', '-c', self.helpers + '\n' + source],
                                 env={**os.environ, 'RAW':value, 'PAYLOAD':str(self.root/'payload.json'),
-                                     'ISSUE':'TEAM-712', 'BRANCH':'001-test', 'SPEC_DIR':'specs/001-test',
+                                     '_BUREAU_SCRIPTS_DIR':str(SCRIPTS), 'ISSUE':'TEAM-712', 'BRANCH':'001-test', 'SPEC_DIR':'specs/001-test',
                                      'UPSTREAM_LINK':'https://example.invalid/commit/1', 'LLM_NOTE':'', 'BUREAU_DRY_RUN':'0',
                                      'GOVERNANCE_ERROR':'', 'PROJECTION_INPUT':str(self.root/'projection-input')},
                                 capture_output=True, text=True, timeout=10)

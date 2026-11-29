@@ -768,11 +768,27 @@ fi
 # Step 15 — open draft PR.
 # --------------------------------------------------------------------------
 log_step "gh pr create --draft"
+case $- in
+  (*x*) set +x; _bpub_trace=1 ;;
+  (*) _bpub_trace=0 ;;
+esac
+SUBJECT=$(printf '%s' "$SUBJECT" | bureau_redact --text && printf x) || {
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  on_failure "$EXIT_GH_FAILED" "PR title scanning"
+}
+SUBJECT=${SUBJECT%x}
+PR_BODY=$(printf '%s' "$PR_BODY" | bureau_redact --text && printf x) || {
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  on_failure "$EXIT_GH_FAILED" "PR body scanning"
+}
+PR_BODY=${PR_BODY%x}
 PR_URL="$(gh pr create --draft --title "$SUBJECT" --body "$PR_BODY" 2>&1)" || {
   echo "ERROR: gh pr create failed" >&2
   printf '%s\n' "$PR_URL" >&2
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
   on_failure "$EXIT_GH_FAILED" "gh pr create"
 }
+if [ "$_bpub_trace" = 1 ]; then set -x; fi
 
 # Defensive: gh pr create's stdout SHOULD be a single PR URL. If it isn't,
 # something went wrong upstream (e.g. gh printed a warning above the URL).

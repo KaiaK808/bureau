@@ -137,12 +137,14 @@ else:
     with stored.open('a') as out: out.write(body)
 '''); gh.chmod(0o755)
         self.config = self.repo/'config.sh'
-        self.config.write_text('''bureau_ticket_checkpoint() { :; }
+        cap = (ROOT/'templates/scripts/bureau-config.sh').read_text().split('bureau_cap_comment() {\n', 1)[1].split('\n}', 1)[0]
+        self.config.write_text('bureau_cap_comment() {\n' + cap + '\n}\n' + '''bureau_ticket_checkpoint() { :; }
 get_issue_comments() {
   if [ "${PR7_BAD_TICKET_LOOKUP:-0}" = 1 ]; then echo invalid; return 0; fi
   python3 -c 'import json, os, pathlib; p=pathlib.Path(os.environ["PR7_ROOT"])/"ticket-comment"; print(json.dumps([{"body":p.read_text()}] if p.exists() else []))'
 }
 post_comment() { printf '%s\\n' "$2" >> "$PR7_ROOT/ticket-comment"; }
+_bureau_post_comment() { post_comment "$@"; }
 ''')
 
     def cli(self, repo=None, **env):

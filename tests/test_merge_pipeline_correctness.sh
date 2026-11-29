@@ -73,6 +73,7 @@ EOF
   cp "$REPO_ROOT/templates/scripts/merge-body.sh" "$sb/scripts/"
   cp "$REPO_ROOT/templates/scripts/bureau-merge-review.py" "$sb/scripts/"
   cp "$REPO_ROOT/templates/scripts/bureau-charter.py" "$sb/scripts/"
+  cp "$REPO_ROOT/templates/scripts/"bureau-{redact,provider,secrets,scan}.py "$sb/scripts/"
   cp "$REAL_BUREAU_CONFIG"  "$sb/scripts/bureau-config.sh"
   cp "$REAL_MERGE_PIPELINE" "$sb/scripts/merge-pipeline.sh"
 
@@ -614,6 +615,23 @@ test_merge_message_read_fails() {
   grep -q '+EXP-1 needs-human' "$sb/stub_data/labels.log" 2>/dev/null \
     || { echo "FAIL merge_read_fails: needs-human was not set" >&2; return 1; }
   return 0
+}
+
+test_merge_message_scanner_unavailable() {
+  local sb rc
+  sb=$(make_sandbox merge_scanner_unavailable)
+  populate_happy_fixtures "$sb"
+  # Restore the real comment publisher so the diagnostic meets the same broken
+  # scanner as the merge message. Linear label/state doubles remain unchanged.
+  sed -n '/^post_comment() {/,/^}/p' "$REAL_BUREAU_CONFIG" >> "$sb/scripts/bureau-config.sh"
+  printf '\n_bureau_redact_python() { return 1; }\n' >> "$sb/scripts/bureau-config.sh"
+  run_pipeline "$sb"; rc=$?
+  [ "$rc" = 18 ] || { echo "FAIL merge scanner: expected 18, got $rc" >&2; return 1; }
+  grep -q '^+[^ ]* needs-human$' "$sb/stub_data/labels.log" || return 1
+  [ ! -s "$sb/stub_data/merge_calls.log" ] || return 1
+  [ ! -s "$sb/stub_data/comments_posted.log" ] || return 1
+  ! grep -q 'gh pr comment' "$sb/gh_invocations.log" || return 1
+  grep -q 'Secret scanner failed; publication stopped.' "$sb/pipeline.err" || return 1
 }
 
 test_merge_rebase_stays_plain() {
@@ -1229,7 +1247,7 @@ PY
 
 FAILS=0
 if [ "$#" = 0 ]; then
-  set -- test_happy_path test_stale_base test_ci_red test_ci_pending test_jit_race test_ghost_merge test_ghost_merge_bare_branch test_ghost_merge_branch_mismatch test_merge_message_defanged test_merge_message_read_fails test_merge_rebase_stays_plain test_merge_mode_manual test_merge_mode_invalid test_merge_mode_auto_merges test_gate_evidence_failure test_gate_outcome test_gate_conflict_without_base_name test_gate_edited_approval test_gate_comment_key test_gate_dirty_under_shepherd test_gate_after_reused_approval test_gate_codes_in_queue_loop test_post_merge_target test_post_merge_uncertain test_post_merge_unreadable test_post_merge_malformed test_post_merge_lost_ack test_merge_call_transport_head_move test_merge_call_head_refusal test_merge_call_head_refusal_stale_read test_merge_call_confirmed test_merge_message_before_jit
+  set -- test_happy_path test_stale_base test_ci_red test_ci_pending test_jit_race test_ghost_merge test_ghost_merge_bare_branch test_ghost_merge_branch_mismatch test_merge_message_defanged test_merge_message_read_fails test_merge_message_scanner_unavailable test_merge_rebase_stays_plain test_merge_mode_manual test_merge_mode_invalid test_merge_mode_auto_merges test_gate_evidence_failure test_gate_outcome test_gate_conflict_without_base_name test_gate_edited_approval test_gate_comment_key test_gate_dirty_under_shepherd test_gate_after_reused_approval test_gate_codes_in_queue_loop test_post_merge_target test_post_merge_uncertain test_post_merge_unreadable test_post_merge_malformed test_post_merge_lost_ack test_merge_call_transport_head_move test_merge_call_head_refusal test_merge_call_head_refusal_stale_read test_merge_call_confirmed test_merge_message_before_jit
 fi
 for scenario in "$@"; do
   if "$scenario"; then

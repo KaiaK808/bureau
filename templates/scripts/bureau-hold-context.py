@@ -86,25 +86,33 @@ def main():
     parser.add_argument('--key')
     parser.add_argument('--expect', default='')
     parser.add_argument('--max-bytes', type=int, default=60000)
+    parser.add_argument('--notice', default='')
     args = parser.parse_args()
     try:
         record = read_record(args.record)
         if args.mode == 'reserve':
+            # Drain retries too: returning the saved hold without reading stdin
+            # can give the shell body writer SIGPIPE and fail its pipefail gate.
+            body = sys.stdin.read()
             if not args.branch or not args.key: raise ValueError('hold publication needs branch and attempt identity')
             if record.get('key') != args.key or record.get('branch') != args.branch:
                 hold_id = uuid.uuid4().hex
                 prefix = (f'<!-- bureau-implement-hold: id={hold_id} branch={args.branch.encode().hex()} -->\n'
                           f'Answer: {hold_id}\n{INSTRUCTIONS}\n\n')
-                body = sys.stdin.read()
                 # Reserve metadata and operator instructions before fitting public prose.
-                room = args.max_bytes - len(prefix.encode())
-                record = dict(key=args.key, branch=args.branch, id=hold_id, body=prefix + body, pending=True)
+                # The scanner passes its notice separately. Body text never
+                # acquires reserved space by imitating a publication notice.
+                notice = '\n' + args.notice if args.notice else ''
+                if len(args.notice.encode('ascii')) > 1024: raise ValueError('publication notice exceeds bound')
+                room = args.max_bytes - len(prefix.encode()) - len(notice.encode())
+                record = dict(key=args.key, branch=args.branch, id=hold_id, body=prefix + body + notice, pending=True)
                 save(args.record, record)
                 if room < 128: raise ValueError('comment cap cannot hold decision metadata and instructions')
                 if len(body.encode()) > room:
                     note = '\n[Questions truncated; reissue if needed.]'
+                    if len(note.encode()) > room: raise ValueError('comment cap cannot hold publication notice')
                     body = body.encode()[:room - len(note.encode())].decode('utf-8', 'ignore') + note
-                record['body'] = prefix + body
+                record['body'] = prefix + body + notice
                 save(args.record, record)
             if len(record['body'].encode()) > args.max_bytes: raise ValueError('saved hold exceeds comment cap')
             print(record['body'], end='')

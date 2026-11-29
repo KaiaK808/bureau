@@ -127,7 +127,8 @@ else
   # The fallback at work, with its /tmp path patched into the sandbox (everything else is the
   # real code): the key carries the path on both sides, so one directory without git alerts
   # once per hour and another one alerts on its own.
-  mkdir -p "$SB/fb"; cp "$SCRIPTS/bureau-config.sh" "$SCRIPTS/bureau-env.sh" "$SB/fb/"
+  mkdir -p "$SB/fb"; cp "$SCRIPTS/bureau-config.sh" "$SCRIPTS/bureau-env.sh" \
+    "$SCRIPTS/bureau-redact.py" "$SCRIPTS/bureau-provider.py" "$SCRIPTS/bureau-secrets.py" "$SCRIPTS/bureau-scan.py" "$SB/fb/"
   python3 - "$SB/fb/bureau-config.sh" "$SB/fallback.log" <<'PY_EOF' || fail "could not patch the fallback path"
 import pathlib, sys
 p = pathlib.Path(sys.argv[1]); t = p.read_text(); old = '    _throttle_file="/tmp/bureau-alerts.log"\n'
@@ -152,7 +153,8 @@ if [ -f /tmp/bureau-alerts.log ] && grep -q "$ISSUE" /tmp/bureau-alerts.log; the
 # Verbatim but for the log path ($OLD_THROTTLE_LOG instead of /tmp/bureau-alerts.log) and the
 # trim, which a test with a handful of lines never reaches.
 mkdir -p "$SB/old"; OLD="$SB/old/bureau-config.sh"
-cp "$SCRIPTS/bureau-config.sh" "$SCRIPTS/bureau-env.sh" "$SB/old/"
+cp "$SCRIPTS/bureau-config.sh" "$SCRIPTS/bureau-env.sh" \
+  "$SCRIPTS/bureau-redact.py" "$SCRIPTS/bureau-provider.py" "$SCRIPTS/bureau-secrets.py" "$SCRIPTS/bureau-scan.py" "$SB/old/"
 cat >> "$OLD" <<'OLD_EOF'
 _throttle_should_suppress() {
   local key="$1" window_sec="${2:-3600}"

@@ -130,36 +130,72 @@ review_text_from_merger() {
   fi
 }
 
-# Reserve the ASCII binding footer before capping; append it only afterwards.
+# Redact first, then reserve the binding footer and publication notice before capping.
 # Keep the uncapped body if capping fails. Body fence state is irrelevant.
 cap_review_comment() {
-  local body="$1" limit="$BUREAU_COMMENT_MAX_BYTES"
-  if [ -n "${REVIEW_RUN_FOOTER:-}" ]; then
-    limit=$((limit - ${#REVIEW_RUN_FOOTER} - 1))
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
+  local body parts limit="$BUREAU_COMMENT_MAX_BYTES" suffix="${REVIEW_RUN_FOOTER:-}" notice
+  parts=$(printf '%s' "$1" | bureau_redact --parts && printf x) || { local _bpub_rc=$?; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return "$_bpub_rc"; }
+  parts=${parts%x}
+  parts=${parts#*$'\n'}
+  notice=${parts%%$'\n'*}
+  body=${parts#*$'\n'}
+  if [ -n "$notice" ]; then
+    if [ -n "$suffix" ]; then suffix+=$'\n'; fi
+    suffix+="$notice"
+  fi
+  if [ -n "$suffix" ]; then
+    limit=$((limit - ${#suffix} - 1))
   fi
   if [ "$limit" -gt 0 ]; then
-    body=$(bureau_cap_comment "$1" "$limit") || body="$1"
+    local capped
+    capped=$(bureau_cap_comment "$body" "$limit" && printf x) && body=${capped%x}
   fi
   printf '%s' "$body"
-  if [ -n "${REVIEW_RUN_FOOTER:-}" ]; then printf '\n%s' "$REVIEW_RUN_FOOTER"; fi
+  if [ -n "$suffix" ]; then printf '\n%s' "$suffix"; fi
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 post_review_comment() {
-  local body="$2" rc
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
+  local body="$2" rc=0
   if [ -n "${REVIEW_RUN_FOOTER:-}" ]; then
-    body=$(cap_review_comment "$body") || return $?
+    body=$(cap_review_comment "$body" && printf x) || {
+      rc=$?
+      [ "$rc" != 1 ] || rc=18
+      if [ "$_bpub_trace" = 1 ]; then set -x; fi
+      return "$rc"
+    }
+    body=${body%x}
     # The body already reserves the footer, or uses the uncapped fallback.
     # A second cap must not truncate either. Keep this override in a subshell.
     (
       bureau_cap_comment() { printf '%s' "$1"; }
       post_comment "$1" "$body"
-    )
-    rc=$?
+    ) || rc=$?
     bureau_ticket_checkpoint "$1" latched
+    [ "$rc" != 1 ] || rc=18
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return "$rc"
   else
-    post_comment "$1" "$body"
+    post_comment "$1" "$body" || {
+      rc=$?
+      [ "$rc" != 1 ] || rc=18
+      if [ "$_bpub_trace" = 1 ]; then set -x; fi
+      return "$rc"
+    }
   fi
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 # Discard local validation and build output so the worker can release the checkout.
@@ -231,7 +267,7 @@ BRANCH=$(get_issue_branch "$ISSUE")
 
 if [ -z "$BRANCH" ] || [[ "$BRANCH" == -* ]] || ! git check-ref-format "refs/heads/$BRANCH" >/dev/null 2>&1; then
   echo "  ERROR: no bureau-branch marker found for $ISSUE."
-  post_comment "$ISSUE" "❌ Code review aborted — no bureau-branch marker. Moving back to Build."
+  post_comment "$ISSUE" "❌ Code review aborted: no bureau-branch marker. Moving back to Build." || true
   move_issue "$ISSUE" "$BUREAU_STATE_BUILD"
   exit 12
 fi
@@ -262,7 +298,7 @@ bureau_overlap_admit "$ISSUE" "$BRANCH"
 PR_NUMBER=$(bureau_open_pr_number "$BRANCH") || exit $?
 if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
   echo "  ERROR: no PR found for branch $BRANCH"
-  post_comment "$ISSUE" "❌ Code review aborted — no open PR for branch \`$BRANCH\`. Moving back to Build."
+  post_comment "$ISSUE" "❌ Code review aborted: no open PR for branch \`$BRANCH\`. Moving back to Build." || true
   move_issue "$ISSUE" "$BUREAU_STATE_BUILD"
   exit 15
 fi
@@ -274,7 +310,7 @@ echo "  PR: #$PR_NUMBER ($PR_URL)"
 PR_STATE=$(gh pr view "$PR_NUMBER" --json state --jq '.state' 2>/dev/null || echo "UNKNOWN")
 if [ "$PR_STATE" = "MERGED" ]; then
   echo "  PR already merged — moving to Done."
-  post_comment "$ISSUE" "✅ PR #$PR_NUMBER already merged. Moving to Done."
+  post_comment "$ISSUE" "✅ PR #$PR_NUMBER already merged. Moving to Done." || true
   move_issue "$ISSUE" "$BUREAU_STATE_DONE"
   exit 0
 fi
@@ -578,8 +614,23 @@ REVIEW_ROUND=$((${REVIEW_COMPLETED_ROUNDS:-$REVIEW_CYCLE_COUNT} + 1))
 # Reserve the number before paid calls. A provider failure or lost final-comment
 # acknowledgment must not let a later stage attempt reuse this round number.
 # A failed reservation stops before spending tokens; approval reuse skips it.
+_review_reservation_rc=0
 post_comment "$ISSUE" "Code review round $REVIEW_ROUND started.
-<!-- bureau-review-round: round=$REVIEW_ROUND -->"
+<!-- bureau-review-round: round=$REVIEW_ROUND -->" || _review_reservation_rc=$?
+if [ "$_review_reservation_rc" != 0 ]; then
+  # Publication refusal is 1 at the helper boundary. Keep classified runtime
+  # stops, including withdrawal and interruption, on their existing protocol.
+  [ "$_review_reservation_rc" = 1 ] || exit "$_review_reservation_rc"
+  # No paid calls without a durable reservation. Retain the scanner floor even
+  # though publication failed before a provider could supply its own verdict.
+  if [ "$SECRETS_BLOCKED" = 1 ]; then
+    VERDICT=REQUEST_CHANGES
+    echo "  SECRET FLOOR: added branch secrets or a not-measured scan require changes."
+    bureau_review_evidence --final-verdict "$VERDICT" || true
+  fi
+  echo "  ERROR: review round reservation publication failed; review stopped before specialist calls." >&2
+  exit 18
+fi
 REVIEW_ROUND_STARTED=1
 bureau_review_evidence || true
 # The paid review below keeps its original indentation: the prompts are multi-line
@@ -1012,8 +1063,8 @@ done <<< "$(printf '%s\n' "$_decision" | tail -n +2)"
 
 REVIEW_ROUND_MARKER="<!-- bureau-review-round: round=$REVIEW_ROUND verdict=$VERDICT -->"
 # Bind published feedback to this exact stage attempt, including retries of a
-# round in the same run. cap_review_comment appends it as the last line after
-# capping. Legacy runs without evidence identities publish their ordinary comment.
+# round in the same run. cap_review_comment appends it after capping and before
+# any redaction notice. Legacy runs publish their ordinary comment.
 REVIEW_RUN_FOOTER=""
 if [[ "${BUREAU_RUN_ID:-}" =~ ^[a-f0-9]{32}$ ]] && [[ "${BUREAU_STAGE_ATTEMPT_ID:-}" =~ ^[a-f0-9]{32}$ ]]; then
   REVIEW_RUN_FOOTER="<!-- bureau-review-run: run=$BUREAU_RUN_ID stage=$BUREAU_STAGE_ATTEMPT_ID round=$REVIEW_ROUND verdict=$VERDICT -->"
@@ -1063,7 +1114,8 @@ if [ "$REUSED_GATE_WAIT" = 1 ] && [ "$VERDICT" = APPROVE ]; then
 else
   # GitHub refuses a comment over 65,536 characters;
   # the cap keeps the header with the verdict the merge gate reads.
-  REVIEW_COMMENT_BODY=$(cap_review_comment "$REVIEW_COMMENT")
+  REVIEW_COMMENT_BODY=$(cap_review_comment "$REVIEW_COMMENT" && printf x) || exit 18
+  REVIEW_COMMENT_BODY=${REVIEW_COMMENT_BODY%x}
   bureau_ticket_checkpoint "$ISSUE"
   if ! gh pr comment "$PR_NUMBER" --body "$REVIEW_COMMENT_BODY"; then
     echo "  ERROR: review publication to PR #$PR_NUMBER failed; retained review output needs reconciliation." >&2
@@ -1196,7 +1248,7 @@ $REVIEW_ROUND_MARKER" || true
 ${GATE_LINES:-- (the merge stage left no gate lines)}
 
 Clear the blocker and remove needs-human. The approval is recorded for head \`$REVIEW_HEAD\`: the next run checks the build and the gate again without a new model review, unless the PR, its base or the ticket changed.
-$REVIEW_ROUND_MARKER"
+$REVIEW_ROUND_MARKER" || true
           _review_release_worktree
           NEXT_STATE="Build Review (needs-human: merge gate blocked)"
           STAGE_EXIT=25

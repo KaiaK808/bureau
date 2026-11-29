@@ -138,16 +138,22 @@ bureau_run_gate() {
 # Human boundary publication is observational, including a closed diagnostic
 # reader. No merge/state/exit decision is derived from the brief.
 bureau_acceptance_brief() {
-  [ "${BUREAU_DRY_RUN:-0}" != 1 ] || return 0
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
+  [ "${BUREAU_DRY_RUN:-0}" != 1 ] || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }
   local issue="$1" branch="$2" spec_dir brief_rc=0
   bureau_ticket_checkpoint "$issue"
   shift 2
   spec_dir=$(bureau_spec_dir_for_branch "$branch" 2>/dev/null) || spec_dir=""
-  ( bureau_exec_runtime python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-acceptance.py" --repo "$PWD" \
+  ( _bureau_redact_snapshot 2>/dev/null | bureau_exec_runtime python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-acceptance.py" --repo "$PWD" \
       --issue "$issue" --branch "$branch" --spec "${spec_dir:+$spec_dir/spec.md}" \
-      --config-script "$_BUREAU_SCRIPTS_DIR/bureau-config.sh" --publish "$@" ) || brief_rc=$?
+      --config-script "$_BUREAU_SCRIPTS_DIR/bureau-config.sh" --publish --secrets-fd 3 "$@" \
+      3<&0 <&4 4<&- ) 4<&0 || brief_rc=$?
   [ "$brief_rc" != 130 ] || exit 130
   bureau_ticket_checkpoint "$issue" latched
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
   return 0
 }
 
@@ -1468,14 +1474,16 @@ bureau_cap_comment() {
 import sys
 limit = int(sys.argv[1])
 data = sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-8")
+original_size, max_bytes = len(data), limit
 if len(data) <= limit:
     sys.stdout.buffer.write(data)
     sys.exit(0)
+# All input is ordinary body text. Publishers reserve trusted metadata separately.
 def note(cut):
     return ("\n\n[… %d bytes cut from the middle of this comment: it was longer than the %d bytes"
-            " Bureau posts to Linear and GitHub. …]\n\n" % (cut, limit)).encode("utf-8")
+            " Bureau posts to Linear and GitHub. …]\n\n" % (cut, max_bytes)).encode("utf-8")
 # The number of cut bytes has at most as many digits as the whole length.
-room = limit - len(note(len(data)))
+room = limit - len(note(original_size))
 if room < 2:
     sys.stdout.buffer.write(data[:limit].decode("utf-8", "ignore").encode("utf-8"))
     sys.exit(0)
@@ -1496,37 +1504,140 @@ if cut_at >= 0:
 # A cut between two lines far from any break can split a character; drop its bytes.
 head = head.decode("utf-8", "ignore").encode("utf-8")
 tail = tail.decode("utf-8", "ignore").encode("utf-8")
-sys.stdout.buffer.write(head + note(len(data) - len(head) - len(tail)) + tail)
+sys.stdout.buffer.write(head + note(original_size - len(head) - len(tail)) + tail)
 ' "${2:-$BUREAU_COMMENT_MAX_BYTES}"
 }
 
-# Post a markdown comment to an issue. The body is fitted to the comment size
-# limit first (bureau_cap_comment), so a long comment never fails the stage.
+# Publication helpers suspend xtrace before copying text or credentials and
+# restore it at each return. Caller argument expansion remains traced. Existing
+# scanner subshells keep their trace changes local on both success and failure.
+# Scanner children receive no environment, only text and a private snapshot.
+_bureau_redact_python() {
+(
+  { set +x; } 2>/dev/null
+  local interpreter
+  interpreter=$(type -P python3) || return 1
+  /usr/bin/env -i "$interpreter" -I -B "$_BUREAU_SCRIPTS_DIR/bureau-redact.py" "$@"
+)
+}
+
+# Complete only after copying every value. Prefix candidates include unexported
+# shell variables; only their names enter Python, validated against provider AST.
+_bureau_redact_snapshot() {
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
+  local IFS=$' \t\n' names name
+  names=$(compgen -A variable | _bureau_redact_python names --shell-names 2>/dev/null) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+  printf '%s\0' BUREAU_REDACT_V1 || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+  for name in $names; do
+    if [ "${!name+x}" = x ]; then
+      printf '%s\0%s\0' "$name" "${!name}" || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+    fi
+  done
+  printf '\0'
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
+}
+
+# Capture the complete protocol before forwarding anything: status LF, notice LF,
+# then body. The notice is empty or at most 1024 ASCII bytes. --parts preserves
+# these fields for capping/splitting; --text appends the notice for direct delivery.
+# FD 3 carries the snapshot; FD 4 restores stdin before the scanner starts.
+bureau_redact() {
+(
+  { set +x; } 2>/dev/null
+  local output body notice ending
+  if output=$(
+       { _bureau_redact_snapshot 2>/dev/null | _bureau_redact_python publish-shell --secrets-fd 3 \
+           3<&0 <&4 4<&- 2>/dev/null && printf x; } 4<&0
+     ); then
+    output=${output%x}
+    case "$output" in
+      ok$'\n'*) ;;
+      own$'\n'*) echo 'Bureau warning: bureau-own-secret detected; the secret should be rotated.' >&2 ;;
+      *) echo 'Secret scanner failed; publication stopped.' >&2; return 1 ;;
+    esac
+    body=${output#*$'\n'}
+    case "$body" in
+      *$'\n'*) ;;
+      *) echo 'Secret scanner failed; publication stopped.' >&2; return 1 ;;
+    esac
+    notice=${body%%$'\n'*}
+    body=${body#*$'\n'}
+    [ "${#notice}" -le 1024 ] || { echo 'Secret scanner failed; publication stopped.' >&2; return 1; }
+    case "${1:---text}" in
+      --parts) printf '%s' "$output" ;;
+      --text)
+        if [ -n "$notice" ]; then
+          ending=${body##*[!$'\n']}
+          printf '%s\n%s%s' "${body%"$ending"}" "$notice" "$ending"
+        else
+          printf '%s' "$body"
+        fi
+        ;;
+      *) return 1 ;;
+    esac
+  else
+    echo 'Secret scanner failed; publication stopped.' >&2
+    return 1
+  fi
+)
+}
+
+# Post a markdown comment to an issue. Redact before fitting the comment size
+# limit (bureau_cap_comment), so a long comment never fails the stage.
 # Usage: post_comment <issue-id-or-key> <body>
 post_comment() {
-  local ref="$1" body="$2" capped
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
+  local ref="$1" body="$2" capped parts notice='' limit="${BUREAU_COMMENT_MAX_BYTES:-60000}"
+  if [ "${BUREAU_DRY_RUN:-0}" != 1 ]; then
+    parts=$(printf '%s' "$body" | bureau_redact --parts && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+    parts=${parts%x}
+    parts=${parts#*$'\n'}
+    notice=${parts%%$'\n'*}
+    body=${parts#*$'\n'}
+  fi
   # Ordinary automation cannot impersonate a decision or a runtime hold.
   case "$body" in 'Answer:'*|'<!-- bureau-implement-hold:'*) body="## Bureau update"$'\n\n'"$body" ;; esac
-  if capped=$(bureau_cap_comment "$body"); then
-    body="$capped"
+  if [ -n "$notice" ]; then limit=$((limit - ${#notice} - 1)); fi
+  if capped=$(bureau_cap_comment "$body" "$limit" && printf x); then
+    body="${capped%x}"
   else
     echo "post_comment: could not fit the comment for $ref to the size limit; posting it unchanged" >&2
   fi
+  if [ -n "$notice" ]; then body+=$'\n'"$notice"; fi
   _bureau_post_comment "$ref" "$body"
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 # Transport shared by ordinary comments and the dedicated hold publisher.
 _bureau_post_comment() {
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
   local ref="$1" body="$2"
   bureau_ticket_checkpoint "$ref"
   if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
     echo "[DRY_RUN] post_comment $ref ($(printf '%s' "$body" | head -c 80 | tr '\n' ' ')...)" >&2
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 0
   fi
+  body=$(printf '%s' "$body" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+  body=${body%x}
   local uuid
-  uuid=$(_resolve_issue_uuid "$ref") || return $?
+  uuid=$(_resolve_issue_uuid "$ref") || { local _bpub_rc=$?; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return "$_bpub_rc"; }
   if [ -z "$uuid" ]; then
     echo "post_comment: could not resolve $ref to UUID" >&2
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 1
   fi
   local payload
@@ -1534,13 +1645,17 @@ _bureau_post_comment() {
     '{query: "mutation($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } }",
       variables: {id: $id, body: $body}}')
   local result
-  result=$(linear_raw "$payload") || return $?
+  result=$(linear_raw "$payload") || { local _bpub_rc=$?; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return "$_bpub_rc"; }
   local ok
   ok=$(printf '%s' "$result" | jq -r '.data.commentCreate.success // false')
   if [ "$ok" != "true" ]; then
     echo "post_comment: $ref failed: $result" >&2
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 1
   fi
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 # crosscheck_open_prs: cross-check <tasks-file> against the open PRs and report
@@ -1721,10 +1836,15 @@ $out"
 #
 # Usage: comment_on_branch_pr <branch> <text> [required]
 comment_on_branch_pr() {
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
   bureau_ticket_checkpoint "${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}"
   local branch="$1" text="$2" pr out rc
   if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
     echo "[DRY_RUN] comment_on_branch_pr $branch ($(printf '%s' "$text" | head -c 80 | tr '\n' ' ')...)" >&2
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 0
   fi
   if pr=$(gh pr list --head "$branch" --json number --jq '.[0].number' 2>/dev/null); then
@@ -1734,17 +1854,25 @@ comment_on_branch_pr() {
   fi
   if [ -z "$pr" ] || [ "$pr" = "null" ]; then
     echo "  no open PR for $branch — the finding stands in Linear and in logs/escalations.log"
-    [ "${3:-}" != required ] || return 18
+    [ "${3:-}" != required ] || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 0
   fi
-  if out=$(printf '%s\n' "$text" | gh pr comment "$pr" --body-file - 2>&1); then
+  text=$(printf '%s\n' "$text" | bureau_redact --text && printf x) || {
+    [ "${3:-}" != required ] || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
+    return 0
+  }
+  text=${text%x}
+  if out=$(printf '%s' "$text" | gh pr comment "$pr" --body-file - 2>&1); then
     :
   else
     rc=$?
     echo "  ✗ could not comment on PR #$pr (gh exit code $rc) — the finding stands in Linear and in logs/escalations.log" >&2
     echo "$out" | sed 's/^/       gh: /' >&2
-    [ "${3:-}" != required ] || return 18
+    [ "${3:-}" != required ] || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
   fi
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
   return 0
 }
 
@@ -1842,17 +1970,31 @@ bureau_implementation_context() {
 # or copyable instructions. Save before posting so a
 # rejected/uncertain create is retried with identical ID, questions and window.
 post_implementation_hold() {
-  local issue="$1" branch="$2" body="$3" key="${4:-${BUREAU_STAGE_ATTEMPT_ID:-${BUREAU_RUN_ID:-}}}" record prepared
-  if [ "${BUREAU_DRY_RUN:-0}" = 1 ]; then echo "[DRY_RUN] publish implementation hold for $issue" >&2; return 0; fi
-  body=$(bureau_comment_projection "$body")
-  record="$(bureau_common_dir)/bureau/implementation-holds/$issue.json" || return 24
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
+  local issue="$1" branch="$2" body="$3" key="${4:-${BUREAU_STAGE_ATTEMPT_ID:-${BUREAU_RUN_ID:-}}}" record prepared parts notice
+  if [ "${BUREAU_DRY_RUN:-0}" = 1 ]; then echo "[DRY_RUN] publish implementation hold for $issue" >&2; { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }; fi
+  body=$(bureau_comment_projection "$body" && printf x) || { echo 'Implementation hold: comment projection failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+  body=${body%x}
+  parts=$(printf '%s' "$body" | bureau_redact --parts && printf x) || { echo 'Implementation hold: redaction failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+  parts=${parts%x}
+  parts=${parts#*$'\n'}
+  notice=${parts%%$'\n'*}
+  body=${parts#*$'\n'}
+  record="$(bureau_common_dir)/bureau/implementation-holds/$issue.json" || { echo 'Implementation hold: record location unavailable (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   prepared=$(printf '%s' "$body" | python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-hold-context.py" reserve \
-    --record "$record" --branch "$branch" --key "$key" --max-bytes "${BUREAU_COMMENT_MAX_BYTES:-60000}") || return 24
-  _bureau_post_comment "$issue" "$prepared" || return 24
+    --record "$record" --branch "$branch" --key "$key" --notice "$notice" --max-bytes "${BUREAU_COMMENT_MAX_BYTES:-60000}" && printf x) || { echo 'Implementation hold: reservation failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+  prepared=${prepared%x}
+  _bureau_post_comment "$issue" "$prepared" || { echo 'Implementation hold: publication failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   if [ "${BUREAU_DRY_RUN:-0}" != 1 ]; then
-    python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-hold-context.py" posted --record "$record" || return 24
+    python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-hold-context.py" posted --record "$record" || { echo 'Implementation hold: publication record update failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   fi
   printf '%s' "$prepared"
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 # Return issue comments newest-first as a JSON array of objects {body, createdAt}.
@@ -2746,19 +2888,24 @@ session_throttle_guard() {
 #
 # Usage: alert_telegram <issue> <pipeline> <exit_code> <message> [log_tail]
 alert_telegram() {
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
   local issue="$1" pipeline="$2" exit_code="$3" message="$4" log_tail="${5:-}"
-  [ "$exit_code" != 29 ] || return 0
+  [ "$exit_code" != 29 ] || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }
   if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
     echo "[DRY_RUN] alert_telegram $issue $pipeline exit=$exit_code: $message" >&2
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 0
   fi
   # The token and the chat id are looked at with a running `set -x` off and read only inside the
   # traceless subshell below (v3.2): a local copy assigned here would print them in the trace.
-  bureau_secret_set TELEGRAM_BOT_TOKEN || return 0
-  bureau_secret_set TELEGRAM_ALERT_CHAT_ID || return 0
+  bureau_secret_set TELEGRAM_BOT_TOKEN || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }
+  bureau_secret_set TELEGRAM_ALERT_CHAT_ID || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }
 
   local throttle_key="alert|$issue|$pipeline|$exit_code"
-  _throttle_should_suppress "$throttle_key" 3600 && return 0
+  _throttle_should_suppress "$throttle_key" 3600 && { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }
   _throttle_record "$throttle_key"
 
   local body
@@ -2767,6 +2914,8 @@ alert_telegram() {
   if [ -n "$log_tail" ]; then
     body=$(printf '%s\n\nLog tail:\n```\n%s\n```' "$body" "$log_tail")
   fi
+  body=$(printf '%s' "$body" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }
+  body=${body%x}
   # The token (it is in the URL), the chat id and the text (its log tail can
   # hold whatever a failing tool printed) reach curl on stdin (-K -), never in
   # its argument list, which `ps` shows; curl starts without the secrets in its
@@ -2778,6 +2927,9 @@ alert_telegram() {
     _bureau_drop_secrets
     curl -s -X POST -K - --data-urlencode "parse_mode=Markdown" <<< "$config"
   ) >/dev/null 2>&1 || true
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 # emit_event: append one structured JSONL line to logs/events.jsonl. Auto-
@@ -2970,7 +3122,7 @@ merge_origin_main_or_abort() {
     echo "  (conflict comment suppressed — already posted within the last hour)"
   else
     _throttle_record "$throttle_key"
-    post_comment "$issue" "❌ $stage_label pipeline cannot proceed — branch has conflicts with \`$base_ref\`. Resolve them and re-run."
+    post_comment "$issue" "❌ $stage_label pipeline cannot proceed: branch has conflicts with \`$base_ref\`. Resolve them and re-run." || true
   fi
   bureau_ticket_checkpoint "$issue"
   ( mark_needs_human "$issue" conflict_resolver 17 ) || true

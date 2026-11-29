@@ -36,9 +36,12 @@ def binding(comment):
         verdict = 'BLOCK'
     else:
         return None
-    # The producer appends this physical footer AFTER capping. Never interpret
-    # body markers or Markdown fences: capping may remove just one fence end.
-    last = next((line for line in reversed(lines) if line.strip()), '')
+    # The producer appends this footer after capping, before any redaction notice.
+    # Never interpret body markers or fences: capping may remove just one fence end.
+    ending = (line for line in reversed(lines) if line.strip())
+    last = next(ending, '')
+    if re.fullmatch(r'Bureau redacted [1-9][0-9]* value\(s\) before publishing \(rules: [a-z-]+(?:, [a-z-]+)*\)\.', last):
+        last = next(ending, '')
     footer = re.fullmatch(r'<!-- bureau-review-run: run=([a-f0-9]{32}) stage=([a-f0-9]{32}) '
                           r'round=([1-9][0-9]{0,5}) verdict=(REQUEST_CHANGES|BLOCK) -->', last)
     if not footer: raise Unavailable('unresolved-review-run')

@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import review_merge_test as review
 import semgrep_pipeline_test as shared
@@ -69,17 +70,67 @@ class SecretReviewTests(unittest.TestCase):
         self.commit_input(secret=False)
         helper = self.repo / 'scripts/bureau-secrets.py'
         original = helper.read_bytes()
-        for replacement in (None, 'raise RuntimeError("fixture failure")\n', 'print("not json")\n',
-                            'print(\'{"status":"measured","blocking":false}\')\n'):
-            with self.subTest(failure='missing' if replacement is None else replacement.split('(')[0]):
-                helper.unlink(missing_ok=True)
-                if replacement is not None:
-                    helper.write_text(replacement)
-                record, body, _ = shared.ReviewPipelineTests.run_review(self, 0)
-                self.assertEqual(record['final_verdict'], 'REQUEST_CHANGES')
-                self.assertIn('"status":"not_measured"', body)
-                self.assertIn('SECRET FLOOR', body)
-        helper.write_bytes(original)
+        publications = self.root / 'linear-publications'
+        transport = self.root / 'bin/curl'
+        anchor = "if 'viewer' in query:"
+        source = transport.read_text()
+        self.assertEqual(source.count(anchor), 1, 'fixture transport anchor changed')
+        transport.write_text(source.replace(anchor,
+            "if 'commentCreate' in query:\n"
+            "    with open(" + repr(str(publications)) + ", 'a') as out: out.write(query+'\\n')\n" + anchor))
+        replacements = (None, 'raise RuntimeError("fixture failure")\n', 'print("not json")\n',
+                        'print(\'{"status":"measured","blocking":false}\')\n')
+        try:
+            for index, replacement in enumerate(replacements):
+                with self.subTest(failure=index):
+                    helper.unlink(missing_ok=True)
+                    if replacement is not None:
+                        helper.write_text(replacement)
+                    before = json.loads(self.f.f.linear.read_text())['T-1']['comments']['nodes']
+                    runs = self.repo / '.git/bureau/evidence/v1/runs'
+                    known_attempts = {attempt['attempt_id'] for manifest in runs.glob('*/manifest.json')
+                                      for attempt in json.loads(manifest.read_text())['attempts']}
+                    completed = []
+                    run_group = shared.run_group
+                    def observe(*args, **kwargs):
+                        result = run_group(*args, **kwargs)
+                        completed.append(result)
+                        return result
+                    with patch.object(shared, 'run_group', side_effect=observe):
+                        _, body, _ = shared.ReviewPipelineTests.run_review(self, 18)
+                    # A withheld reservation does not advance the published round.
+                    # Bind assertions to this attempt, never an older equal round.
+                    records = [attempt['review_round'] for manifest in runs.glob('*/manifest.json')
+                               for attempt in json.loads(manifest.read_text())['attempts']
+                               if attempt['attempt_id'] not in known_attempts and 'review_round' in attempt]
+                    self.assertEqual(len(records), 1)
+                    record = records[0]
+                    self.assertEqual(record['final_verdict'], 'REQUEST_CHANGES')
+                    self.assertIsNone(record['provider_verdict'])
+                    self.assertEqual(record['calls'], 0, 'paid review ran without a reservation')
+                    self.assertEqual(body, '', 'withheld review reached GitHub')
+                    calls = [json.loads(line) for line in self.f.f.gh_log.read_text().splitlines()]
+                    self.assertFalse(any(row[:2] in (['pr', 'comment'], ['pr', 'create'], ['pr', 'edit'],
+                                                   ['pr', 'review'], ['pr', 'merge'])
+                                         for row in calls), 'publication reached GitHub')
+                    after = json.loads(self.f.f.linear.read_text())['T-1']['comments']['nodes']
+                    self.assertEqual(after, before, 'withheld reservation reached Linear')
+                    self.assertFalse(publications.exists(), 'publication reached the Linear transport')
+                    self.assertEqual(len(completed), 1)
+                    result = completed[0]
+                    self.assertEqual(result.returncode, 18)
+                    self.assertIn('Secret scanner failed; publication stopped.', result.stderr)
+                    self.assertIn('review round reservation publication failed; review stopped before specialist calls.',
+                                  result.stderr)
+                    self.assertIn('code-review failed (exit 18).', result.stderr)
+                    self.assertIn('SECRET FLOOR', result.stdout)
+                    directory = Path(re.search(r'Specialist outputs preserved at ([^\n]+)', result.stderr)[1])
+                    scan = json.loads((directory / 'secrets.json').read_text())
+                    self.assertEqual(scan['status'], 'not_measured')
+                    self.assertTrue(scan['blocking'])
+                    self.assertNotIn('Traceback', result.stderr)
+        finally:
+            helper.write_bytes(original)
 
     def test_negative_control_removing_floor_fails_blocking_assertion(self):
         self.commit_input()

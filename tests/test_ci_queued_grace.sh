@@ -251,9 +251,11 @@ EOF
 chmod +x "$Q/bin/curl"
 {
   echo "source '$REPO_ROOT/templates/scripts/bureau-env.sh'"
+  echo "_BUREAU_SCRIPTS_DIR='$REPO_ROOT/templates/scripts'"
   sed -n -e '/^_bureau_curl_config() {/,/^}/p' -e '/^bureau_common_dir() {/,/^}/p' \
     -e '/^_throttle_where() {/,/^}/p' -e '/^_throttle_should_suppress() {/,/^}/p' -e '/^_throttle_record() {/,/^}/p' \
     -e '/^_bureau_repo_name() {/,/^}/p' -e '/^alert_telegram() {/,/^}/p' -e '/^exit_class() {/,/^}/p' \
+    -e '/^_bureau_redact_python() {/,/^}/p' -e '/^_bureau_redact_snapshot() {/,/^}/p' -e '/^bureau_redact() {/,/^}/p' \
     "$REPO_ROOT/templates/scripts/bureau-config.sh"
   sed -n '/^run_script() {/,/^}/p' "$REPO_ROOT/templates/scripts/queue-loop.sh"
 } > "$Q/queue.sh"

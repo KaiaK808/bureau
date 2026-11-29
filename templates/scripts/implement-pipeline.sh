@@ -615,55 +615,83 @@ ${changed_dirty}"
 }
 
 open_or_update_pr_draft() {
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
   local issue="$1" title="$2"
   if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
     echo "<dry-run: would create/update draft PR>"
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 0
   fi
   local existing
-  existing=$(bureau_gh_pr_retry "$BRANCH" list --head "$BRANCH" --json number --jq '.[0].number') || return 18
+  existing=$(bureau_gh_pr_retry "$BRANCH" list --head "$BRANCH" --json number --jq '.[0].number') || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
   if [ -n "$existing" ] && [ "$existing" != null ]; then
     bureau_gh_pr_retry "$BRANCH" view "$existing" --json url --jq '.url'
   else
     bureau_ticket_checkpoint "$ISSUE"
-    bureau_gh_pr_retry "$BRANCH" create --draft \
-      --title "$issue: $title" \
-      --body "## Summary
+    local publish_title publish_body body
+    publish_title=$(printf '%s' "$issue: $title" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    publish_title=${publish_title%x}
+    body="## Summary
 Implementation of $issue: $title (in progress).
 
 Draft PR — see Linear issue for status.
 
 Generated with [Claude Code](https://claude.com/claude-code)"
+    publish_body=$(printf '%s' "$body" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    publish_body=${publish_body%x}
+    bureau_gh_pr_retry "$BRANCH" create --draft \
+      --title "$publish_title" \
+      --body "$publish_body"
   fi
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 # open_or_update_pr_ready: ensure a ready-for-review PR exists for $BRANCH;
 # if it was previously draft, mark it ready. Used on COMPLETE.
 open_or_update_pr_ready() {
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
   local issue="$1" title="$2"
   if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
     echo "<dry-run: would create or mark-ready PR>"
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 0
   fi
   local existing
-  existing=$(bureau_gh_pr_retry "$BRANCH" list --head "$BRANCH" --json number --jq '.[0].number') || return 18
+  existing=$(bureau_gh_pr_retry "$BRANCH" list --head "$BRANCH" --json number --jq '.[0].number') || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
   if [ -n "$existing" ] && [ "$existing" != null ]; then
     # Complete the ready step before handing the pushed branch on.
     bureau_ticket_checkpoint "$ISSUE"
-    bureau_gh_pr_retry "$BRANCH" ready "$existing" >/dev/null || return 18
+    bureau_gh_pr_retry "$BRANCH" ready "$existing" >/dev/null || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
     bureau_gh_pr_retry "$BRANCH" view "$existing" --json url --jq '.url'
   else
     bureau_ticket_checkpoint "$ISSUE"
-    bureau_gh_pr_retry "$BRANCH" create \
-      --title "$issue: $title" \
-      --body "## Summary
+    local publish_title publish_body body
+    publish_title=$(printf '%s' "$issue: $title" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    publish_title=${publish_title%x}
+    body="## Summary
 Implementation of $issue: $title
 
 Implemented from tasks.md spec.
 See Linear issue for full context.
 
 Generated with [Claude Code](https://claude.com/claude-code)"
+    publish_body=$(printf '%s' "$body" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    publish_body=${publish_body%x}
+    bureau_gh_pr_retry "$BRANCH" create \
+      --title "$publish_title" \
+      --body "$publish_body"
   fi
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 # build_summary_comment: format the consolidated Linear comment posted at the
@@ -751,7 +779,7 @@ BRANCH=$(printf '%s' "$ISSUE_BLOB" | jq -r '.branch // empty')
 # burned Claude tokens on implementations with zero spec context.
 if [ -z "$BRANCH" ] || [[ "$BRANCH" == *" "* ]] || [[ ${#BRANCH} -gt 200 ]]; then
   echo "  ERROR: no bureau-branch marker found for $ISSUE."
-  post_comment "$ISSUE" "❌ Implement pipeline cannot start: no bureau-branch marker on this issue. The spec pipeline must produce a branch before implement can run. Routing back to Triage."
+  post_comment "$ISSUE" "❌ Implement pipeline cannot start: no bureau-branch marker on this issue. The spec pipeline must produce a branch before implement can run. Routing back to Triage." || true
   move_issue "$ISSUE" "$BUREAU_STATE_TRIAGE"
   exit 12
 fi
@@ -763,7 +791,7 @@ git fetch origin
 if ! git rev-parse --verify "$BRANCH" >/dev/null 2>&1 \
   && ! git rev-parse --verify "origin/$BRANCH" >/dev/null 2>&1; then
   echo "  ERROR: branch '$BRANCH' not found locally or on origin."
-  post_comment "$ISSUE" "❌ Implement pipeline cannot start: bureau-branch marker points at \`$BRANCH\` but the branch does not exist. Routing back to Triage — spec pipeline must produce the branch."
+  post_comment "$ISSUE" "❌ Implement pipeline cannot start: bureau-branch marker points at \`$BRANCH\` but the branch does not exist. Routing back to Triage: spec pipeline must produce the branch." || true
   move_issue "$ISSUE" "$BUREAU_STATE_TRIAGE"
   exit 12
 fi
@@ -854,7 +882,7 @@ SPEC_CONTEXT=$(build_spec_context "$SPEC_DIR_MATCH")
 SPEC_CANDIDATES=$(bureau_spec_dir_candidates "$BRANCH")
 if [ -z "$TASKS_FILE" ] && [ -n "$SPEC_CANDIDATES" ]; then
   echo "  ERROR: branch '$BRANCH' fits more than one spec directory: $SPEC_CANDIDATES"
-  post_comment "$ISSUE" "❌ Implement cannot run: branch \`$BRANCH\` fits more than one spec directory ($SPEC_CANDIDATES), and the stages do not guess. Rename or remove the stray directory so that exactly one matches the branch (troubleshooting: exit 13), then remove \`needs-human\`. Routing back to Spec."
+  post_comment "$ISSUE" "❌ Implement cannot run: branch \`$BRANCH\` fits more than one spec directory ($SPEC_CANDIDATES), and the stages do not guess. Rename or remove the stray directory so that exactly one matches the branch (troubleshooting: exit 13), then remove \`needs-human\`. Routing back to Spec." || true
   move_issue "$ISSUE" "$BUREAU_STATE_SPEC"
   mark_needs_human "$ISSUE" implement 13 || true
   exit 13
@@ -864,14 +892,14 @@ fi
 # by itself, so a human decides.
 if [ -z "$TASKS_FILE" ] && [ -z "$(bureau_spec_dir_for_branch "$BRANCH")" ]; then
   echo "  ERROR: no spec directory under ${BUREAU_SPECS_DIR%/}/ matches branch '$BRANCH'."
-  post_comment "$ISSUE" "❌ Implement cannot run: no spec directory under \`${BUREAU_SPECS_DIR%/}/\` matches branch \`$BRANCH\`, and the stages do not guess. Rename the spec directory or the branch so that they match, or send the ticket back to Triage for a fresh spec (troubleshooting: exit 13), then remove \`needs-human\`. Routing back to Spec."
+  post_comment "$ISSUE" "❌ Implement cannot run: no spec directory under \`${BUREAU_SPECS_DIR%/}/\` matches branch \`$BRANCH\`, and the stages do not guess. Rename the spec directory or the branch so that they match, or send the ticket back to Triage for a fresh spec (troubleshooting: exit 13), then remove \`needs-human\`. Routing back to Spec." || true
   move_issue "$ISSUE" "$BUREAU_STATE_SPEC"
   mark_needs_human "$ISSUE" implement 13 || true
   exit 13
 fi
 if [ -z "$TASKS_FILE" ]; then
   echo "  ERROR: no tasks.md found on branch '$BRANCH' despite valid bureau-branch marker."
-  post_comment "$ISSUE" "❌ Implement cannot run: \`tasks.md\` is missing on \`$BRANCH\` despite a valid bureau-branch marker. Routing back to Spec so /speckit-tasks can run again."
+  post_comment "$ISSUE" "❌ Implement cannot run: \`tasks.md\` is missing on \`$BRANCH\` despite a valid bureau-branch marker. Routing back to Spec so /speckit-tasks can run again." || true
   move_issue "$ISSUE" "$BUREAU_STATE_SPEC"
   exit 13
 fi
