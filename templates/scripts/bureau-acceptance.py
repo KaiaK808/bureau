@@ -644,7 +644,11 @@ def main():
                           'bureau-acceptance-delivery', str(args.config_script.resolve()), issue]
                 # post_comment can cooperatively exit this shell 0 without
                 # posting. Only a successful return reaches the acknowledgment.
-                command = ['bash', '-c', setup + 'body=$(cat && printf x); body=${body%x}; post_comment "$2" "$body" >/dev/null && printf published',
+                command = ['bash', '-c', setup + '_bureau_acceptance_publish() { '
+                           'case $- in (*x*) set +x; local trace=1 ;; (*) local trace=0 ;; esac; '
+                           'local body rc; body=$(cat && printf x); body=${body%x}; '
+                           'post_comment "$2" "$body" >/dev/null && printf published; rc=$?; '
+                           'if [ "$trace" = 1 ]; then set -x; fi; return "$rc"; }; _bureau_acceptance_publish "$@"',
                            'bureau-acceptance-delivery', str(args.config_script.resolve()), issue]
             else:
                 lookup = ['gh', 'pr', 'view', str(args.pr), '--json', 'comments']

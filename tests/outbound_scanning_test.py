@@ -301,6 +301,7 @@ class PublicationTests(unittest.TestCase):
         self.r = module('bureau-redact')
         self.token = 'gh' + 'p_' + 'Ab3D' * 9
         self.own = 'caller-value-' + 'Z9' * 12
+        self.transport = 'transport-' + 'C9' * 12
 
     def cli(self, *args, data=b'', snapshot=None, environ=None):
         argv = [sys.executable, '-I', '-B', str(SCRIPTS/'bureau-redact.py'), *args]
@@ -313,7 +314,7 @@ class PublicationTests(unittest.TestCase):
                                   pass_fds=(private.fileno(),), capture_output=True, env=env, timeout=15)
 
     def test_publish_and_private_snapshot(self):
-        for ending in ('', '\n', '\n\n', '\r\n\r\n'):
+        for ending in ('', '\n', '\n\n'):
             clean = ('Clean Ω text' + ending).encode()
             self.assertEqual(self.cli('publish', data=clean).stdout, clean)
             result = self.cli('publish', data=(self.token + ending).encode())
@@ -332,6 +333,36 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(result.stdout, b'ok\n' + self.own.encode())
         short = b'BUREAU_REDACT_V1\0GH_TOKEN\0tiny\0\0'
         self.assertEqual(self.cli('publish-shell', data=b'tiny', snapshot=short).stdout, b'ok\ntiny')
+
+    def test_publication_controls_are_refused_before_any_protocol_output(self):
+        private = b'BUREAU_REDACT_V1\0\0'
+        refused = [value for value in range(32) if value not in (9, 10)] + list(range(127, 160))
+        for value in refused:
+            data = (self.token[:8] + chr(value) + self.token[8:]).encode()
+            for command in ('publish', 'publish-shell'):
+                with self.subTest(control=value, command=command):
+                    result = self.cli(command, data=data,
+                                      snapshot=private if command == 'publish-shell' else None)
+                    self.assertEqual((result.returncode, result.stdout), (2, b''))
+                    self.assertEqual(result.stderr, b'Secret scanner failed.\n')
+        # Tabs, LF and Unicode text survive the shell/JSON/form transports.
+        clean = 'Unicode Ω\ttext\n\n'.encode()
+        self.assertEqual(self.cli('publish', data=clean).stdout, clean)
+        self.assertEqual(self.cli('publish-shell', data=clean, snapshot=private).stdout, b'ok\n' + clean)
+
+    def test_nul_split_token_is_withheld_before_shell_capture_and_publisher(self):
+        code = '''if safe=$(bureau_redact < "$INPUT" && printf x); then
+  printf '%s' "${safe%x}" | gh pr comment 7 --body-file -
+else
+  exit 18
+fi
+'''
+        for value in (self.token, self.own):
+            with self.subTest(kind='vendor' if value == self.token else 'caller'):
+                split = '\0'.join(value[index:index + 4] for index in range(0, len(value), 4))
+                result, records = self.shell(code, split, load_body=False)
+                self.assertEqual((result.returncode, result.stdout, records), (18, '', []))
+                self.assertEqual(result.stderr, 'Secret scanner failed; publication stopped.\n')
 
     def test_snapshot_rejections_and_fixed_diagnostics(self):
         magic = b'BUREAU_REDACT_V1\0'
@@ -466,7 +497,7 @@ BUREAU_STATE_BUILD=build BUREAU_STATE_DONE=done
                                 capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def shell(self, code, text, broken=False, cat=False, trace=False):
+    def shell(self, code, text, broken=False, cat=False, trace=False, load_body=True):
         config = (SCRIPTS/'bureau-config.sh').read_text()
         helpers = '\n'.join(function(config, n) for n in (
             '_bureau_redact_python', '_bureau_redact_snapshot', 'bureau_redact', 'bureau_cap_comment',
@@ -518,18 +549,22 @@ body=$(cat "$INPUT" && printf x); body=${body%x}
 GH_TOKEN=$(cat "$OWN_FILE")
 OPENAI_LOCAL=$(cat "$OWN_FILE")
 export GH_TOKEN
-TELEGRAM_BOT_TOKEN=transport-credential
+TELEGRAM_BOT_TOKEN=$(cat "$TRANSPORT_FILE")
 TELEGRAM_ALERT_CHAT_ID=123
 '''
+        if not load_body:
+            prelude = prelude.replace('body=$(cat "$INPUT" && printf x); body=${body%x}', "body=''")
         own_file = self.root/'own'; own_file.write_text(self.own)
+        transport_file = self.root/'transport'; transport_file.write_text(self.transport)
         if broken: prelude += '_bureau_redact_python() { printf partial-unsafe-output; return 1; }\n'
         if cat: prelude += 'bureau_redact() { cat; }\n'
-        if trace: prelude += 'set -x\n'
+        if trace: prelude += "PS4='+TRACE:${FUNCNAME[0]:-caller}: '; set -x\n"
         env = {**os.environ, 'PATH':str(bindir)+os.pathsep+os.environ['PATH'],
                '_BUREAU_SCRIPTS_DIR':str(SCRIPTS), 'PUBLICATIONS':str(self.log),
                'GH_STUB_PUBLICATIONS':str(self.log), 'GH_STUB_CALLS':str(self.root/'gh-argv'),
                'GH_STUB_EXISTING_PR':'7', 'GH_STUB_TITLE_BODY':str(message),
-               'INPUT':str(self.input), 'OWN_FILE':str(own_file), 'SCRATCH':str(self.root), 'MESSAGE':str(message)}
+               'INPUT':str(self.input), 'OWN_FILE':str(own_file), 'TRANSPORT_FILE':str(transport_file),
+               'SCRATCH':str(self.root), 'MESSAGE':str(message)}
         result = subprocess.run(['/bin/bash', '-c', helpers+'\n'+prelude+code],
                                 env=env, capture_output=True, text=True, timeout=25)
         records = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -552,7 +587,7 @@ TELEGRAM_ALERT_CHAT_ID=123
                                            review.index('REVIEW_COMMENT="')):review.index('\ncase "$VERDICT" in', review.index('REVIEW_COMMENT="'))]
         blockers = merge[merge.index('    if NEW_BODY=$(printf'):merge.index('\n  merge_gate_exit "$GATE_OUTCOME"', merge.index('    if NEW_BODY=$(printf'))]
         blockers = blockers[:blockers.rfind('\n  fi')]
-        upstream_create = upstream[upstream.index('SUBJECT=$(printf'):upstream.index('\n# Defensive:', upstream.index('SUBJECT=$(printf'))]
+        upstream_create = upstream[upstream.index('case $- in', upstream.index('log_step "gh pr create --draft"')):upstream.index('\n# Defensive:', upstream.index('SUBJECT=$(printf'))]
         prepare = function(merge, 'prepare_merge_message')+'\n'
         return {
             'linear-comment': ('post_comment "$ISSUE" "$body"', 1),
@@ -599,6 +634,267 @@ gh pr merge 7 --subject "$MERGE_SUBJECT" --body "$MERGE_BODY"
                 if failure == 0:
                     result, _ = self.shell(code+'\necho continued', self.token, broken=True)
                     self.assertIn('continued', result.stdout)
+
+    def test_publication_helpers_keep_credentials_snapshot_and_scanner_untraced(self):
+        names = ('linear-comment', 'linear-transport', 'linear-hold', 'branch-comment',
+                 'required-branch-comment', 'telegram', 'review-linear', 'merge-message',
+                 'implement-draft', 'implement-ready', 'upstream-create')
+        for name in names:
+            code, failure = self.shell_sites()[name]
+            for broken in (False, True):
+                with self.subTest(site=name, broken=broken):
+                    # The input is deliberately distinct from the credentials. Its
+                    # caller-side expansion is allowed; helper internals stay quiet.
+                    result, records = self.shell(code, self.token, trace=True, broken=broken)
+                    self.assertEqual(result.returncode, failure if broken else 0, result.stderr)
+                    if broken:
+                        self.assertEqual(records, [])
+                    else:
+                        self.assert_redacted(records, self.token)
+                    for value in (self.own, self.transport, 'BUREAU_REDACT_V1', '/usr/bin/env -i'):
+                        self.assertNotIn(value, result.stderr)
+                    for line in result.stderr.splitlines():
+                        if self.token in line:
+                            self.assertTrue(line.lstrip('+').startswith('TRACE:caller:'), line)
+
+    def test_helpers_restore_previous_xtrace_after_success_and_scanner_failure(self):
+        cases = {name: self.shell_sites()[name] for name in (
+            'linear-comment', 'linear-transport', 'linear-hold', 'branch-comment',
+            'required-branch-comment', 'telegram', 'review-linear', 'merge-message',
+            'implement-draft', 'implement-ready')}
+        cases['redact'] = ('bureau_redact < "$INPUT" >/dev/null', 1)
+        cases['snapshot'] = ('_bureau_redact_snapshot >/dev/null', 1)
+        for name, (code, failure) in cases.items():
+            # Keep explicit stage exits out of this return-state check.
+            code = code.replace('prepare_merge_message || exit 18', 'prepare_merge_message')
+            if name == 'merge-message': code = code[:code.index('gh pr merge')]
+            for trace in (False, True):
+                for broken in (False, True):
+                    with self.subTest(helper=name, trace=trace, broken=broken):
+                        result, _ = self.shell('set +e\n'+code+'''
+status=$?
+case $- in *x*) state=on ;; *) state=off ;; esac
+printf 'status=%s trace=%s\\n' "$status" "$state"
+''', self.token, trace=trace, broken=broken)
+                        expected = 1 if name == 'merge-message' else failure
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertTrue(result.stdout.endswith('status=%d trace=%s\n' %
+                                        (expected if broken else 0, 'on' if trace else 'off')), result.stdout)
+                        for value in (self.own, self.transport, 'BUREAU_REDACT_V1', '/usr/bin/env -i'):
+                            self.assertNotIn(value, result.stderr)
+
+    def test_scanner_python_restores_xtrace_on_success_and_failure(self):
+        for trace in (False, True):
+            for broken in (False, True):
+                code = 'set +e\n'
+                if broken: code += 'type() { return 1; }\n'
+                code += """_bureau_redact_python names >/dev/null
+status=$?
+case $- in *x*) state=on ;; *) state=off ;; esac
+printf 'status=%s trace=%s\\n' "$status" "$state"
+"""
+                result, _ = self.shell(code, '', trace=trace)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'status=%d trace=%s\n' % (int(broken), 'on' if trace else 'off'))
+                for value in (self.own, self.transport, 'BUREAU_REDACT_V1', '/usr/bin/env -i'):
+                    self.assertNotIn(value, result.stderr)
+
+    def test_upstream_preparation_restores_xtrace_on_success_and_failure(self):
+        code, _ = self.shell_sites()['upstream-create']
+        # The stage's failure handler exits. Observe trace state before that exit.
+        code = code.replace('on_failure() { exit "$1"; }', '''on_failure() {
+case $- in *x*) state=on ;; *) state=off ;; esac
+printf 'status=%s trace=%s\\n' "$1" "$state"
+exit "$1"
+}''')
+        for trace in (False, True):
+            for broken in (False, True):
+                with self.subTest(trace=trace, broken=broken):
+                    result, _ = self.shell(code+'''
+case $- in *x*) state=on ;; *) state=off ;; esac
+printf 'status=0 trace=%s\\n' "$state"
+''', self.token, trace=trace, broken=broken)
+                    self.assertEqual(result.returncode, 18 if broken else 0, result.stderr)
+                    self.assertTrue(result.stdout.endswith('status=%d trace=%s\n' %
+                                    (18 if broken else 0, 'on' if trace else 'off')), result.stdout)
+
+    def test_acceptance_publisher_restores_xtrace_on_success_and_failure(self):
+        tree = ast.parse((SCRIPTS/'bureau-acceptance.py').read_text())
+        script = next(node.value.elts[2].right.value for node in ast.walk(tree)
+                      if isinstance(node, ast.Assign)
+                      and any(isinstance(target, ast.Name) and target.id == 'command' for target in node.targets)
+                      and isinstance(node.value, ast.List) and isinstance(node.value.elts[2], ast.BinOp))
+        script = script.replace('_bureau_acceptance_publish "$@"',
+                                '_bureau_acceptance_publish "$@" < "$INPUT"')
+        for trace in (False, True):
+            for broken in (False, True):
+                with self.subTest(trace=trace, broken=broken):
+                    result, records = self.shell('set +e\nset -- unused "$ISSUE"\n'+script+'''
+status=$?
+case $- in *x*) state=on ;; *) state=off ;; esac
+printf '\\nstatus=%s trace=%s\\n' "$status" "$state"
+''', self.token+'\n'+self.own, trace=trace, broken=broken, load_body=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(result.stdout.endswith('status=%d trace=%s\n' %
+                                    (1 if broken else 0, 'on' if trace else 'off')), result.stdout)
+                    if broken:
+                        self.assertEqual(records, [])
+                        self.assertNotIn('published', result.stdout)
+                    else:
+                        self.assertTrue(result.stdout.startswith('published'))
+                        self.assert_redacted(records, self.token)
+                    for value in (self.token, self.own, self.transport, 'BUREAU_REDACT_V1', '/usr/bin/env -i'):
+                        self.assertNotIn(value, result.stderr)
+
+    def test_helper_guards_preserve_errexit(self):
+        for code in ('bureau_redact < "$INPUT"', 'post_comment "$ISSUE" "$body"',
+                     '_bureau_post_comment() { false; printf unexpected; }; post_comment "$ISSUE" "$body"'):
+            for trace in (False, True):
+                with self.subTest(code=code, trace=trace):
+                    result, records = self.shell(code+'\nprintf unexpected', self.token,
+                                                 trace=trace, broken='false;' not in code)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertNotIn('unexpected', result.stdout)
+                    self.assertEqual(records, [])
+
+    def test_app_publication_launcher_keeps_caller_tracing(self):
+        runtime = module('bureau-runtime')
+        config = (SCRIPTS/'bureau-config.sh').read_text()
+        helpers = '\n'.join(function(config, name) for name in (
+            '_bureau_redact_python', '_bureau_redact_snapshot', 'bureau_redact', 'bureau_cap_comment',
+            'post_comment', '_bureau_post_comment'))
+        (self.root/'bureau-config.sh').write_text(helpers + '''
+BUREAU_COMMENT_MAX_BYTES=60000 BUREAU_DRY_RUN=0
+bureau_ticket_checkpoint() { :; }
+_resolve_issue_uuid() { printf uuid; }
+linear_raw() { printf '%s' "$1" > "$SENT"; printf '%s' '{"data":{"commentCreate":{"success":true}}}'; }
+''')
+        with mock.patch.object(runtime, 'SCRIPTS', self.root), \
+             mock.patch.object(runtime.subprocess, 'check_output', return_value='') as launch:
+            runtime.shell(self.root, 'post_comment', 'fixture', self.token + '\n' + self.own)
+        command = launch.call_args[0][0]
+        self.assertEqual(command[:3], ['bash', '-e', '-c'])
+        self.assertTrue(command[3].startswith('source '))
+        sent = self.root/'app-publication'
+        env = {**os.environ, 'SHELLOPTS':'xtrace', 'GH_TOKEN':self.own, 'BUREAU_ENV_FILE':'',
+               '_BUREAU_SCRIPTS_DIR':str(SCRIPTS), 'SENT':str(sent)}
+        result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The runtime shell traces its caller-side argument expansion.
+        self.assertIn(self.token, result.stderr)
+        for value in (self.token, self.own):
+            self.assertNotIn(value, sent.read_text())
+        self.assertNotIn('BUREAU_REDACT_V1', result.stderr)
+        self.assertNotIn('/usr/bin/env -i', result.stderr)
+        self.assertIn('Bureau redacted ', sent.read_text())
+        dispatcher = (SCRIPTS/'bureau-dispatch.py').read_text()
+        tree = ast.parse(dispatcher)
+        starts = [node.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                  and any(isinstance(target, ast.Name) and target.id == 'command' for target in node.targets)
+                  and isinstance(node.value, ast.List) and node.value.elts
+                  and isinstance(node.value.elts[0], ast.Constant) and node.value.elts[0].value == 'bash']
+        self.assertEqual(len(starts), 1)
+        self.assertEqual([node.value for node in starts[0].elts[:3]], ['bash', '-e', '-c'])
+        setup = next(node.value.value for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                     and any(isinstance(target, ast.Name) and target.id == 'SOURCE' for target in node.targets))
+        self.assertTrue(setup.startswith('source '))
+
+    def test_merge_message_refusal_marks_human_and_preserves_stage_exit(self):
+        source = (SCRIPTS/'merge-pipeline.sh').read_text()
+        start = source.index('case "$BUREAU_MERGE_STRATEGY" in', source.index('prepare_merge_message() {'))
+        handler = source[start:source.index('\n# Scan, finish network preparation', start)]
+        code = 'source "$_BUREAU_SCRIPTS_DIR/merge-body.sh"\n' + function(source, 'prepare_merge_message')
+        code += '''
+MERGE_MESSAGE_READY=false
+BUREAU_MERGE_STRATEGY=squash
+mark_needs_human() { printf 'human:%s:%s' "$2" "$3"; }
+''' + handler + '\nprintf unexpected\n'
+        result, records = self.shell(code, self.token, broken=True)
+        self.assertEqual((result.returncode, result.stdout, records), (18, 'human:merge:18', []))
+        self.assertEqual(result.stderr.count('Secret scanner failed; publication stopped.'), 2)
+
+    def test_footer_documentation_describes_optional_notice_and_reader_order(self):
+        root = SCRIPTS.parents[1]
+        reference = (root/'references/runtime-patterns.md').read_text()
+        paragraph = next(line for line in reference.splitlines() if '<!-- bureau-review-run:' in line)
+        self.assertNotIn('physical last line', paragraph)
+        self.assertIn('followed by the optional', paragraph)
+        self.assertIn('skip trailing blank lines and one exact redaction notice', paragraph)
+        configuration = (root/'docs/configuration.md').read_text()
+        self.assertIn('binding footer before the optional notice', configuration)
+        # The capping regression also exercises the real reader with that order.
+
+    def test_abort_diagnostic_refusals_preserve_routing_and_exit(self):
+        implement = (SCRIPTS/'implement-pipeline.sh').read_text()
+        merge = (SCRIPTS/'merge-pipeline.sh').read_text()
+        scenarios = (
+            (implement, 'if [ -z "$BRANCH" ] || [[ "$BRANCH" == *" "* ]]', 12, 'moved'),
+            (implement, 'if ! git rev-parse --verify "$BRANCH"', 12, 'moved'),
+            (implement, 'if [ -z "$TASKS_FILE" ] && [ -n "$SPEC_CANDIDATES" ]; then', 13, 'movedhuman'),
+            (implement, 'if [ -z "$TASKS_FILE" ] && [ -z "$(bureau_spec_dir_for_branch "$BRANCH")" ]; then', 13, 'movedhuman'),
+            (implement, 'if [ -z "$TASKS_FILE" ]; then', 13, 'moved'),
+            (merge, 'if [ -z "$BRANCH" ] || [[ "$BRANCH" == *" "* ]]; then', 12, ''),
+            (merge, 'if [ -z "$PR_NUMBER" ] || [ "$PR_NUMBER" = "null" ]; then', 15, ''),
+            (merge, 'if [ "$PR_STATE" = "MERGED" ]; then', 0, 'moved'),
+        )
+        setup = '''post_comment() { echo 'Secret scanner failed; publication stopped.' >&2; return 1; }
+move_issue() { printf moved; }
+mark_needs_human() { printf human; }
+bureau_spec_dir_for_branch() { :; }
+git() { return 1; }
+gh() { :; }
+ISSUE=fixture BRANCH='' TASKS_FILE='' SPEC_CANDIDATES=candidates
+BUREAU_STATE_TRIAGE=triage BUREAU_STATE_SPEC=spec BUREAU_STATE_DONE=done BUREAU_SPECS_DIR=specs
+PR_NUMBER='' PR_STATE=MERGED DRY_RUN=false
+'''
+        for source, start, expected, routing in scenarios:
+            with self.subTest(start=start):
+                begin = source.index(start)
+                block = source[begin:source.index('\nfi', begin)] + '\nfi\n'
+                result = subprocess.run(['/bin/bash', '-euo', 'pipefail', '-c', setup + block],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertTrue(result.stdout.endswith(routing), result.stdout)
+                self.assertIn('Secret scanner failed; publication stopped.', result.stderr)
+
+    def test_inline_blocked_merge_diagnostic_refusal_keeps_human_exit(self):
+        source = (SCRIPTS/'code-review-pipeline.sh').read_text()
+        start = source.index('        25:*)', source.index('case "$INLINE_RC:$GATE_OUTCOME" in'))
+        block = source[start + len('        25:*)'):source.index('\n          ;;', start)]
+        report = self.root/'gate-report'; report.write_text('blocked\nordinary blocker\n')
+        setup = '''post_review_comment() { echo 'Secret scanner failed; publication stopped.' >&2; return 18; }
+mark_needs_human() { printf human; }
+log_escalation() { :; }
+_review_release_worktree() { printf cleaned; }
+ISSUE=fixture PR_NUMBER=7 BRANCH=feature BUREAU_DRY_RUN=1 GATE_LINES='' REVIEW_HEAD=fixture REVIEW_ROUND_MARKER=marker
+'''
+        result = subprocess.run(['/bin/bash', '-euo', 'pipefail', '-c', setup + block + '\nexit "$STAGE_EXIT"'],
+                                env={**os.environ, 'GATE_REPORT':str(report)}, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 25, result.stderr)
+        self.assertTrue(result.stdout.endswith('humancleaned'), result.stdout)
+        self.assertIn('Secret scanner failed; publication stopped.', result.stderr)
+
+    def test_capping_reserves_notice_before_trailing_newlines_in_linear_and_pr(self):
+        notice = 'Bureau redacted 1 value(s) before publishing (rules: github-token).'
+        text = '🔄 Code Review: **Changes Requested**\n' + self.token + '\n' + 'long body\n' * 14000 + '\n' * 70000
+        footer = '<!-- bureau-review-run: run=' + 'a' * 32 + ' stage=' + 'b' * 32 + ' round=1 verdict=REQUEST_CHANGES -->'
+        sites = self.shell_sites()
+        for name in ('linear-comment', 'review-linear', 'review-pr'):
+            for binding in ('', footer):
+                with self.subTest(site=name, footer=bool(binding)):
+                    code = 'REVIEW_RUN_FOOTER=' + repr(binding) + '\n' + sites[name][0]
+                    result, records = self.shell(code, text)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assert_redacted(records, self.token)
+                    for record in records:
+                        body = (json.loads(record['stdin'])['variables']['body']
+                                if record.get('tool') == 'linear' else record['body'])
+                        self.assertLessEqual(len(body.encode()), 60000)
+                        self.assertEqual(body.count(notice), 1)
+                        self.assertTrue(body.rstrip('\n').endswith(notice))
+                        if binding and name != 'linear-comment':
+                            self.assertTrue(body.rstrip('\n').endswith(footer + '\n' + notice))
+                            self.assertEqual(module('bureau-review-context').binding(body)[-1], 'REQUEST_CHANGES')
 
     def test_site_negative_control_cat_is_detected(self):
         for name, (code, _) in self.shell_sites().items():
@@ -656,8 +952,11 @@ gh pr merge 7 --subject "$MERGE_SUBJECT" --body "$MERGE_BODY"
             packet = 'Clean brief Ω\n\n' if kind == 'clean' else body
             def bounded(command, repo, input_text=None, diagnostics=False):
                 if command[0] == 'bash':
-                    if 'get_issue_comments' in command[2]: return 0, '[]'
-                    if 'post_comment' in command[2]:
+                    self.assertEqual(command[:2], ['bash', '-c'])
+                    script = command[command.index('-c') + 1]
+                    self.assertTrue(script.startswith('source '))
+                    if 'get_issue_comments' in script: return 0, '[]'
+                    if 'post_comment' in script:
                         sent.append(dict(argv=command, body=input_text)); return 0, 'published'
                     return 0, 'authorized'
                 if command[1:3] == ['pr', 'view']: return 0, '{"comments":[]}'

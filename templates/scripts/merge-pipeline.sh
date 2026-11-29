@@ -156,7 +156,7 @@ echo "════════════════════════�
 BRANCH=$(get_issue_branch "$ISSUE")
 if [ -z "$BRANCH" ] || [[ "$BRANCH" == *" "* ]]; then
   echo "  ERROR: no bureau-branch marker found for $ISSUE."
-  [ "$DRY_RUN" = false ] && post_comment "$ISSUE" "❌ Merge aborted — no bureau-branch marker."
+  [ "$DRY_RUN" = false ] && post_comment "$ISSUE" "❌ Merge aborted: no bureau-branch marker." || true
   exit 12
 fi
 echo "  Branch: $BRANCH"
@@ -191,12 +191,12 @@ if [ -z "$PR_NUMBER" ] || [ "$PR_NUMBER" = "null" ]; then
     fi
     bureau_evidence evidence-pr --number "$MERGED_PR" || true
     bureau_evidence wait-resolve "$ISSUE" --terminal --basis authoritative-pr-merge --merged-at "$MERGED_AT" || true
-    post_comment "$ISSUE" "✅ PR #$MERGED_PR was merged at $MERGED_AT (commit \`$MERGED_SHA\`) outside the merge-pipeline. Bumping to Done — no further action needed."
+    post_comment "$ISSUE" "✅ PR #$MERGED_PR was merged at $MERGED_AT (commit \`$MERGED_SHA\`) outside the merge-pipeline. Bumping to Done: no further action needed." || true
     move_issue "$ISSUE" "$BUREAU_STATE_DONE"
     exit 0
   fi
   echo "  ERROR: no PR found for branch $BRANCH"
-  [ "$DRY_RUN" = false ] && post_comment "$ISSUE" "❌ Merge aborted — no PR for branch \`$BRANCH\`."
+  [ "$DRY_RUN" = false ] && post_comment "$ISSUE" "❌ Merge aborted: no PR for branch \`$BRANCH\`." || true
   exit 15
 fi
 
@@ -215,7 +215,7 @@ echo "  State: $PR_STATE / mergeStateStatus: $MERGE_STATE"
 if [ "$PR_STATE" = "MERGED" ]; then
   echo "  PR already merged — moving issue to Done."
   if [ "$DRY_RUN" = false ]; then
-    post_comment "$ISSUE" "✅ PR #$PR_NUMBER already merged. Moving to Done."
+    post_comment "$ISSUE" "✅ PR #$PR_NUMBER already merged. Moving to Done." || true
     move_issue "$ISSUE" "$BUREAU_STATE_DONE"
   fi
   exit 0
@@ -804,25 +804,32 @@ fi
 # Prepare the merge message before the final gates, including with scanners off.
 MERGE_MESSAGE_READY=false
 prepare_merge_message() {
-  [ "$MERGE_MESSAGE_READY" != true ] || return 0
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
+  [ "$MERGE_MESSAGE_READY" != true ] || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }
   local _json _title _body
-  _json=$(gh pr view "$PR_NUMBER" --json title,body) || return 1
-  _title=$(printf '%s' "$_json" | jq -r '.title') || return 1
-  _body=$(printf '%s' "$_json" | jq -j '.body // ""' && printf x) || return 1
+  _json=$(gh pr view "$PR_NUMBER" --json title,body) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+  _title=$(printf '%s' "$_json" | jq -r '.title') || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+  _body=$(printf '%s' "$_json" | jq -j '.body // ""' && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
   _body=${_body%x}
   MERGE_SUBJECT=$(sanitize_ci_markers "$_title")
-  MERGE_BODY=$(build_merge_body "$_title" "$_body" && printf x) || return 1
+  MERGE_BODY=$(build_merge_body "$_title" "$_body" && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
   MERGE_BODY=${MERGE_BODY%x}
-  MERGE_SUBJECT=$(printf '%s' "$MERGE_SUBJECT" | bureau_redact && printf x) || return 1
+  MERGE_SUBJECT=$(printf '%s' "$MERGE_SUBJECT" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
   MERGE_SUBJECT=${MERGE_SUBJECT%x}
-  MERGE_BODY=$(printf '%s' "$MERGE_BODY" | bureau_redact && printf x) || return 1
+  MERGE_BODY=$(printf '%s' "$MERGE_BODY" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
   MERGE_BODY=${MERGE_BODY%x}
   MERGE_MESSAGE_READY=true
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 case "$BUREAU_MERGE_STRATEGY" in
   squash|merge)
     if ! prepare_merge_message; then
-      post_comment "$ISSUE" "❌ PR #$PR_NUMBER merge message could not be read. Needs human."
+      post_comment "$ISSUE" "❌ PR #$PR_NUMBER merge message could not be read. Needs human." || true
       mark_needs_human "$ISSUE" merge 18 || true
       exit 18
     fi
@@ -1063,7 +1070,7 @@ if [ "$(printf '%s' "$MERGE_RESULT" | jq -r .state)" = MERGED ]; then
   [ "$MERGED_TARGET" = "$APPROVED_BASE" ] \
     || merge_result_hold "PR merged as \`$MERGED_COMMIT\` into \`$MERGED_TARGET\`, differing from approved Target \`$APPROVED_BASE\`."
   merge_gate_mark clear
-  post_comment "$ISSUE" "✅ Merge gates passed. PR #$PR_NUMBER merged (\`--$BUREAU_MERGE_STRATEGY\`). Moving to Done."
+  post_comment "$ISSUE" "✅ Merge gates passed. PR #$PR_NUMBER merged (\`--$BUREAU_MERGE_STRATEGY\`). Moving to Done." || true
   move_issue "$ISSUE" "$BUREAU_STATE_DONE"
   echo "  Merged. Issue moved to Done."
 else

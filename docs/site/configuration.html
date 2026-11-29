@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="e0a5f7c7b902da4fb636bccf7c65f7138bf4cde906f9f0adf9805dce8853c088">
+<meta name="bureau-source-sha256" content="bfc4e5043d652487458d0b9446feea077c7d91c073dd66095d967e23b28b918d">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4393,12 +4393,32 @@ commands reuse <code>redact()</code> with the shared rules, the
 extension table above and exact caller credentials. They scan UTF-8
 text, without the log export command's JSON/stream decoding or fragment
 omission. Redaction precedes comment capping; titles and bodies are
-scanned independently. Clean text and trailing newlines are preserved.
-Rebase merge messages and commits pushed directly to GitHub are outside
-this publication path. Structured state/label changes and the
-human-approval status (fixed context/state, validated GitHub login and
-event URL) carry no generated prose and retain their existing
+scanned independently. Permitted clean text and trailing LF are
+preserved. Rebase merge messages and commits pushed directly to GitHub
+are outside this publication path. Structured state/label changes and
+the human-approval status (fixed context/state, validated GitHub login
+and event URL) carry no generated prose and retain their existing
 protocol.</p>
+<p>Publication input rejects NUL, CR and all other C0 control characters
+except HT (tab) and LF, plus DEL and C1 controls (U+007F through
+U+009F). Both <code>publish</code> and <code>publish-shell</code> exit 2
+with no stdout and the fixed scanner diagnostic on refusal;
+<code>bureau_redact</code> withholds the input as a scanner failure.
+Rejection happens before scanning, rather than removing bytes that could
+join token fragments. HT, LF and other valid UTF-8 text pass unchanged
+through the shell, JSON and form transports; scanner capture uses a
+sentinel to retain trailing LF. Ordinary and review capping reserve a
+final notice before trailing LF; a capped message may discard excess
+trailing blank lines to preserve the notice. Review comments place the
+binding footer before the optional notice, and evidence readers skip
+that notice and trailing blank lines before reading the footer.</p>
+<p>Under <code>bash -x</code>, a stage traces the text it is about to
+publish before redaction, as it traces every other value it handles;
+Bureau's own credential variables, their snapshot, the scanner run and
+the helper's handoff to the transport stay untraced. Each publication
+helper restores the caller's previous xtrace state on success or
+failure; xtrace output is local debugging output and must not be
+shared.</p>
 <p>On a hit, the published text includes one line
 <code>Bureau redacted N value(s) before publishing (rules: a, b).</code>
 containing counts and rule IDs only. An exact caller-credential hit also
@@ -4425,18 +4445,21 @@ partial scanner output, and logs
 captures stdout and stderr outside the publication protocol; import
 output or any load failure makes the scanner exit 2 with only
 <code>Secret scanner failed.</code> on stderr. Best-effort branch
-comments, review abort/status notices, merge-gate comments, acceptance
-briefs and Telegram alerts remain best-effort. Acceptance delivery
-remains pending for retry. Required PR creation, merge messages, review
-round reservations and review verdict publications retain failure code
-18, as does required PR feedback; required implementation holds retain
-24. A failed review round reservation stops before specialist calls. If
-the secret check is unavailable, that stopped attempt retains local
-<code>not_measured</code> evidence and a conservative
-<code>REQUEST_CHANGES</code> verdict with <code>SECRET FLOOR</code> in
-operator output. Ordinary <code>post_comment</code> retains its nonzero
-failure contract, so its caller still decides whether to continue. Dry
-runs keep their existing behavior and make no publication calls.</p>
+comments, implementation/review/merge abort and recovery notices,
+merge-gate comments, acceptance briefs and Telegram alerts remain
+best-effort. A failed merge-message scan also withholds its diagnostic
+comment without preventing the human hold or exit 18. Acceptance
+delivery remains pending for retry. Required PR creation, merge
+messages, review round reservations and review verdict publications
+retain failure code 18, as does required PR feedback; required
+implementation holds retain 24. A failed review round reservation stops
+before specialist calls. If the secret check is unavailable, that
+stopped attempt retains local <code>not_measured</code> evidence and a
+conservative <code>REQUEST_CHANGES</code> verdict with
+<code>SECRET FLOOR</code> in operator output. Ordinary
+<code>post_comment</code> retains its nonzero failure contract, so its
+caller still decides whether to continue. Dry runs keep their existing
+behavior and make no publication calls.</p>
 <h3 id="risk-tier">Risk tier</h3>
 <p>The acceptance brief includes a mechanical <code>low</code>,
 <code>normal</code> or <code>high</code> tier and the counts/paths

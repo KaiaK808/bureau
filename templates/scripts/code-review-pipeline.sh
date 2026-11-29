@@ -133,8 +133,23 @@ review_text_from_merger() {
 # Redact first, then reserve the binding footer and publication notice before capping.
 # Keep the uncapped body if capping fails. Body fence state is irrelevant.
 cap_review_comment() {
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
   local body limit="$BUREAU_COMMENT_MAX_BYTES" suffix="${REVIEW_RUN_FOOTER:-}" notice
-  body=$(printf '%s' "$1" | bureau_redact && printf x) || return $?
+  body=$(printf '%s' "$1" | bureau_redact && printf x) || { local _bpub_rc=$?; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return "$_bpub_rc"; }
+  body=${body%x}
+  # A scanner notice precedes the original trailing LF, not necessarily the
+  # physical last line. Preserve clean trailing whitespace unless a notice exists.
+  body=$(printf '%s' "$body" | python3 -I -B -c '
+import re, sys
+body = sys.stdin.read()
+trimmed = body.rstrip("\n")
+notice = trimmed.rsplit("\n", 1)[-1]
+pattern = r"Bureau redacted [1-9][0-9]* value\(s\) before publishing \(rules: [a-z-]+(?:, [a-z-]+)*\)\."
+sys.stdout.write(trimmed if re.fullmatch(pattern, notice) else body)
+' && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
   body=${body%x}
   notice=${body##*$'\n'}
   case "$notice" in
@@ -153,14 +168,22 @@ cap_review_comment() {
   fi
   printf '%s' "$body"
   if [ -n "$suffix" ]; then printf '\n%s' "$suffix"; fi
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 post_review_comment() {
+  case $- in
+    (*x*) set +x; local _bpub_trace=1 ;;
+    (*) local _bpub_trace=0 ;;
+  esac
   local body="$2" rc=0
   if [ -n "${REVIEW_RUN_FOOTER:-}" ]; then
     body=$(cap_review_comment "$body" && printf x) || {
       rc=$?
       [ "$rc" != 1 ] || rc=18
+      if [ "$_bpub_trace" = 1 ]; then set -x; fi
       return "$rc"
     }
     body=${body%x}
@@ -172,14 +195,19 @@ post_review_comment() {
     ) || rc=$?
     bureau_ticket_checkpoint "$1" latched
     [ "$rc" != 1 ] || rc=18
+    if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return "$rc"
   else
     post_comment "$1" "$body" || {
       rc=$?
       [ "$rc" != 1 ] || rc=18
+      if [ "$_bpub_trace" = 1 ]; then set -x; fi
       return "$rc"
     }
   fi
+  local _bpub_rc=$?
+  if [ "$_bpub_trace" = 1 ]; then set -x; fi
+  return "$_bpub_rc"
 }
 
 # Discard local validation and build output so the worker can release the checkout.
@@ -1047,8 +1075,8 @@ done <<< "$(printf '%s\n' "$_decision" | tail -n +2)"
 
 REVIEW_ROUND_MARKER="<!-- bureau-review-round: round=$REVIEW_ROUND verdict=$VERDICT -->"
 # Bind published feedback to this exact stage attempt, including retries of a
-# round in the same run. cap_review_comment appends it as the last line after
-# capping. Legacy runs without evidence identities publish their ordinary comment.
+# round in the same run. cap_review_comment appends it after capping and before
+# any redaction notice. Legacy runs publish their ordinary comment.
 REVIEW_RUN_FOOTER=""
 if [[ "${BUREAU_RUN_ID:-}" =~ ^[a-f0-9]{32}$ ]] && [[ "${BUREAU_STAGE_ATTEMPT_ID:-}" =~ ^[a-f0-9]{32}$ ]]; then
   REVIEW_RUN_FOOTER="<!-- bureau-review-run: run=$BUREAU_RUN_ID stage=$BUREAU_STAGE_ATTEMPT_ID round=$REVIEW_ROUND verdict=$VERDICT -->"
@@ -1232,7 +1260,7 @@ $REVIEW_ROUND_MARKER" || true
 ${GATE_LINES:-- (the merge stage left no gate lines)}
 
 Clear the blocker and remove needs-human. The approval is recorded for head \`$REVIEW_HEAD\`: the next run checks the build and the gate again without a new model review, unless the PR, its base or the ticket changed.
-$REVIEW_ROUND_MARKER"
+$REVIEW_ROUND_MARKER" || true
           _review_release_worktree
           NEXT_STATE="Build Review (needs-human: merge gate blocked)"
           STAGE_EXIT=25

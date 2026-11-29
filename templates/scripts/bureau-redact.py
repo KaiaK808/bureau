@@ -326,10 +326,15 @@ def private_environ(stream):
 
 
 def publication(text, warn=True, environ=None):
+    # Publishers must not discard controls after scanning and join token pieces.
+    # HT and LF survive the shell, JSON and form transports unchanged. Refuse
+    # all other C0 controls, DEL and C1 rather than guessing endpoint behavior.
+    if any((ord(char) < 32 and char not in '\t\n') or 127 <= ord(char) <= 159 for char in text):
+        raise RedactionError('Secret scanner failed.')
     body, counts = redact(text, environ)
     if counts:
-        ending = body[len(body.rstrip('\r\n')):]
-        body = body.rstrip('\r\n') + '\nBureau redacted %d value(s) before publishing (rules: %s).' % (
+        ending = body[len(body.rstrip('\n')):]
+        body = body.rstrip('\n') + '\nBureau redacted %d value(s) before publishing (rules: %s).' % (
             sum(count for _, count in counts), ', '.join(rule for rule, _ in counts)) + ending
     own = any(rule == 'bureau-own-secret' for rule, _ in counts)
     if own and warn:
