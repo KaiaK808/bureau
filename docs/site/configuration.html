@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="1d4afb8756a5fe57e0ab0c0d18633c365d174d3ba43ebd6ed1b00a06cc3729e9">
+<meta name="bureau-source-sha256" content="f14038512602dcf9f77c5cbbea1f8c99e1f6129768738295648dcb8548821711">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4844,6 +4844,38 @@ automation identity is the backstop. Rewriting or deleting same-user
 evidence is outside this boundary. These checks prevent further Bureau
 publication; they cannot reverse a remote write that already
 happened.</p>
+<p>Trusted ancestry and reachability checks, including rewrite
+classification, optional stage evidence and publication confirmation,
+run in a fresh Bureau-owned bare Git directory under the system
+temporary directory. This directory has mode 0700 and an independent
+object store, with no links or alternates to checkout objects and no
+checkout configuration paths. It exists only during that history
+operation and is removed on success or failure. Bureau fetches complete,
+unfiltered history for the needed protected or ticket tips from the
+pinned remote using its pinned credentials; it rejects shallow history.
+Unchanged agent passes perform remote-ref reads without fetching
+history. Changed HEAD or remote tips trigger optional evidence fetching;
+changed protected bases also trigger the required ancestry fetch, and
+confirmation fetches the ticket history. Each operation gets a separate
+store, so optional local evidence cannot influence required remote
+ancestry. Unpublished stage commits and start HEAD are copied as raw,
+hash-checked commit objects for optional evidence; their parent walks
+run only in the private store, and unavailable commits leave evidence
+null. Trusted commands clear inherited Git environment variables,
+including repository, worktree, common directory, object directory,
+alternates, index, namespace, shallow file, configuration injection and
+executable-path selectors. Only the shell's protocol restriction, SSH
+selection and terminal-prompt settings are retained. They use an empty
+graft file, an empty replacement-ref namespace,
+<code>--no-replace-objects</code>,
+<code>GIT_NO_REPLACE_OBJECTS=1</code>, <code>GIT_NO_LAZY_FETCH=1</code>
+and <code>core.commitGraph=false</code>; global and system configuration
+are disabled, and hooks, fsmonitor, recursive submodule fetch and
+automatic maintenance are disabled. The pinned transport configuration
+supplies credentials without loading later checkout configuration. A
+same-user process can still discover and tamper with the temporary
+directory or evidence; filesystem isolation remains outside this
+boundary.</p>
 <p>This is not containment of arbitrary same-user code. An absolute Git
 executable, a directly invoked helper executable, or a replaced PATH or
 <code>GIT_EXEC_PATH</code> can bypass the wrapper; the after-stage

@@ -1,5 +1,6 @@
 """Offline command/publication contracts. All Git writes target temporary repositories."""
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import unittest
@@ -401,11 +403,11 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(f.begin(), 0)
             transport = f.b.transport
             fetches = []
-            def refuse_fetch(pin, args, code):
+            def refuse_fetch(pin, args, code, **kwargs):
                 if args[0] == 'fetch':
                     fetches.append(args)
                     raise boundary.BoundaryError(18, 'Evidence fetch unavailable')
-                return transport(pin, args, code)
+                return transport(pin, args, code, **kwargs)
             with patch.object(f.b, 'transport', side_effect=refuse_fetch):
                 self.assertEqual(f.end(), 0)
                 self.assertEqual(fetches, [])
@@ -427,12 +429,12 @@ class BoundaryTests(unittest.TestCase):
             f.git('push', '-q', 'origin', head + ':refs/heads/main')
             transport = f.b.transport
             fetches = []
-            def refuse_first_fetch(pin, args, code):
+            def refuse_first_fetch(pin, args, code, **kwargs):
                 if args[0] == 'fetch':
                     fetches.append(args)
                     if len(fetches) == 1:
                         raise boundary.BoundaryError(18, 'Evidence fetch unavailable')
-                return transport(pin, args, code)
+                return transport(pin, args, code, **kwargs)
             with patch.object(f.b, 'transport', side_effect=refuse_first_fetch):
                 self.assertEqual(f.end(), 20)
             self.assertEqual(len(fetches), 2)
@@ -663,6 +665,145 @@ class BoundaryTests(unittest.TestCase):
             f.git('merge-base', '--is-ancestor', unpublished, f.base)
             self.assertEqual(f.b.confirms('ticket', 'main', '', unpublished), 18)
             self.assertEqual(f.b.confirms('ticket', 'main', '', f.base), 0)
+        self.fixture(check)
+
+    def test_graft_cannot_disguise_rewrite(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            root = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: unrelated root')
+            f.git('push', '-q', '--force', 'origin', root + ':refs/heads/main')
+            grafts = f.repo / '.git/info/grafts'
+            grafts.write_text(root + ' ' + f.base + '\n')
+            # --no-replace-objects alone still trusts the checkout graft.
+            f.git('--no-replace-objects', 'merge-base', '--is-ancestor', f.base, root)
+            self.assertEqual(f.end(), 25)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+        self.fixture(check)
+
+    def test_graft_cannot_confirm_unpublished_commit(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            unpublished = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: unpublished root')
+            (f.repo / '.git/info/grafts').write_text(f.base + ' ' + unpublished + '\n')
+            f.git('--no-replace-objects', 'merge-base', '--is-ancestor', unpublished, f.base)
+            self.assertEqual(f.b.confirms('ticket', 'main', '', unpublished), 18)
+            self.assertEqual(f.b.confirms('ticket', 'main', '', f.base), 0)
+        self.fixture(check)
+
+    def test_real_wrapped_shallow_fetch_keeps_forward_base_classification(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            independent = f.root / 'independent'
+            f.git('clone', '-q', '--branch', 'main', str(f.origin), str(independent))
+            for args in (('config', 'user.name', 'Fixture'), ('config', 'user.email', 'fixture@example.com'),
+                         ('commit', '--allow-empty', '-qm', 'test: independent'), ('push', '-q', 'origin', 'main')):
+                f.git('-C', str(independent), *args)
+            new = f.tip('main')
+            p, events = f.wrapped(['fetch', '--depth=1', 'origin', 'main'])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(events.read_text(), '')
+            self.assertIn(new, (f.repo / '.git/shallow').read_text())
+            truncated = subprocess.run([f.real, '-C', str(f.repo), '--no-replace-objects',
+                                        'merge-base', '--is-ancestor', f.base, new], env=f.env, timeout=10)
+            self.assertEqual(truncated.returncode, 1)
+            self.assertEqual(f.end(), 20)
+            self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [])
+        self.fixture(check)
+
+    def test_tampered_commit_graph_cannot_disguise_rewrite(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            root = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: unrelated root')
+            new = f.git('commit-tree', f.base + '^{tree}', '-p', root, '-m', 'test: rewritten tip')
+            f.git('update-ref', 'refs/heads/rewritten', new)
+            f.git('push', '-q', '--force', 'origin', new + ':refs/heads/main')
+            f.git('-c', 'commitGraph.generationVersion=1', 'commit-graph', 'write', '--reachable')
+            graph = f.repo / '.git/objects/info/commit-graph'
+            data = bytearray(graph.read_bytes())
+            self.assertEqual(data[:6], b'CGPH\x01\x01')
+            chunks = {bytes(data[8 + 12*i:12 + 12*i]): struct.unpack_from('>Q', data, 12 + 12*i)[0]
+                      for i in range(data[6])}
+            count = struct.unpack_from('>I', data, chunks[b'OIDF'] + 255*4)[0]
+            ids = [data[chunks[b'OIDL'] + i*20:chunks[b'OIDL'] + (i+1)*20].hex() for i in range(count)]
+            # CDAT stores tree hash, parent positions, then generation/time.
+            root_offset = chunks[b'CDAT'] + ids.index(root)*36
+            struct.pack_into('>I', data, root_offset + 20, ids.index(f.base))
+            for sha, generation in ((root, 2), (new, 3)):
+                offset = chunks[b'CDAT'] + ids.index(sha)*36 + 28
+                stamp = struct.unpack_from('>I', data, offset)[0] & 3
+                struct.pack_into('>I', data, offset, generation*4 + stamp)
+            data[-20:] = hashlib.sha1(data[:-20]).digest()
+            graph.chmod(0o600)
+            graph.write_bytes(data)
+            f.git('-c', 'core.commitGraph=true', 'merge-base', '--is-ancestor', f.base, new)
+            actual = subprocess.run([f.real, '-C', str(f.repo), '-c', 'core.commitGraph=false',
+                                     'merge-base', '--is-ancestor', f.base, new], env=f.env, timeout=10)
+            self.assertEqual(actual.returncode, 1)
+            # The old private transport also reads the checkout's forged graph.
+            pin = json.loads(f.state.read_text())
+            with f.b.transport_context(pin) as (command, env):
+                shared = subprocess.run([*command, '-c', 'core.commitGraph=true', 'merge-base',
+                                         '--is-ancestor', f.base, new], env=env, timeout=10)
+                self.assertEqual(shared.returncode, 0)
+            self.assertEqual(f.end(), 25)
+        self.fixture(check)
+
+    def test_stage_evidence_ignores_checkout_grafts_and_shallow_metadata(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            stage = f.commit('first stage commit')
+            head = f.commit('second stage commit')
+            (f.repo / '.git/info/grafts').write_text(head + ' ' + f.base + '\n')
+            (f.repo / '.git/shallow').write_text(head + '\n')
+            self.assertEqual(f.git('--no-replace-objects', 'rev-list', head, '--not', f.base), head)
+            self.assertEqual(f.end(), 0)
+            self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [head, stage])
+        self.fixture(check)
+
+    def test_private_history_has_independent_objects_sanitized_environment_and_cleanup(self):
+        def check(f):
+            f.git('config', 'core.commitGraph', 'true')
+            self.assertEqual(f.begin(), 0)
+            pin = json.loads(f.state.read_text())
+            injected = {key:'fixture-invalid' for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR',
+                        'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_INDEX_FILE',
+                        'GIT_SHALLOW_FILE', 'GIT_CONFIG', 'GIT_CONFIG_COUNT', 'GIT_NAMESPACE',
+                        'GIT_REPLACE_REF_BASE', 'GIT_GRAFT_FILE', 'GIT_EXEC_PATH')}
+            # Object format comes from pinned remote hashes, not local config.
+            # Repository locators and temporary-root overrides cannot redirect it.
+            with f.b.transport_context(pin, history=True) as context:
+                gitdir = Path(context[0][1].split('=', 1)[1])
+                self.assertFalse(gitdir.is_relative_to(f.repo))
+                self.assertFalse((gitdir / 'objects').is_symlink())
+                self.assertFalse((gitdir / 'objects/info/alternates').exists())
+                self.assertFalse((gitdir / 'shallow').exists())
+                self.assertEqual(gitdir.parent.stat().st_mode & 0o777, 0o700)
+                env = context[1]
+                for key in injected:
+                    if key not in ('GIT_GRAFT_FILE', 'GIT_REPLACE_REF_BASE'): self.assertNotIn(key, env)
+                self.assertEqual(Path(env['GIT_GRAFT_FILE']).read_bytes(), b'')
+                self.assertEqual(env['GIT_REPLACE_REF_BASE'], 'refs/bureau-empty-replace/')
+                self.assertEqual(f.b.history_read(context, 'config', '--bool', 'core.commitGraph').stdout, b'false\n')
+                self.assertEqual(f.b.history_read(context, 'rev-parse', '--is-shallow-repository').stdout, b'false\n')
+            self.assertFalse(gitdir.parent.exists())
+            with patch.dict(os.environ, {**injected, 'TMPDIR':str(f.repo)}):
+                with f.b.history(pin, [f.base]) as context:
+                    self.assertTrue(f.b.ancestor(context, f.base, f.base))
+            self.assertFalse(Path(context[0][1].split('=', 1)[1]).parent.exists())
+            transport = f.b.transport
+            paths = []
+            def shallow_fetch(pin, args, code, context=None):
+                result = transport(pin, args, code, context=context)
+                gitdir = Path(context[0][1].split('=', 1)[1])
+                paths.append(gitdir.parent)
+                (gitdir / 'shallow').write_text(f.base + '\n')
+                return result
+            with patch.object(f.b, 'transport', side_effect=shallow_fetch):
+                with self.assertRaises(boundary.BoundaryError) as incomplete:
+                    with f.b.history(pin, [f.base]): self.fail('Shallow history accepted')
+                self.assertEqual(incomplete.exception.code, 18)
+            self.assertTrue(paths)
+            self.assertTrue(all(not path.exists() for path in paths))
         self.fixture(check)
 
     def test_exit_code_docs_keep_forward_advances_separate_from_rewrite_holds(self):

@@ -298,11 +298,14 @@ class Boundary:
         return ref
 
     @contextmanager
-    def transport_context(self, pin):
+    def transport_context(self, pin, history=False):
         # Preserve the shell's pinned credentials and protocol settings, while
         # excluding destination rewrites, pushurl and later agent config edits.
-        # A private Git directory shares objects only; no operator config is changed.
-        with tempfile.TemporaryDirectory(prefix='bureau-transport-') as scratch:
+        # Publication needs local objects. Trusted history must never share them.
+        # Ignore stage-selected temporary roots as well as Git repository locators.
+        with tempfile.TemporaryDirectory(prefix='bureau-history-' if history else 'bureau-transport-', dir='/tmp') as scratch:
+            if history and Path(scratch).resolve().is_relative_to(self.repo):
+                raise BoundaryError(24, 'Private history location is inside checkout')
             gitdir = Path(scratch) / 'repo.git'; gitdir.mkdir()
             config = gitdir / 'config'
             entries = []
@@ -311,6 +314,8 @@ class Boundary:
                 key, _, value = row.partition('\n')
                 if key.lower().startswith(('url.', 'remote.', 'include.', 'includeif.')): continue
                 if key.lower() in ('core.worktree', 'extensions.worktreeconfig'): continue
+                if history and (key.lower().startswith('extensions.') or key.lower() in
+                                ('core.repositoryformatversion', 'core.bare', 'core.alternaterefscommand')): continue
                 entries.append((key, value))
             mode = pin.get('hooks_mode', 'off')
             overrides = {}
@@ -325,30 +330,122 @@ class Boundary:
                 if mode == 'off':
                     events = 'applypatch-msg commit-msg fsmonitor-watchman p4-changelist p4-post-changelist p4-pre-submit p4-prepare-changelist post-applypatch post-checkout post-commit post-index-change post-merge post-receive post-rewrite post-update pre-applypatch pre-auto-gc pre-commit pre-merge-commit pre-push pre-rebase pre-receive prepare-commit-msg proc-receive push-to-checkout reference-transaction sendemail-validate update'
                     overrides.update({'hook.' + event + '.enabled':'false' for event in events.split()})
+            if history:
+                # These reads must not consult any checkout accelerator or hook,
+                # even when shell publication explicitly enables operator hooks.
+                overrides.update({'core.bare':'true', 'core.commitGraph':'false', 'core.hooksPath':os.devnull,
+                                  'core.fsmonitor':'false', 'fetch.recurseSubmodules':'false',
+                                  'gc.auto':'0', 'maintenance.auto':'false'})
+                for key, _ in entries:
+                    if key.lower().startswith('hook.') and key.lower().endswith(('.command', '.event')):
+                        overrides[key.rsplit('.', 1)[0] + '.enabled'] = 'false'
+                fmt = 'sha256' if any(len(sha) == 64 for sha in pin['tips'].values() if sha) else 'sha1'
+                if fmt != 'sha1':
+                    overrides.update({'core.repositoryformatversion':'1', 'extensions.objectFormat':fmt})
             replaced = {key.lower() for key in overrides}
             write_git_config(config, [(key, value) for key, value in entries if key.lower() not in replaced] + list(overrides.items()))
-            (gitdir / 'HEAD').write_text(self.run('--no-replace-objects', 'rev-parse', 'HEAD') + '\n')
+            (gitdir / 'HEAD').write_text('ref: refs/heads/bureau-unborn\n' if history else self.run('--no-replace-objects', 'rev-parse', 'HEAD') + '\n')
             (gitdir / 'refs').mkdir()
-            if mode == 'on':
+            if mode == 'on' and not history:
                 (gitdir / 'hooks').symlink_to(pin['operator_hooks'], target_is_directory=True)
-            objects = self.run('--no-replace-objects', 'rev-parse', '--git-path', 'objects')
-            (gitdir / 'objects').symlink_to((self.repo / objects).resolve(), target_is_directory=True)
+            if history:
+                (gitdir / 'objects').mkdir()
+            else:
+                objects = self.run('--no-replace-objects', 'rev-parse', '--git-path', 'objects')
+                (gitdir / 'objects').symlink_to((self.repo / objects).resolve(), target_is_directory=True)
             env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
             # Keep fixture/operator protocol restrictions, never widen them.
             for key in ('GIT_ALLOW_PROTOCOL', 'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_TERMINAL_PROMPT'):
                 if key in os.environ: env[key] = os.environ[key]
             env.update(GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
                        GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1')
-            yield [self.git, '--git-dir=' + str(gitdir), '--work-tree=' + str(self.repo)], env
+            if history:
+                grafts = Path(scratch) / 'empty-grafts'; grafts.touch(mode=0o600)
+                env.update(GIT_GRAFT_FILE=str(grafts), GIT_REPLACE_REF_BASE='refs/bureau-empty-replace/')
+                yield [self.git, '--git-dir=' + str(gitdir), '--no-replace-objects', '-c', 'core.commitGraph=false'], env
+            else:
+                yield [self.git, '--git-dir=' + str(gitdir), '--work-tree=' + str(self.repo)], env
 
-    def transport(self, pin, args, code):
+    def transport(self, pin, args, code, context=None):
         try:
+            if context is not None:
+                command, env = context
+                p = subprocess.run([*command, *args], cwd=Path(command[1].split('=', 1)[1]).parent,
+                                   env=env, capture_output=True, text=True, timeout=25)
+                if p.returncode: raise BoundaryError(code, 'Pinned remote operation failed')
+                return p.stdout.strip()
             with self.transport_context(pin) as (command, env):
                 p = subprocess.run([*command, *args], cwd=self.repo, env=env, capture_output=True, text=True, timeout=25)
                 if p.returncode: raise BoundaryError(code, 'Pinned remote operation failed', fatal=args[0] != 'push')
                 return p.stdout.strip()
         except (OSError, subprocess.SubprocessError) as exc:
             raise BoundaryError(code, 'Pinned remote operation unavailable', fatal=args[0] != 'push') from exc
+
+    @contextmanager
+    def history(self, pin, tips):
+        # Fetch complete history from the pinned destination, with no alternates,
+        # filter or shallow metadata inherited from the agent's checkout.
+        with self.transport_context(pin, history=True) as context:
+            tips = sorted(set(tips))
+            if tips:
+                self.transport(pin, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules',
+                                     '--no-filter', '--', pin['destination'], *tips], 18, context=context)
+            gitdir = Path(context[0][1].split('=', 1)[1])
+            if (gitdir / 'shallow').exists() or (gitdir / 'objects/info/alternates').exists():
+                raise BoundaryError(18, 'Incomplete private boundary history')
+            if tips and self.history_read(context, 'rev-list', '--parents', *tips, '--').returncode:
+                raise BoundaryError(18, 'Incomplete private boundary history')
+            yield context
+
+    def history_read(self, context, *args, input=None):
+        command, env = context
+        try:
+            return subprocess.run([*command, *args], cwd=Path(command[1].split('=', 1)[1]).parent,
+                                  env=env, input=input, capture_output=True, timeout=25)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise BoundaryError(18, 'Private boundary history unavailable') from exc
+
+    def ancestor(self, context, old, new):
+        # A complete history of new cannot contain an old commit absent from
+        # this independent store. No unadvertised old-tip fetch is necessary.
+        exists = self.history_read(context, 'cat-file', '--batch-check=%(objecttype)', input=(old + '\n').encode())
+        if exists.returncode: raise BoundaryError(18, 'Remote ancestry unreadable')
+        if exists.stdout == (old + ' missing\n').encode(): return False
+        if exists.stdout != b'commit\n': raise BoundaryError(18, 'Remote ancestry unreadable')
+        result = self.history_read(context, 'merge-base', '--is-ancestor', old, new)
+        if result.returncode not in (0, 1): raise BoundaryError(18, 'Remote ancestry unreadable')
+        return result.returncode == 0
+
+    def import_stage_commits(self, context, *tips):
+        # Unpublished commits cannot be fetched from the remote. Copy only raw,
+        # hash-checked commit bytes for optional evidence, never checkout walks,
+        # packs, graphs, grafts, shallow boundaries or alternate object stores.
+        pending, seen = list(tips), set()
+        while pending:
+            sha = pending.pop()
+            if sha in seen: continue
+            seen.add(sha)
+            if self.history_read(context, 'cat-file', '-e', sha + '^{commit}').returncode == 0: continue
+            command = [self.git, '-C', str(self.repo), '--no-replace-objects', '-c', 'core.commitGraph=false',
+                       '-c', 'core.fsmonitor=false', 'cat-file', 'commit', sha]
+            try:
+                raw = subprocess.run(command, env=context[1], capture_output=True, timeout=25)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise BoundaryError(18, 'Stage commit unavailable') from exc
+            if raw.returncode: raise BoundaryError(18, 'Stage commit unavailable')
+            data = raw.stdout
+            digest = hashlib.new('sha1' if len(sha) == 40 else 'sha256',
+                                 b'commit ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+            if digest != sha: raise BoundaryError(18, 'Stage commit identity mismatch')
+            stored = self.history_read(context, 'hash-object', '-t', 'commit', '-w', '--stdin', input=data)
+            if stored.returncode or stored.stdout.decode().strip() != sha:
+                raise BoundaryError(18, 'Stage commit import failed')
+            for line in data.split(b'\n\n', 1)[0].splitlines():
+                if line.startswith(b'parent '):
+                    if not re.fullmatch(rb'parent (?:[0-9a-f]{40}|[0-9a-f]{64})', line):
+                        raise BoundaryError(18, 'Invalid stage parent')
+                    parent = line[7:].decode('ascii')
+                    pending.append(parent)
 
     def tips(self, pin, allow_missing=False):
         refs = sorted(set(pin['protected'] + ([pin['ticket']] if pin['ticket'] else [])))
@@ -417,9 +514,11 @@ class Boundary:
         # Only Bureau's credentialed reads from the pinned destination supply
         # remote provenance. Object presence and agent-controlled refs do not.
         bases = sorted({tips[ref] for ref in pin['protected'] if tips[ref]})
-        for sha in bases:
-            self.transport(pin, ['fetch', '--no-tags', '--no-write-fetch-head', '--', pin['destination'], sha], 18)
-        return self.run('--no-replace-objects', 'rev-list', head, '--not', start, *bases, code=18).splitlines()
+        with self.history(pin, bases) as context:
+            self.import_stage_commits(context, start, head)
+            result = self.history_read(context, 'rev-list', head, '--not', start, *bases)
+            if result.returncode: raise BoundaryError(18, 'Stage history unreadable')
+            return result.stdout.decode().splitlines()
 
     def compare(self, pin, before, after, stage):
         changes = [ref for ref in before if before[ref] != after[ref]]
@@ -433,12 +532,9 @@ class Boundary:
             self.event(pin, 'remote_changed', ref, old, new, stage)
             if ref == pin['ticket'] or not new:
                 hold = True; continue
-            self.transport(pin, ['fetch', '--no-tags', '--no-write-fetch-head', '--', pin['destination'], new], 18)
             if old:
-                ancestry = subprocess.run([self.git, '-C', str(self.repo), '--no-replace-objects', 'merge-base', '--is-ancestor', old, new],
-                                          capture_output=True, timeout=25)
-                if ancestry.returncode not in (0, 1): raise BoundaryError(18, 'Remote ancestry unreadable')
-                if ancestry.returncode == 1: hold = True
+                with self.history(pin, [new]) as context:
+                    if not self.ancestor(context, old, new): hold = True
         pin['blocked'] = 25 if hold or pin.get('blocked') == 25 else 20
         atomic(self.state, pin)
         return pin['blocked']
@@ -503,10 +599,8 @@ class Boundary:
         if rc: return rc
         remote = current[pin['ticket']]
         if not remote: return 18
-        ancestry = subprocess.run([self.git, '-C', str(self.repo), '--no-replace-objects', 'merge-base', '--is-ancestor', sha, remote],
-                                  capture_output=True, timeout=25)
-        if ancestry.returncode not in (0, 1): raise BoundaryError(18, 'Published ancestry unreadable')
-        return 0 if ancestry.returncode == 0 else 18
+        with self.history(pin, [remote]) as context:
+            return 0 if self.ancestor(context, sha, remote) else 18
 
     def publish(self, branch, base, target, sha, lease):
         pin = self.pin(branch, base, target)
