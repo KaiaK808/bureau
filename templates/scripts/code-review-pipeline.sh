@@ -295,7 +295,7 @@ if [[ "$PR_BASE_REF" == -* ]] || ! git check-ref-format "refs/heads/$PR_BASE_REF
   echo "  ERROR: PR base is not a safe branch ref."
   exit 18
 fi
-REVIEW_HEAD=$(printf '%s' "$PR_REFS" | jq -er '.headRefOid | strings | select(test("^[0-9a-f]{40,64}$"))') || exit 18
+REVIEW_HEAD=$(printf '%s' "$PR_REFS" | jq -er '.headRefOid | strings | select(test("^([0-9a-f]{40}|[0-9a-f]{64})\\z"))') || exit 18
 # GitHub exposes fork commits through the base repository's pull refs. Fetch
 # the advertised object itself, retaining it as a PR ref for worker reset guards.
 git fetch --no-tags origin \
@@ -444,8 +444,8 @@ if [ "$_secrets_rc" = 0 ] && jq -se --arg base "$REVIEW_BASE" --arg head "$REVIE
   and (.findings | type == "array" and length <= 20 and all(.[];
     (keys == ["file","line","locator","rule_id","value"]) and (.file | type == "string")
     and (.locator | type == "object" and keys == ["blob","path_sha256"]
-      and (.blob | test("^([0-9a-f]{40}|[0-9a-f]{64})$")) and (.path_sha256 | test("^[0-9a-f]{16}$")))
-    and (.line | count and . > 0) and (.rule_id | test("^[a-z0-9-]+$")) and .value == "[REDACTED]"))
+      and (.blob | test("^([0-9a-f]{40}|[0-9a-f]{64})\\z")) and (.path_sha256 | test("^[0-9a-f]{16}\\z")))
+    and (.line | count and . > 0) and (.rule_id | test("^[a-z0-9-]+\\z")) and .value == "[REDACTED]"))
   and .findings_count == ((.findings | length) + .findings_omitted)
   and ((.status == "measured" and .reason == null and .blocking == (.findings_count > 0))
     or (.status == "not_measured" and .blocking == true and .findings_count == 0
