@@ -1293,6 +1293,102 @@ bureau_agent_boundary_begin implement "$2"
             self.assertEqual(self.boundary_cli(f, 'status').returncode, 0)
         self.fixture(check)
 
+    def test_original_writer_snapshots_replay_without_pr_fields(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            pin = json.loads(f.state.read_text())
+            # Captured by running begin/end from a temporary git show e89e8a6 copy.
+            # Parameterize only identity/OIDs; shallow checkouts need no old Git objects.
+            raw = (
+                '{"repository": "{repository}", "before": {"refs/heads/main": "{base}", "refs/heads/ticket": "{base}"}, "head": "{base}", "stage": "implement"}',
+                '{"repository": "{repository}", "before": {"refs/heads/main": "{base}", "refs/heads/ticket": "{base}"}, "head": "{base}", "stage": "implement", "end_head": "{base}", "base_tips": {"refs/heads/main": "{base}"}, "stage_commits": null}',
+            )
+            begun, completed = [json.loads(item.replace('{repository}', pin['repository']).replace('{base}', f.base))
+                                for item in raw]
+            self.assertNotIn('pr', pin)
+            self.assertEqual(set(begun), {'repository', 'before', 'head', 'stage'})
+            self.assertEqual(set(completed), set(begun) | {'end_head', 'base_tips', 'stage_commits'})
+            for saved in (begun, completed):
+                with self.subTest(completed='end_head' in saved):
+                    boundary.atomic(f.state, pin)
+                    boundary.atomic(f.snapshot, saved)
+                    result = self.boundary_cli(f, 'end')
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    normalized = json.loads(f.snapshot.read_text())
+                    self.assertIsNone(normalized['pr'])
+                    self.assertIsNone(normalized['end_pr'])
+                    self.assertEqual(self.boundary_cli(f, 'end').returncode, 0)
+                    # The exception cannot erase a known PR or admit partial/extra fields.
+                    for damaged, pinned in ((dict(saved), {**pin, 'pr':7}),
+                                            ({**saved, 'unexpected':None}, pin),
+                                            ({**begun, 'end_head':f.base}, pin)):
+                        with self.assertRaises(boundary.BoundaryError) as failed:
+                            f.b.valid_snapshot(damaged, pinned)
+                        self.assertEqual(failed.exception.code, 18)
+        self.fixture(check)
+
+    def test_saved_ref_controls_and_surrogates_latch_remote_read_failure(self):
+        def check(f):
+            pull = dict(number=7, state='OPEN', headRefOid=f.base, headRefName='ticket',
+                        baseRefName='main', mergeCommit=None)
+            with patch.object(f.b, 'github', side_effect=lambda *args:
+                              'test/repo' if args[:2] == ('repo', 'view') else json.dumps(pull)):
+                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'implement', '7'), 0)
+            pin = json.loads(f.state.read_text())
+            saved = json.loads(f.snapshot.read_text())
+            for bad in ('bad\0ref', 'bad\nref', 'bad\x7fref', 'bad\ud800ref', 'bad\udfffref'):
+                with patch.object(boundary.subprocess, 'run') as run:
+                    with self.assertRaises(boundary.BoundaryError) as failed:
+                        f.b.valid_ref('refs/heads/' + bad, 18)
+                    self.assertEqual(failed.exception.code, 18)
+                    run.assert_not_called()
+                for field in ('headRefName', 'baseRefName', 'end_headRefName', 'end_baseRefName', 'pr_target'):
+                    with self.subTest(ref=repr(bad), field=field):
+                        damaged_pin, damaged = dict(pin), dict(saved)
+                        if field == 'pr_target': damaged_pin[field] = bad
+                        else:
+                            key = 'end_pr' if field.startswith('end_') else 'pr'
+                            damaged[key] = {**pull, field.removeprefix('end_'):bad}
+                        boundary.atomic(f.state, damaged_pin)
+                        boundary.atomic(f.snapshot, damaged)
+                        result = self.boundary_cli(f, 'end')
+                        self.assertEqual(result.returncode, 18, result.stderr)
+                        self.assertEqual(json.loads(f.state.read_text())['blocked'], 18)
+            for error in (ValueError('embedded null byte'), UnicodeEncodeError('utf-8', '\ud800', 0, 1, 'fixture')):
+                for code in (18, 24):
+                    with patch.object(boundary.subprocess, 'run', side_effect=error):
+                        with self.assertRaises(boundary.BoundaryError) as failed:
+                            f.b.run('check-ref-format', 'refs/heads/ticket', code=code)
+                        self.assertEqual(failed.exception.code, code)
+        self.fixture(check)
+
+    def test_wrapper_invalid_ref_denials_are_all_journaled(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            pin = json.loads(f.state.read_text())
+            saved = json.loads(f.snapshot.read_text())
+            journal = f.state.with_suffix('.events.jsonl')
+            for index, target in enumerate(('bad..ref', '.hidden', 'bad//ref', 'bad.lock', 'bad/', '-bad', 'ticket')):
+                with self.subTest(target=target):
+                    boundary.atomic(f.state, pin)
+                    boundary.atomic(f.snapshot, saved)
+                    journal.unlink(missing_ok=True)
+                    result, events = f.wrapped(['push', 'origin', 'HEAD:refs/heads/' + target], 'deny-' + str(index))
+                    self.assertEqual(result.returncode, 25, result.stderr)
+                    records = [json.loads(line) for line in events.read_text().splitlines()]
+                    self.assertEqual(len(records), 1)
+                    expected = 'refs/heads/ticket' if target == 'ticket' else None
+                    self.assertEqual(records[0]['target_ref'], expected)
+                    outcome = self.boundary_cli(f, 'end')
+                    self.assertEqual(outcome.returncode, 25, outcome.stderr)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+                    entries = [json.loads(line) for line in journal.read_text().splitlines()]
+                    self.assertEqual([entry['operation'] for entry in entries],
+                                     ['command_denied', 'push', 'denied_snapshot'])
+                    self.assertEqual([entry['target_ref'] for entry in entries], [expected, expected, None])
+                    self.assertEqual(f.tip('ticket'), f.base)
+        self.fixture(check)
+
     def test_persisted_snapshot_fields_cannot_skip_remote_comparison(self):
         def check(f):
             self.assertEqual(f.begin(), 0)

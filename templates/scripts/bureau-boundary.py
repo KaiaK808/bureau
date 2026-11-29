@@ -194,8 +194,15 @@ def git_wrapper(real, events, identity, args):
     def deny():
         # Never record arbitrary arguments or destinations: they can contain credentials.
         targets = [part.split(':')[-1] for part in rest if re.fullmatch(r'\+?(?:[^\s:]*:)?refs/heads/[A-Za-z0-9_./-]+', part)]
+        target = targets[-1] if targets and not targets[-1].startswith('refs/heads/-') else None
+        if target is not None:
+            try:
+                checked = subprocess.run([real, 'check-ref-format', target], capture_output=True, timeout=25)
+                if checked.returncode: target = None
+            except (OSError, subprocess.SubprocessError, ValueError, UnicodeError):
+                target = None
         append(events, dict(type='agent_publication_denied', operation=operation if re.fullmatch(r'[a-z][a-z-]{0,40}', operation) else 'unknown',
-                            target_ref=targets[-1] if targets else None, **identity))
+                            target_ref=target, **identity))
         print('Bureau denied agent Git publication or unsupported command; human reconciliation required (25).', file=sys.stderr)
         return 25
     if operation not in COMMANDS | INTERNAL_COMMANDS: return deny()
@@ -333,13 +340,13 @@ class Boundary:
     def run(self, *args, code=24):
         try:
             p = subprocess.run([self.git, '-C', str(self.repo), *args], capture_output=True, text=True, timeout=25)
-        except (OSError, subprocess.SubprocessError) as exc:
+        except (OSError, subprocess.SubprocessError, ValueError, UnicodeError) as exc:
             raise BoundaryError(code, 'Boundary Git operation unavailable') from exc
         if p.returncode: raise BoundaryError(code, 'Boundary Git operation failed')
         return p.stdout.strip()
 
     def valid_ref(self, value, code):
-        require(type(value) is str and value.startswith('refs/heads/'), code)
+        require(text(value) and value.startswith('refs/heads/'), code)
         try: self.ref(value[len('refs/heads/'):])
         except BoundaryError as exc: raise BoundaryError(code, 'Invalid persisted boundary ref') from exc
 
@@ -416,6 +423,12 @@ class Boundary:
 
     def valid_snapshot(self, saved, pin):
         fields = {'repository', 'before', 'pr', 'head', 'stage'}
+        legacy = fields - {'pr'}
+        completion = {'end_head', 'base_tips', 'stage_commits'}
+        # The original writer omitted both PR fields for these two shapes only.
+        if type(saved) is dict and 'pr' not in pin and set(saved) in (legacy, legacy | completion):
+            saved['pr'] = None
+            if 'end_head' in saved: saved['end_pr'] = None
         require(type(saved) is dict and fields <= set(saved) and
                 set(saved) <= fields | {'end_pr', 'end_head', 'base_tips', 'stage_commits'}, 18)
         require(type(saved['repository']) is str and saved['repository'] == pin['repository'], 24)
@@ -431,7 +444,6 @@ class Boundary:
         if 'end_pr' in saved:
             if 'pr' in pin: self.valid_pull(saved['end_pr'], pin['pr'])
             else: require(saved['end_pr'] is None, 18)
-        completion = {'end_head', 'base_tips', 'stage_commits'}
         require(not (set(saved) & completion) or completion <= set(saved), 18)
         if 'end_head' in saved:
             require('end_pr' in saved and sha(saved['end_head']), 18)
