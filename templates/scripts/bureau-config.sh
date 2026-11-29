@@ -1976,20 +1976,20 @@ post_implementation_hold() {
   esac
   local issue="$1" branch="$2" body="$3" key="${4:-${BUREAU_STAGE_ATTEMPT_ID:-${BUREAU_RUN_ID:-}}}" record prepared parts notice
   if [ "${BUREAU_DRY_RUN:-0}" = 1 ]; then echo "[DRY_RUN] publish implementation hold for $issue" >&2; { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }; fi
-  body=$(bureau_comment_projection "$body" && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+  body=$(bureau_comment_projection "$body" && printf x) || { echo 'Implementation hold: comment projection failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   body=${body%x}
-  parts=$(printf '%s' "$body" | bureau_redact --parts && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+  parts=$(printf '%s' "$body" | bureau_redact --parts && printf x) || { echo 'Implementation hold: redaction failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   parts=${parts%x}
   parts=${parts#*$'\n'}
   notice=${parts%%$'\n'*}
   body=${parts#*$'\n'}
-  record="$(bureau_common_dir)/bureau/implementation-holds/$issue.json" || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+  record="$(bureau_common_dir)/bureau/implementation-holds/$issue.json" || { echo 'Implementation hold: record location unavailable (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   prepared=$(printf '%s' "$body" | python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-hold-context.py" reserve \
-    --record "$record" --branch "$branch" --key "$key" --notice "$notice" --max-bytes "${BUREAU_COMMENT_MAX_BYTES:-60000}" && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+    --record "$record" --branch "$branch" --key "$key" --notice "$notice" --max-bytes "${BUREAU_COMMENT_MAX_BYTES:-60000}" && printf x) || { echo 'Implementation hold: reservation failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   prepared=${prepared%x}
-  _bureau_post_comment "$issue" "$prepared" || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+  _bureau_post_comment "$issue" "$prepared" || { echo 'Implementation hold: publication failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   if [ "${BUREAU_DRY_RUN:-0}" != 1 ]; then
-    python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-hold-context.py" posted --record "$record" || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+    python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-hold-context.py" posted --record "$record" || { echo 'Implementation hold: publication record update failed (exit 24).' >&2; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   fi
   printf '%s' "$prepared"
   local _bpub_rc=$?

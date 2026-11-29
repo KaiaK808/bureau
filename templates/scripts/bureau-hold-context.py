@@ -91,12 +91,14 @@ def main():
     try:
         record = read_record(args.record)
         if args.mode == 'reserve':
+            # Drain retries too: returning the saved hold without reading stdin
+            # can give the shell body writer SIGPIPE and fail its pipefail gate.
+            body = sys.stdin.read()
             if not args.branch or not args.key: raise ValueError('hold publication needs branch and attempt identity')
             if record.get('key') != args.key or record.get('branch') != args.branch:
                 hold_id = uuid.uuid4().hex
                 prefix = (f'<!-- bureau-implement-hold: id={hold_id} branch={args.branch.encode().hex()} -->\n'
                           f'Answer: {hold_id}\n{INSTRUCTIONS}\n\n')
-                body = sys.stdin.read()
                 # Reserve metadata and operator instructions before fitting public prose.
                 # The scanner passes its notice separately. Body text never
                 # acquires reserved space by imitating a publication notice.

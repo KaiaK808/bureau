@@ -945,6 +945,54 @@ printf '%s' "${expected%x}"
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(records[0]['stdin'])['variables']['body'], result.stdout)
 
+    def test_hold_retry_drains_large_body_and_republishes_saved_envelope(self):
+        # Exceed pipe capacity decisively, rather than depending on the forged
+        # notice test's two nearby widths and reuse of its saved attempt record.
+        text = 'Changed retry body.\n' + 'ordinary body\n' * 80000
+        code = '''first=$(post_implementation_hold "$ISSUE" "$BRANCH" 'Body head must survive.' attempt && printf x)
+second=$(post_implementation_hold "$ISSUE" "$BRANCH" "$body" attempt && printf x)
+[ "$first" = "$second" ]
+printf '%s' "${second%x}"
+'''
+        result, records = self.shell(code, text)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(records), 2)
+        bodies = [json.loads(record['stdin'])['variables']['body'] for record in records]
+        self.assertEqual(bodies, [result.stdout, result.stdout])
+        self.assertIn('Body head must survive.', result.stdout)
+        self.assertNotIn('Changed retry body.', result.stdout)
+        self.assertLessEqual(len(result.stdout.encode()), 60000)
+        saved = json.loads(next((self.root/'bureau/implementation-holds').glob('*.json')).read_text())
+        self.assertEqual(saved['body'], result.stdout)
+        self.assertFalse(saved['pending'])
+
+    def test_hold_failures_explain_each_step_and_restore_trace_state(self):
+        cases = (
+            ('bureau_comment_projection() { return 1; }', 'comment projection failed', 0),
+            ('bureau_redact() { return 1; }', 'redaction failed', 0),
+            ('bureau_common_dir() { return 1; }', 'record location unavailable', 0),
+            ('python3() { case " $* " in *" reserve "*) return 1 ;; esac; command python3 "$@"; }',
+             'reservation failed', 0),
+            ('_bureau_post_comment() { return 1; }', 'publication failed', 0),
+            ('python3() { case " $* " in *" posted "*) return 1 ;; esac; command python3 "$@"; }',
+             'publication record update failed', 1),
+        )
+        for setup, reason, count in cases:
+            for trace in (False, True):
+                with self.subTest(reason=reason, trace=trace):
+                    code = setup + '''
+set +e
+post_implementation_hold "$ISSUE" "$BRANCH" "$body" attempt
+rc=$?
+case $- in *x*) printf trace-on ;; *) printf trace-off ;; esac
+exit "$rc"
+'''
+                    result, records = self.shell(code, 'Clean body.', trace=trace)
+                    self.assertEqual(result.returncode, 24, result.stderr)
+                    self.assertIn('Implementation hold: ' + reason + ' (exit 24).', result.stderr)
+                    self.assertEqual(result.stdout, 'trace-on' if trace else 'trace-off')
+                    self.assertEqual(len(records), count)
+
     def test_body_only_notice_imitation_gets_no_special_treatment(self):
         imitation = 'Bureau redacted 1 value(s) before publishing (rules: github-token).'
         text = 'Unchanged head.\n' + imitation + '\n\n'
