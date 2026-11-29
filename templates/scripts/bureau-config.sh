@@ -1031,7 +1031,11 @@ bureau_boundary_branch() {
   local base="$1" target="$2" branch
   branch="${BRANCH:-${FEATURE_BRANCH:-${_BUREAU_BOUNDARY_BRANCH:-}}}"
   if [ -z "$branch" ]; then
-    branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
+    branch=$(git symbolic-ref --quiet HEAD 2>/dev/null) || branch=""
+    case "$branch" in
+      refs/heads/*) branch="${branch#refs/heads/}" ;;
+      *) branch="" ;;
+    esac
     case "$branch" in "$base"|"$target") branch="" ;; esac
   fi
   printf '%s\n' "$branch"

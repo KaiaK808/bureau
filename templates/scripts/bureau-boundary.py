@@ -37,6 +37,15 @@ class BoundaryError(Exception):
         super().__init__(message)
 
 
+def decode_json(raw):
+    # Hostile JSON can exhaust decoder recursion or memory, not just syntax.
+    # Keep every decode on the same exit/latch protocol without exposing input.
+    try:
+        return json.loads(raw)
+    except Exception as exc:
+        raise BoundaryError(18, 'Invalid boundary JSON response or snapshot') from exc
+
+
 def parse_git(args):
     """Consume supported globals exactly; ambiguity is a denial, never a guess."""
     i = 0
@@ -301,7 +310,12 @@ class Boundary:
         return p.stdout.strip()
 
     def block(self, code):
-        pin = json.loads(self.state.read_text()) if self.state.exists() else {}
+        try:
+            pin = decode_json(self.state.read_text()) if self.state.exists() else {}
+        except BoundaryError:
+            # An unreadable pin must not prevent persisting the failure latch.
+            pin = {}
+        if not isinstance(pin, dict): pin = {}
         # This tombstone also latches failures before the first pin is saved.
         if pin.get('blocked') != 25: pin['blocked'] = code
         atomic(self.state, pin)
@@ -489,7 +503,7 @@ class Boundary:
         ticket = self.ref(branch) if branch else None
         if ticket in protected: raise BoundaryError(24, 'Ticket branch is a protected base')
         if self.state.exists():
-            pin = json.loads(self.state.read_text())
+            pin = decode_json(self.state.read_text())
             if pin.get('blocked'): raise BoundaryError(pin['blocked'], 'Publication boundary is held; prepare a fresh stage')
             if pin['repository'] != identity: raise BoundaryError(24, 'Pinned repository changed')
             if pin['ticket'] and ticket and pin['ticket'] != ticket: raise BoundaryError(24, 'Pinned ticket branch changed')
@@ -515,7 +529,7 @@ class Boundary:
         if '://' not in destination and ':' not in destination:
             destination = str((self.repo / destination).resolve())
         pin = dict(repository=identity, destination=destination, ticket=ticket, protected=protected, blocked=0)
-        config = json.loads(Path(self.config).read_text()) if self.config else {}
+        config = decode_json(Path(self.config).read_text()) if self.config else {}
         hooks = (config.get('repo') or {}).get('remote_git_runs_hooks')
         pin['hooks_mode'] = 'on' if hooks is True else 'operator' if hooks == 'operator' else 'off'
         common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
@@ -575,7 +589,7 @@ class Boundary:
     def pr_snapshot(self, pin):
         if not pin.get('pr'): return None
         try:
-            value = json.loads(self.github('pr', 'view', str(pin['pr']), '--repo', pin['github_repository'],
+            value = decode_json(self.github('pr', 'view', str(pin['pr']), '--repo', pin['github_repository'],
                                           '--json', 'number,state,headRefOid,headRefName,baseRefName,mergeCommit'))
             if (type(value['number']) is not int or value['number'] != pin['pr'] or
                     value['state'] not in ('OPEN', 'CLOSED', 'MERGED') or not SHA.fullmatch(value['headRefOid']) or
@@ -636,16 +650,19 @@ class Boundary:
         return 0
 
     def end(self, snapshot, attempts):
-        pin = json.loads(self.state.read_text())
-        saved = json.loads(Path(snapshot).read_text())
+        pin = decode_json(self.state.read_text())
+        saved = decode_json(Path(snapshot).read_text())
         if saved['repository'] != self.identity(): raise BoundaryError(24, 'Repository identity changed during agent pass')
         denied = Path(attempts).exists() and Path(attempts).stat().st_size > 0
         # Latch the hold before remote I/O: a failed read must never clear it.
         if denied:
             pin['blocked'] = 25; atomic(self.state, pin)
             raw = Path(attempts).read_text()
-            try: attempts_record = json.loads(raw)['attempts']
-            except (ValueError, KeyError): attempts_record = [json.loads(line) for line in raw.splitlines()]
+            try: attempts_record = decode_json(raw)['attempts']
+            except BoundaryError as exc:
+                if not isinstance(exc.__cause__, json.JSONDecodeError): raise
+                attempts_record = [decode_json(line) for line in raw.splitlines()]
+            except KeyError: attempts_record = [decode_json(line) for line in raw.splitlines()]
             for attempt in attempts_record:
                 self.event(pin, 'command_denied', attempt.get('target_ref'),
                            saved['before'].get(attempt.get('target_ref')), None, saved['stage'])
@@ -728,7 +745,7 @@ def execute(args):
     if args.action == 'end': return b.end(args.snapshot, args.attempts)
     if args.action == 'confirm': return b.confirms(args.branch, args.base, args.target, args.sha)
     if args.action == 'publish': return b.publish(args.branch, args.base, args.target, args.sha, args.lease)
-    return json.loads(Path(args.state).read_text()).get('blocked', 0) if Path(args.state).exists() else 0
+    return decode_json(Path(args.state).read_text()).get('blocked', 0) if Path(args.state).exists() else 0
 
 
 def main():
@@ -752,11 +769,11 @@ def main():
     except BoundaryError as exc:
         try:
             if exc.fatal: Boundary(args.repo, args.state, args.config, args.operation_base).block(exc.code)
-        except (OSError, ValueError, KeyError, BoundaryError): pass
+        except Exception: pass
         print(str(exc) + ' (' + str(exc.code) + ')', file=sys.stderr); return exc.code
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+    except Exception:
         try: Boundary(args.repo, args.state, args.config, args.operation_base).block(24)
-        except (OSError, ValueError, KeyError, BoundaryError): pass
+        except Exception: pass
         print('Publication boundary unavailable; no publication authorised (24)', file=sys.stderr); return 24
 
 

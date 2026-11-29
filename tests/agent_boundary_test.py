@@ -980,10 +980,17 @@ class BoundaryTests(unittest.TestCase):
                 self.fixture(check)
 
     def test_shell_branch_fallback_discovers_pr_and_holds_accepted_merge(self):
+        self.check_shell_branch_fallback_discovers_pr_and_holds_accepted_merge()
+
+    def test_shell_branch_tag_collision_discovers_pr_and_holds_accepted_merge(self):
+        self.check_shell_branch_fallback_discovers_pr_and_holds_accepted_merge(tag_collision=True)
+
+    def check_shell_branch_fallback_discovers_pr_and_holds_accepted_merge(self, tag_collision=False):
         def check(f):
             config = f.repo / '.bureau.json'; config.write_text('{}')
             head = f.commit('accepted merge')
             f.git('push', '-q', 'origin', 'ticket')
+            if tag_collision: f.git('tag', 'ticket')
             pull = dict(number=7, state='OPEN', headRefOid=head, headRefName='ticket',
                         baseRefName='main', mergeCommit=None)
             response = f.root / 'pull.json'; response.write_text(json.dumps(pull))
@@ -995,8 +1002,7 @@ class BoundaryTests(unittest.TestCase):
                 'response = pathlib.Path(os.environ["FIXTURE_PULL"])\n'
                 'pull = json.loads(response.read_text())\n'
                 'if args[:2] == ["pr", "list"]:\n'
-                '    assert args[args.index("--head") + 1] == "ticket"\n'
-                '    print(pull["number"])\n'
+                '    if args[args.index("--head") + 1] == "ticket": print(pull["number"])\n'
                 'elif args[:2] == ["repo", "view"]: print("test/repo")\n'
                 'elif args[:2] == ["pr", "view"]: print(json.dumps(pull))\n'
                 'elif args[:2] == ["pr", "merge"]:\n'
@@ -1022,12 +1028,52 @@ bureau_agent_boundary_end "$2" "$3"
                                     capture_output=True, text=True, timeout=25)
             self.assertEqual(result.returncode, 25, result.stderr)
             self.assertEqual(json.loads(f.snapshot.read_text())['pr'], pull)
+            pins = list((f.repo / '.git/bureau/agent-boundaries').glob('*.json'))
+            self.assertEqual(len(pins), 1)
+            pin = json.loads(pins[0].read_text())
+            self.assertEqual(pin['ticket'], 'refs/heads/ticket')
+            self.assertEqual(pin['blocked'], 25)
             self.assertEqual(f.tip('main'), head)
             calls = [json.loads(line) for line in reads.read_text().splitlines()]
             self.assertEqual(calls[0][:4], ['pr', 'list', '--head', 'ticket'])
             events = list((f.repo / '.git/bureau/agent-boundaries').glob('*.events.jsonl'))
             rows = [json.loads(line) for path in events for line in path.read_text().splitlines()]
             self.assertTrue(any(row['operation'] == 'unexpected_pr_change' for row in rows))
+        self.fixture(check)
+
+    def test_shell_branch_tag_collision_cannot_prepare_protected_base(self):
+        for branch, target in (('main', ''), ('ticket', 'ticket')):
+            with self.subTest(branch=branch, target=target):
+                def check(f):
+                    config = f.repo / '.bureau.json'; config.write_text('{}')
+                    f.git('checkout', '-q', branch)
+                    f.git('tag', branch)
+                    script = '''set -euo pipefail
+source "$1"
+unset BRANCH FEATURE_BRANCH _BUREAU_BOUNDARY_BRANCH PR_NUMBER QA_PR OPEN_PR_AT_START
+unset BUREAU_BOUNDARY_BASE_REF QA_BASE_REF
+PR_BASE_REF="$3"
+bureau_open_pr_number() { return 0; }
+bureau_agent_boundary_begin implement "$2"
+'''
+                    result = subprocess.run(['/bin/bash', '-c', script, 'fixture', str(SCRIPTS / 'bureau-config.sh'),
+                                             str(f.snapshot), target], cwd=f.repo,
+                                            env={**f.env, 'BUREAU_CONFIG':str(config)},
+                                            capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 24, result.stderr)
+                    self.assertFalse(f.snapshot.exists())
+                self.fixture(check)
+
+    def test_shell_branch_fallback_refuses_symbolic_head_outside_heads(self):
+        def check(f):
+            f.git('tag', 'ticket')
+            f.git('symbolic-ref', 'HEAD', 'refs/tags/ticket')
+            script = 'unset BRANCH FEATURE_BRANCH _BUREAU_BOUNDARY_BRANCH\n' + self.function(
+                'bureau-config.sh', 'bureau_boundary_branch') + '\nbureau_boundary_branch main ""\n'
+            result = subprocess.run(['/bin/bash', '-c', script], cwd=f.repo, env=f.env,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), '')
         self.fixture(check)
 
     def test_shell_branch_resolution_is_shared_and_runs_once_before_lookup(self):
@@ -1094,6 +1140,75 @@ bureau_agent_boundary_begin implement "$2"
                             self.assertEqual(json.loads(f.state.read_text())['blocked'], 18)
                             self.assertEqual(f.snapshot.exists(), action == 'end')
                         self.fixture(check)
+
+    def test_cli_nested_json_exits_and_latches_github_failure(self):
+        nested = '[' * 1100 + 'null' + ']' * 1100
+        for action in ('begin', 'end'):
+            with self.subTest(action=action):
+                def check(f):
+                    pull = dict(number=7, state='OPEN', headRefOid=f.base, headRefName='ticket',
+                                baseRefName='main', mergeCommit=None)
+                    with patch.object(f.b, 'github', side_effect=lambda *args:
+                                      'test/repo' if args[:2] == ('repo', 'view') else json.dumps(pull)):
+                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'implement', '7'), 0)
+                    if action == 'begin': f.snapshot.unlink()
+                    payload = json.dumps(pull).replace('"mergeCommit": null', '"mergeCommit": ' + nested)
+                    response = f.root / 'response.json'; response.write_text(payload)
+                    binaries = f.root / 'bin'; binaries.mkdir()
+                    fake = binaries / 'gh'
+                    # Emit raw hostile JSON so the boundary, not this fake, decodes it.
+                    fake.write_text('#!' + sys.executable + '\nfrom pathlib import Path\nprint(Path(' +
+                                    repr(str(response)) + ').read_text())\n')
+                    fake.chmod(0o755)
+                    command = [sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-boundary.py')]
+                    environment = {**f.env, 'PATH':str(binaries) + os.pathsep + f.env['PATH']}
+                    result = subprocess.run([*command, action, '--repo', str(f.repo), '--state', str(f.state),
+                                             '--branch', 'ticket', '--snapshot', str(f.snapshot),
+                                             '--attempts', str(f.attempts)], env=environment,
+                                            capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, 18, result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 18)
+                    status = subprocess.run([*command, 'status', '--repo', str(f.repo), '--state', str(f.state)],
+                                            env=environment, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(status.returncode, 18, status.stderr)
+                self.fixture(check)
+
+    def test_json_decoder_exceptions_exit_and_latch_for_all_inputs(self):
+        loads = json.loads
+        hostile = '{"fixture_decoder_failure":true}'
+        for error in (RecursionError, MemoryError, ValueError, RuntimeError):
+            for source in ('pin', 'end_state', 'status', 'snapshot', 'config', 'remote_begin', 'remote_end',
+                           'attempts', 'attempts_jsonl'):
+                with self.subTest(error=error.__name__, source=source):
+                    def check(f):
+                        pull = dict(number=7, state='OPEN', headRefOid=f.base, headRefName='ticket',
+                                    baseRefName='main', mergeCommit=None)
+                        with patch.object(f.b, 'github', side_effect=lambda *args:
+                                          'test/repo' if args[:2] == ('repo', 'view') else json.dumps(pull)):
+                            self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'implement', '7'), 0)
+                        action = 'begin' if source in ('pin', 'config', 'remote_begin') else 'end'
+                        if source == 'status': action = 'status'
+                        argv = ['bureau-boundary.py', action, '--repo', str(f.repo), '--state', str(f.state),
+                                '--branch', 'ticket', '--snapshot', str(f.snapshot), '--attempts', str(f.attempts)]
+                        if source in ('pin', 'end_state', 'status'): f.state.write_text(hostile)
+                        if source == 'snapshot': f.snapshot.write_text(hostile)
+                        if source == 'config':
+                            f.state.unlink()
+                            config = f.root / 'config.json'; config.write_text(hostile)
+                            argv += ['--config', str(config)]
+                        if source == 'attempts': f.attempts.write_text(hostile)
+                        if source == 'attempts_jsonl':
+                            f.attempts.write_text('{"operation":"gh"}\n' + hostile + '\n')
+                        def decode(raw):
+                            if raw == hostile: raise error('fixture decoder failure')
+                            return loads(raw)
+                        with patch.object(sys, 'argv', argv), patch.object(boundary.json, 'loads', side_effect=decode), \
+                                patch.object(boundary.Boundary, 'github', return_value=hostile), patch.object(sys, 'stderr'):
+                            self.assertEqual(boundary.main(), 18)
+                        expected_latch = 25 if source.startswith('attempts') else 18
+                        self.assertEqual(loads(f.state.read_text())['blocked'], expected_latch)
+                    self.fixture(check)
 
     def test_pr_read_failure_and_preexisting_merge_refuse_agent_preparation(self):
         for response in ('unavailable', '{}', 'merged'):
