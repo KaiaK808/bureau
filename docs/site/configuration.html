@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="1a22f30751a7fdde3021121e06de7b5081be2361469729f0913e6a52a0f8f596">
+<meta name="bureau-source-sha256" content="e0a5f7c7b902da4fb636bccf7c65f7138bf4cde906f9f0adf9805dce8853c088">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4421,14 +4421,22 @@ closed. The exact-match window remains six through 4096 characters;
 shorter and longer values are ignored by exact matching.</p>
 <p>A failed interpreter or scanner publishes nothing, including any
 partial scanner output, and logs
-<code>Secret scanner failed; publication stopped.</code> Best-effort
-branch comments, merge-gate comments, acceptance briefs and Telegram
-alerts remain best-effort. Acceptance delivery remains pending for
-retry. Required PR creation and merge messages retain failure code 18,
-as does required PR feedback; required implementation holds retain 24.
-Ordinary <code>post_comment</code> retains its nonzero failure contract,
-so its caller still decides whether to continue. Dry runs keep their
-existing behavior and make no publication calls.</p>
+<code>Secret scanner failed; publication stopped.</code> Helper loading
+captures stdout and stderr outside the publication protocol; import
+output or any load failure makes the scanner exit 2 with only
+<code>Secret scanner failed.</code> on stderr. Best-effort branch
+comments, review abort/status notices, merge-gate comments, acceptance
+briefs and Telegram alerts remain best-effort. Acceptance delivery
+remains pending for retry. Required PR creation, merge messages, review
+round reservations and review verdict publications retain failure code
+18, as does required PR feedback; required implementation holds retain
+24. A failed review round reservation stops before specialist calls. If
+the secret check is unavailable, that stopped attempt retains local
+<code>not_measured</code> evidence and a conservative
+<code>REQUEST_CHANGES</code> verdict with <code>SECRET FLOOR</code> in
+operator output. Ordinary <code>post_comment</code> retains its nonzero
+failure contract, so its caller still decides whether to continue. Dry
+runs keep their existing behavior and make no publication calls.</p>
 <h3 id="risk-tier">Risk tier</h3>
 <p>The acceptance brief includes a mechanical <code>low</code>,
 <code>normal</code> or <code>high</code> tier and the counts/paths

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="2e0aac3bc7ef913619b93e24107e3d7a395b9f4140abaac92571d108aa3d8ded">
+<meta name="bureau-source-sha256" content="387e680798fb66259ce0ca0217294d7177f4c63a7076215096db3ac2b02a1439">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -764,14 +764,21 @@ drivers; no configuration or backfill.</p>
 <p>Outbound publication redaction adds no stage exit codes. Scanner
 refusal returns 1 from <code>bureau_redact</code> and ordinary
 <code>post_comment</code>; callers retain their existing required or
-best-effort handling. Required branch feedback, PR creation, review PR
-publication and merge-message preparation retain 18, and required
-implementation holds retain 24. Optional branch/merge-gate comments and
-Telegram alerts withhold the publication and continue; acceptance briefs
-retain a pending delivery for retry without failing the stage. The
-scanner CLI exits 2 on malformed snapshots, invalid UTF-8 or scanner
-errors; the shell helper also withholds text when the interpreter fails.
-Original text is never forwarded on failure.</p></main>
+best-effort handling. Required branch feedback, PR creation, review
+round reservations, review verdict publications and merge-message
+preparation retain 18, and required implementation holds retain 24. A
+withheld round reservation stops before paid calls; when the secret
+check is unavailable, local evidence retains <code>not_measured</code>
+and the conservative final verdict is <code>REQUEST_CHANGES</code>.
+Optional branch comments, review abort/status notices, merge-gate
+comments and Telegram alerts withhold the publication and continue;
+acceptance briefs retain a pending delivery for retry without failing
+the stage. The scanner CLI exits 2 on malformed snapshots, invalid
+UTF-8, helper import output or scanner errors; helper loading cannot
+write to the stdout protocol and failures emit only the fixed
+<code>Secret scanner failed.</code> diagnostic; the shell helper also
+withholds text when the interpreter fails. Original text is never
+forwarded on failure.</p></main>
 </div>
 </body>
 </html>

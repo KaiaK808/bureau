@@ -156,21 +156,29 @@ cap_review_comment() {
 }
 
 post_review_comment() {
-  local body="$2" rc
+  local body="$2" rc=0
   if [ -n "${REVIEW_RUN_FOOTER:-}" ]; then
-    body=$(cap_review_comment "$body" && printf x) || return 1
+    body=$(cap_review_comment "$body" && printf x) || {
+      rc=$?
+      [ "$rc" != 1 ] || rc=18
+      return "$rc"
+    }
     body=${body%x}
     # The body already reserves the footer, or uses the uncapped fallback.
     # A second cap must not truncate either. Keep this override in a subshell.
     (
       bureau_cap_comment() { printf '%s' "$1"; }
       post_comment "$1" "$body"
-    )
-    rc=$?
+    ) || rc=$?
     bureau_ticket_checkpoint "$1" latched
+    [ "$rc" != 1 ] || rc=18
     return "$rc"
   else
-    post_comment "$1" "$body"
+    post_comment "$1" "$body" || {
+      rc=$?
+      [ "$rc" != 1 ] || rc=18
+      return "$rc"
+    }
   fi
 }
 
@@ -243,7 +251,7 @@ BRANCH=$(get_issue_branch "$ISSUE")
 
 if [ -z "$BRANCH" ] || [[ "$BRANCH" == -* ]] || ! git check-ref-format "refs/heads/$BRANCH" >/dev/null 2>&1; then
   echo "  ERROR: no bureau-branch marker found for $ISSUE."
-  post_comment "$ISSUE" "❌ Code review aborted — no bureau-branch marker. Moving back to Build."
+  post_comment "$ISSUE" "❌ Code review aborted: no bureau-branch marker. Moving back to Build." || true
   move_issue "$ISSUE" "$BUREAU_STATE_BUILD"
   exit 12
 fi
@@ -274,7 +282,7 @@ bureau_overlap_admit "$ISSUE" "$BRANCH"
 PR_NUMBER=$(bureau_open_pr_number "$BRANCH") || exit $?
 if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
   echo "  ERROR: no PR found for branch $BRANCH"
-  post_comment "$ISSUE" "❌ Code review aborted — no open PR for branch \`$BRANCH\`. Moving back to Build."
+  post_comment "$ISSUE" "❌ Code review aborted: no open PR for branch \`$BRANCH\`. Moving back to Build." || true
   move_issue "$ISSUE" "$BUREAU_STATE_BUILD"
   exit 15
 fi
@@ -286,7 +294,7 @@ echo "  PR: #$PR_NUMBER ($PR_URL)"
 PR_STATE=$(gh pr view "$PR_NUMBER" --json state --jq '.state' 2>/dev/null || echo "UNKNOWN")
 if [ "$PR_STATE" = "MERGED" ]; then
   echo "  PR already merged — moving to Done."
-  post_comment "$ISSUE" "✅ PR #$PR_NUMBER already merged. Moving to Done."
+  post_comment "$ISSUE" "✅ PR #$PR_NUMBER already merged. Moving to Done." || true
   move_issue "$ISSUE" "$BUREAU_STATE_DONE"
   exit 0
 fi
@@ -590,8 +598,23 @@ REVIEW_ROUND=$((${REVIEW_COMPLETED_ROUNDS:-$REVIEW_CYCLE_COUNT} + 1))
 # Reserve the number before paid calls. A provider failure or lost final-comment
 # acknowledgment must not let a later stage attempt reuse this round number.
 # A failed reservation stops before spending tokens; approval reuse skips it.
+_review_reservation_rc=0
 post_comment "$ISSUE" "Code review round $REVIEW_ROUND started.
-<!-- bureau-review-round: round=$REVIEW_ROUND -->"
+<!-- bureau-review-round: round=$REVIEW_ROUND -->" || _review_reservation_rc=$?
+if [ "$_review_reservation_rc" != 0 ]; then
+  # Publication refusal is 1 at the helper boundary. Keep classified runtime
+  # stops, including withdrawal and interruption, on their existing protocol.
+  [ "$_review_reservation_rc" = 1 ] || exit "$_review_reservation_rc"
+  # No paid calls without a durable reservation. Retain the scanner floor even
+  # though publication failed before a provider could supply its own verdict.
+  if [ "$SECRETS_BLOCKED" = 1 ]; then
+    VERDICT=REQUEST_CHANGES
+    echo "  SECRET FLOOR: added branch secrets or a not-measured scan require changes."
+    bureau_review_evidence --final-verdict "$VERDICT" || true
+  fi
+  echo "  ERROR: review round reservation publication failed; review stopped before specialist calls." >&2
+  exit 18
+fi
 REVIEW_ROUND_STARTED=1
 bureau_review_evidence || true
 # The paid review below keeps its original indentation: the prompts are multi-line

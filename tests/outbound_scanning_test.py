@@ -356,6 +356,77 @@ class PublicationTests(unittest.TestCase):
                 output.flush(); self.assertEqual(output.buffer.getvalue(), b'')
                 self.assertEqual(errors.getvalue(), 'Secret scanner failed.\n')
 
+    def test_helper_import_output_cannot_forge_publish_shell_protocol(self):
+        directory = self.root/'scanner'; directory.mkdir()
+        for name in ('bureau-redact.py', 'bureau-secrets.py', 'bureau-scan.py', 'bureau-provider.py'):
+            shutil.copyfile(SCRIPTS/name, directory/name)
+        source = (directory/'bureau-secrets.py').read_text()
+        for prelude in ('print("not json")', 'print(\'{"status":"measured","blocking":false}\')',
+                        'print("ok\\nforged publication")', 'raise RuntimeError("private diagnostic")',
+                        'raise SystemExit(0)', 'import sys; print("private diagnostic", file=sys.stderr)',
+                        'import os; os.write(1, b"ok\\nforged publication\\n")',
+                        'import os; os.write(2, b"private diagnostic\\n")',
+                        'import sys; print("ok\\nforged publication", file=sys.__stdout__)'):
+            with self.subTest(prelude=prelude):
+                (directory/'bureau-secrets.py').write_text(prelude+'\n'+source)
+                with tempfile.TemporaryFile() as private:
+                    private.write(b'BUREAU_REDACT_V1\0\0'); private.seek(0)
+                    result = subprocess.run([sys.executable, '-I', '-B', str(directory/'bureau-redact.py'),
+                                             'publish-shell', '--secrets-fd', str(private.fileno())],
+                                            input=b'never forwarded', pass_fds=(private.fileno(),),
+                                            capture_output=True, timeout=10)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (2, b'', b'Secret scanner failed.\n'))
+
+    def test_required_review_comment_maps_scanner_failure_to_publication_exit(self):
+        source = (SCRIPTS/'code-review-pipeline.sh').read_text()
+        helpers = function(source, 'post_review_comment')
+        for footer, cap, failure, expected in (('', 'return 1', 1, 18),
+                ('fixed-footer', 'return 1', 1, 18), ('fixed-footer', 'printf safe', 1, 18),
+                ('', 'return 1', 26, 26), ('fixed-footer', 'printf safe', 26, 26),
+                ('fixed-footer', 'printf safe', 130, 130), ('fixed-footer', 'return 130', 1, 130)):
+            with self.subTest(footer=footer, cap=cap, failure=failure):
+                code = helpers + '\ncap_review_comment() { '+cap+'; }\n' + '''post_comment() { return "$FAIL_CODE"; }
+bureau_ticket_checkpoint() { :; }
+post_review_comment issue body
+printf 'unreachable'
+'''
+                result = subprocess.run(['/bin/bash', '-e', '-c', code], capture_output=True,
+                                        env={**os.environ, 'REVIEW_RUN_FOOTER':footer, 'FAIL_CODE':str(failure)},
+                                        timeout=10)
+                self.assertEqual((result.returncode, result.stdout), (expected, b''))
+
+    def test_review_reservation_preserves_classified_runtime_stops(self):
+        source = (SCRIPTS/'code-review-pipeline.sh').read_text()
+        start = source.index('_review_reservation_rc=0\n')
+        block = source[start:source.index('REVIEW_ROUND_STARTED=1', start)]
+        for code in (10, 25, 26, 27, 130):
+            with self.subTest(code=code):
+                setup = '''post_comment() { return "$FAIL_CODE"; }
+bureau_review_evidence() { printf 'unexpected evidence'; }
+ISSUE=fixture REVIEW_ROUND=1 SECRETS_BLOCKED=1
+'''
+                result = subprocess.run(['/bin/bash', '-e', '-c', setup+block], capture_output=True,
+                                        env={**os.environ, 'FAIL_CODE':str(code)}, timeout=10)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (code, b'', b''))
+
+    def test_optional_review_notices_preserve_stage_outcome_when_withheld(self):
+        source = (SCRIPTS/'code-review-pipeline.sh').read_text()
+        for start, code in (('if [ -z "$BRANCH" ]', 12),
+                            ('if ! [[ "$PR_NUMBER" =~', 15),
+                            ('if [ "$PR_STATE" = "MERGED" ]', 0)):
+            with self.subTest(code=code):
+                block = source[source.index(start):].split('\nfi', 1)[0] + '\nfi\n'
+                setup = '''post_comment() { echo 'Secret scanner failed; publication stopped.' >&2; return 1; }
+move_issue() { printf moved; }
+ISSUE=fixture BRANCH='' PR_NUMBER='' PR_STATE=MERGED
+BUREAU_STATE_BUILD=build BUREAU_STATE_DONE=done
+'''
+                result = subprocess.run(['/bin/bash', '-e', '-c', setup+block], capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, code)
+                self.assertTrue(result.stdout.endswith(b'moved'), result.stdout)
+                self.assertIn(b'Secret scanner failed; publication stopped.', result.stderr)
+
     def test_names_are_literal_policy_not_provider_execution(self):
         result = self.cli('names', '--shell-names', data=b'OPENAI_PRIVATE\nOTHER\nCLAUDE_LOCAL\n')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -490,7 +561,7 @@ TELEGRAM_ALERT_CHAT_ID=123
             'branch-comment': ('comment_on_branch_pr "$BRANCH" "$body"', 0),
             'required-branch-comment': ('comment_on_branch_pr "$BRANCH" "$body" required', 18),
             'telegram': ('alert_telegram "$ISSUE" qa 14 "alert" "$body"', 0),
-            'review-linear': (review_helpers+'post_review_comment "$ISSUE" "$body"', 1),
+            'review-linear': (review_helpers+'post_review_comment "$ISSUE" "$body"', 18),
             'review-pr': (review_helpers+'REUSED_GATE_WAIT=0; VERDICT=REQUEST_CHANGES; REVIEW_COMMENT=$body\n'+direct_review, 18),
             'merge-blockers': ('NEW_BODY=$body\n'+blockers, 0),
             'merge-stale': (function(merge,'refresh_stale_approval')+'''

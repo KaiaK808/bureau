@@ -13,6 +13,7 @@ import argparse
 import ast
 from bisect import bisect_right
 from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
 from functools import lru_cache
 import hashlib
 import io
@@ -24,14 +25,40 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 
 
 sys.dont_write_bytecode = True
 try:
     spec = importlib.util.spec_from_file_location('redact_secrets', Path(__file__).resolve().with_name('bureau-secrets.py'))
     secrets = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(secrets)
-except Exception:
+    # Helper initialization is outside the publication protocol. Even otherwise
+    # valid-looking output makes the scanner unavailable, never a forged result.
+    for stream in (sys.__stdout__, sys.__stderr__):
+        if stream is not None:
+            stream.flush()
+    with tempfile.TemporaryFile() as captured:
+        stdout_fd, stderr_fd = os.dup(1), os.dup(2)
+        try:
+            os.dup2(captured.fileno(), 1)
+            os.dup2(captured.fileno(), 2)
+            with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors:
+                spec.loader.exec_module(secrets)
+        finally:
+            try:
+                # Also drain writes through the original buffered streams before
+                # restoring descriptors. Native writes share the capture file.
+                for stream in (sys.__stdout__, sys.__stderr__):
+                    if stream is not None:
+                        stream.flush()
+            finally:
+                os.dup2(stdout_fd, 1)
+                os.dup2(stderr_fd, 2)
+                os.close(stdout_fd)
+                os.close(stderr_fd)
+        if output.getvalue() or errors.getvalue() or os.fstat(captured.fileno()).st_size:
+            raise RuntimeError('Secret scanner failed.')
+except BaseException:
     if __name__ == '__main__':
         print('Secret scanner failed.', file=sys.stderr)
         sys.exit(2)
