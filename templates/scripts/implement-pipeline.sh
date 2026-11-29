@@ -146,7 +146,7 @@ push_branch_loud() {
     echo "  [DRY_RUN] would: git push -u origin $rev:refs/heads/$BRANCH ($label)"
     return 0
   fi
-  if push_out=$(git push -u origin "$rev":refs/heads/"$BRANCH" 2>&1); then
+  if push_out=$(bureau_publish_stage "$rev" 2>&1); then
     :
   else
     rc=$?
@@ -162,6 +162,9 @@ push_branch_loud() {
     ( echo "  ✗✗ PUSH FAILED ($label): branch '$BRANCH' is NOT on origin — git exit $rc" >&2
       printf '%s\n' "$push_out" | sed 's/^/       git: /' >&2
       echo "  ✗✗ the work is only in this worktree until a later push succeeds" >&2 ) || true
+    # Boundary holds and stale preparation cannot be softened into a
+    # best-effort iteration success. Ordinary push failures retain retries.
+    case "$rc" in 17|20|24|25) return "$rc" ;; esac
   fi
   return 0
 }
@@ -1603,20 +1606,29 @@ EXIT_PUSH_ARMED=0
 if [ "$COMMITS_TOTAL" -gt 0 ] || [ "$AHEAD_OF_ORIGIN" -gt 0 ]; then
   if [ "$POST_IMPLEMENT_HEAD_REWRITTEN" = 1 ]; then
     echo "  ✗✗ not pushing: repo.post_implement_command moved HEAD off the commit it started from" >&2
-  elif ! push_branch_loud "end of run" status; then
+  elif push_branch_loud "end of run" status; then
+    push_confirmed "end of run" "$AHEAD_READ"
+  else
+    FINAL_PUSH_RC=$?
+    case "$FINAL_PUSH_RC" in 17|20|24|25) exit "$FINAL_PUSH_RC" ;; esac
     sleep 3
-    if ! push_branch_loud "end of run, retry" status; then
-      # Explicit refspec: a plain `git fetch origin "$BRANCH"` writes only
-      # FETCH_HEAD when remote.origin.fetch does not cover the branch (a
-      # --single-branch clone, a narrowed refspec), and the comparison below
-      # would read a stale ref.
-      if git fetch -q origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" >/dev/null 2>&1; then
-        UNPUSHED=$(git rev-list --count "origin/$BRANCH..HEAD" 2>/dev/null || echo unreadable)
+    if push_branch_loud "end of run, retry" status; then
+      push_confirmed "end of run, retry" "$AHEAD_READ"
+    else
+      FINAL_PUSH_RC=$?
+      case "$FINAL_PUSH_RC" in 17|20|24|25) exit "$FINAL_PUSH_RC" ;; esac
+      bureau_boundary_command status || exit $?
+      # Confirmation uses the pinned destination too. A mutable origin or
+      # agent-moved tracking ref cannot waive a failed publication.
+      if bureau_confirm_publication HEAD; then
+        UNPUSHED=0
       else
+        CONFIRM_RC=$?
+        case "$CONFIRM_RC" in 20|24|25) exit "$CONFIRM_RC" ;; esac
         UNPUSHED=unreadable
       fi
       if [ "$UNPUSHED" = unreadable ]; then
-        UNPUSHED_TEXT="origin could not be read to compare"
+        UNPUSHED_TEXT="the pinned origin could not confirm this head"
       else
         UNPUSHED_TEXT="${UNPUSHED} commit(s) missing on origin"
       fi
@@ -1636,11 +1648,7 @@ ${POST_IMPLEMENT_REPORT}
         post_comment "$ISSUE" "$PUSH_FAIL_COMMENT" || true
         exit 18
       fi
-    else
-      push_confirmed "end of run, retry" "$AHEAD_READ"
     fi
-  else
-    push_confirmed "end of run" "$AHEAD_READ"
   fi
 fi
 

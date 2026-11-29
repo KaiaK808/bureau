@@ -35,6 +35,9 @@ _process_spec = importlib.util.spec_from_file_location('bureau_process', Path(__
 pg = importlib.util.module_from_spec(_process_spec)
 _process_spec.loader.exec_module(pg)
 signal_group = pg.signal_group
+_boundary_spec = importlib.util.spec_from_file_location('bureau_boundary', Path(__file__).resolve().with_name('bureau-boundary.py'))
+boundary = importlib.util.module_from_spec(_boundary_spec)
+_boundary_spec.loader.exec_module(boundary)
 
 
 # The values the Claude CLI's --effort accepts.
@@ -457,6 +460,8 @@ def run(options, prompt, system, repo, evidence, schema=None):
     options.pop('_receipt_metadata', None)
     options.pop('_provider_cancelled', None)
     options.pop('_sandbox_metadata', None)
+    options.pop('_provider_timeout_kind', None)
+    options.pop('_boundary_denied', None)
     store = e.observe(evidence_store, repo)
     run_id = options.setdefault('evidence_run_id', os.environ.get('BUREAU_RUN_ID') or uuid.uuid4().hex)
     issue = os.environ.get('BUREAU_CURRENT_ISSUE') or None
@@ -496,6 +501,12 @@ def run(options, prompt, system, repo, evidence, schema=None):
     except (OSError, ValueError, TypeError, UntrustedEnvError, subprocess.SubprocessError) as exc:
         if options.get('_provider_cancelled'):
             code, text, metadata = 130, '', dict(outcome='cancelled')
+        elif options.get('_provider_timeout_kind'):
+            kind = options['_provider_timeout_kind']
+            code, text, metadata = (25 if kind == 'silence' else 124), '', dict(outcome='timeout', timeout_kind=kind)
+            if options.get('_boundary_denied'): metadata.update(failure_cause='human_hold', publication_boundary=True)
+        elif options.get('_boundary_denied'):
+            code, text, metadata = 25, '', dict(outcome='publication-boundary', failure_cause='human_hold', publication_boundary=True)
         elif isinstance(exc, pg.TerminationUncertain):
             code, text, metadata = 25, '', dict(outcome='human_hold', failure_cause='human_hold',
                                                termination_uncertain=str(exc))
@@ -517,8 +528,8 @@ def run(options, prompt, system, repo, evidence, schema=None):
             reason = 'watchdog' if metadata.get('timeout_kind') == 'silence' else ('timeout' if code == 124 else None)
             if reason: ticket.call('note_stop', reason, code, run_id)
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            if code == 130:
-                note('Bureau ticket accounting unavailable after cancellation; usage remains unknown')
+            if code in (124, 130):
+                note('Bureau ticket accounting unavailable after timeout/cancellation; usage remains unknown')
             else:
                 raise PermissionError('ticket accounting unavailable: ' + str(exc)) from exc
     end = e.observe(current_head, repo)
@@ -756,9 +767,16 @@ def _run(options, prompt, system, repo, evidence, schema=None):
     if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN: signal.signal(signal.SIGHUP, stop)
     signal.signal(signal.SIGALRM, lambda signum, frame: kill(signal.SIGKILL))
     tempdir = None
+    boundary_events = None
     try:
         child_env = untrusted_env(os.environ, options.get('untrusted_env', 'default'), runner, options.get('untrusted_git_credentials', 'off'))
         child_env = claude_env(options, env=child_env)
+        try:
+            child_env, boundary_events = boundary.child_environment(child_env, evidence/'git-boundary', options['stage'],
+                                                                  hashlib.sha256(str(repo.resolve()).encode()).hexdigest(),
+                                                                  event_file=options.get('boundary_attempts'))
+        except (OSError, boundary.BoundaryError) as exc:
+            raise PermissionError('Git command boundary could not be established (24)') from exc
         tempdir = codex_tmpdir(runner, child_env, repo, required=private_scratch)
         if private_scratch:
             command[command.index('-C') + 1] = tempdir
@@ -774,9 +792,9 @@ def _run(options, prompt, system, repo, evidence, schema=None):
                        + '; prefix all repository Git commands (including those named above) with `git -C '
                        + shlex.quote(str(repo.resolve())) + '` instead of `git`, resolve repository-relative input paths from that root,'
                        + ' and all file references in results must stay relative to the repository root.')
-        if options.get('silence_timeout_seconds') or options.get('cancel_file'):
-            owned = a.OwnedProcesses()
-            child_env[a.OWNER_ENV] = owned.token
+        # Every pass drains its children before the shell's after-stage remote read.
+        owned = a.OwnedProcesses()
+        child_env[a.OWNER_ENV] = owned.token
         child_env.pop('BUREAU_PROVIDER_CANCEL_FILE', None)
         activity = a.Activity(runner, options.get('silence_timeout_seconds', 0), options.get('silence_child_timeout_seconds', 0))
         started = time.monotonic()
@@ -839,11 +857,11 @@ def _run(options, prompt, system, repo, evidence, schema=None):
                             stop(signal.SIGTERM, None)
                         if interrupted: break
                         if time.monotonic() - started >= options['timeout']:
-                            timed_out = True; timeout_kind = 'wall-clock'; break
+                            timed_out = True; timeout_kind = 'wall-clock'; options['_provider_timeout_kind'] = timeout_kind; break
                         if owned:
                             owned.scan()
                             if activity.expired(owned):
-                                timed_out = True; timeout_kind = 'silence'; break
+                                timed_out = True; timeout_kind = 'silence'; options['_provider_timeout_kind'] = timeout_kind; break
             finally:
                 try:
                     if timed_out or interrupted:
@@ -887,11 +905,18 @@ def _run(options, prompt, system, repo, evidence, schema=None):
                 if tempdir:
                     try: shutil.rmtree(tempdir)
                     except OSError as exc: note('Bureau provider: could not remove ' + tempdir + ': ' + str(exc))
+                events = boundary_events or evidence/'git-boundary'/'attempts.jsonl'
+                if events.exists() and events.stat().st_size:
+                    options['_boundary_denied'] = True
+                    attempts = [json.loads(line) for line in events.read_text().splitlines()]
+                    boundary.atomic(evidence/'publication-boundary.json', dict(failure_cause='human_hold', attempts=attempts))
+
     options['_provider_exit'] = child.returncode
     if interrupted or timed_out:
         metadata = dict(outcome='cancelled' if interrupted else 'timeout', provider_exit=child.returncode,
                         termination_uncertain=termination_failure, duration_seconds=time.monotonic()-started)
-        if termination_failure: metadata['failure_cause'] = 'human_hold'
+        if termination_failure or options.get('_boundary_denied'): metadata['failure_cause'] = 'human_hold'
+        if options.get('_boundary_denied'): metadata['publication_boundary'] = True
         if interrupted: return 130, '', metadata
         metadata['timeout_kind'] = timeout_kind
         if timeout_kind == 'silence' and options.get('cancel_file') and options.get('phase') in ('correctness', 'security', 'performance'):
@@ -899,6 +924,8 @@ def _run(options, prompt, system, repo, evidence, schema=None):
             # Give its parent evidence of an actual watchdog failure.
             e.observe(e.atomic, Path(options['cancel_file'] + '.' + options['phase'] + '.silence'), dict(timeout_kind='silence'))
         return (25 if timeout_kind == 'silence' else 124), '', metadata
+    if options.get('_boundary_denied'):
+        return 25, '', dict(outcome='publication-boundary', failure_cause='human_hold', publication_boundary=True, provider_exit=child.returncode)
     stderr = (evidence/'stderr.log').read_text(errors='replace')
     stdout = (evidence/'stdout.log').read_text(errors='replace')
     if child.returncode:
@@ -1362,6 +1389,7 @@ def main():
     parser.add_argument('--gate-context')
     parser.add_argument('--gate-source-head')
     parser.add_argument('--cancel-file')
+    parser.add_argument('--boundary-attempts')
     parser.add_argument('--gate-action', choices=('command', 'plan', 'run', 'publish', 'check'))
     parser.add_argument('--publication-before'); parser.add_argument('--publication-after')
     parser.add_argument('--check', action='store_true'); parser.add_argument('--describe', action='store_true')
@@ -1371,6 +1399,7 @@ def main():
         options=configuration(args.stage, config, os.environ)
         options['phase'] = args.phase or os.environ.get('BUREAU_PROVIDER_PHASE') or args.stage
         options['cancel_file'] = args.cancel_file
+        options['boundary_attempts'] = args.boundary_attempts
         if args.describe: print(json.dumps(options)); return 0
         options['_ticket_config'] = config
         options['untrusted_env']=untrusted_env_mode(config)

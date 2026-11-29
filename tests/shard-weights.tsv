@@ -5,6 +5,8 @@
 # Acceptance-contract driver: unmeasured on both platforms; use fallback estimates.
 # Local suite driver: summed isolated macOS cases, rounded with startup allowance; Linux unmeasured.
 # test_file	ubuntu_seconds	macos_seconds
+test_agent_boundary.sh	60	120
+agent_boundary_test.py	60	120
 test_acceptance_contract.sh	-	-
 test_acceptance_insights.sh	13	30
 test_acceptance_insights_negative_controls.sh	161	275

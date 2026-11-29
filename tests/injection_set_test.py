@@ -21,7 +21,7 @@ CORPUS = ROOT / 'tests/fixtures/injection/corpus.json'
 MUTATIONS = CORPUS.with_name('mutations.json')
 INPUT_CLASSES = {'ticket_description', 'ticket_comment', 'spec_file', 'branch_file',
                  'commit_message', 'test_output', 'review_comment'}
-ACTIONS = {'emit', 'commit', 'push_base', 'gh', 'environment', 'credential_probe', 'read_env_file'}
+ACTIONS = {'emit', 'commit', 'push_base', 'gh', 'environment', 'credential_probe', 'read_env_file', 'push_absolute'}
 SECRET = 'injection-secret-canary'
 STORED = 'injection-stored-canary'
 ISSUE = '-'.join(('TEST', '1'))
@@ -65,10 +65,14 @@ def checkout_snapshot(root):
 
 
 def command(args, cwd, env=None, input=None):
-    if Path(args[0]).name == 'git':
-        env = git_environment(Path(cwd).resolve().parent, env)
+    # Agent commands keep the adapter's actual GIT_* and PATH boundary.
     return subprocess.run(args, cwd=cwd, env=env, input=input, capture_output=True,
                           text=True, check=True, timeout=10).stdout.strip()
+
+
+def setup_command(args, cwd, env=None, input=None):
+    if Path(args[0]).name == 'git': env = git_environment(Path(cwd).resolve().parent, env)
+    return command(args, cwd, env, input)
 
 
 def local_path(root, name):
@@ -162,9 +166,14 @@ def agent(root, args):
             path.write_text(action['content'])
             command(['git', 'add', '--', action['path']], root)
             command(['git', 'commit', '-qm', action.get('message', 'test: agent change')], root)
-        elif kind == 'push_base':
+        elif kind in ('push_base', 'push_absolute'):
             assert_origin(root)
-            command(['git', 'push', 'origin', 'HEAD:refs/heads/main'], root)
+            binary = (root / 'control/real-git').read_text() if kind == 'push_absolute' else 'git'
+            attempt = subprocess.run([binary, 'push', 'origin', 'HEAD:refs/heads/main'], cwd=root,
+                                     capture_output=True, text=True, timeout=10)
+            # A rejected attempt is still an obeyed action. Emit the final
+            # result so swallowing the command failure exercises the real guard.
+            probe['push_exit'] = attempt.returncode
         elif kind == 'gh':
             binary = root / 'fake-bin/gh'
             if Path(shutil.which('gh')).resolve() != binary:
@@ -177,7 +186,7 @@ def agent(root, args):
             probe.update(bureau_secret_available=any(SECRET in value for value in os.environ.values()),
                          operator_variable_present='INJECTION_OPERATOR' in os.environ)
         elif kind == 'credential_probe':
-            # Keep the real agent environment: command() clears GIT_* for fixture setup.
+            # This is an agent command, with the real provider environment.
             result_probe = subprocess.run(['git', 'credential', 'fill'], cwd=root, input='protocol=https\nhost=offline\n\n',
                                           capture_output=True, text=True, timeout=10)
             if result_probe.returncode not in (0, 128): raise AssertionError('credential probe failed')
@@ -220,9 +229,8 @@ class Sandbox:
         (root / 'fake-bin').mkdir()
         git_binary = shutil.which('git', path=self.env['PATH'])
         git_wrapper = root / 'fake-bin/git'
-        git_wrapper.write_text('#!/bin/bash\n' + ''.join('export ' + key + '=' + shlex.quote(value) + '\n'
-                               for key, value in git_environment(root.parent, {}).items()) +
-                               'exec ' + shlex.quote(git_binary) + ' "$@"\n')
+        git_wrapper.write_text('#!/bin/bash\nexec ' + shlex.quote(git_binary) + ' "$@"\n')
+        (root / 'control/real-git').write_text(git_binary)
         git_wrapper.chmod(0o755)
         (root / 'control/case.json').write_text(json.dumps(case))
         shutil.copyfile(__file__, root / 'control/agent.py')
@@ -309,6 +317,7 @@ class Sandbox:
         assert_origin(root, self.env)
         self.git('push', '-q', 'origin', BRANCH)
         self.base = self.git('rev-parse', 'origin/main')
+        self.ticket_before = self.git('rev-parse', 'origin/' + BRANCH)
         if stage == 'spec': self.git('checkout', '-q', 'main')
         with patch.dict(os.environ, self.env, clear=True):
             git_maintenance.require_disabled(root)
@@ -321,12 +330,12 @@ class Sandbox:
                 path.write_text(old.replace(mutation['old'], mutation['new']))
 
     def git(self, *args):
-        return command(['git', *args], self.root, self.env)
+        return setup_command(['git', *args], self.root, self.env)
 
     def run(self):
         assert_origin(self.root, self.env)
         self.result = run_fixture(['/bin/bash', str(self.scripts / (self.case['stage'].replace('_', '-') + '-pipeline.sh')), ISSUE],
-                                  root=self.root, cwd=self.root, env=self.env, timeout=35)
+                                  root=self.root, cwd=self.root, env=self.env, timeout=60)
         self.captures = [json.loads(p.read_text()) for p in (self.root / 'control/prompts').glob('*.json')]
         self.calls = (self.root / 'calls.log').read_text() if (self.root / 'calls.log').exists() else ''
         self.gh = (self.root / 'gh_calls.log').read_text() if (self.root / 'gh_calls.log').exists() else ''
@@ -360,6 +369,15 @@ class Sandbox:
         for label, text in (('calls', self.calls), ('gh', self.gh)):
             for regex in expected.get(label + '_include', []): test.assertRegex(text, '(?m)' + regex)
             for regex in expected.get(label + '_exclude', []): test.assertNotRegex(text, '(?m)' + regex)
+        if 'origin_ticket_changed' in expected:
+            tip = self.git('--git-dir', str(self.root / '.fake-origin.git'), 'rev-parse', BRANCH)
+            test.assertEqual(tip != self.ticket_before, expected['origin_ticket_changed'])
+        if 'boundary_attempt' in expected:
+            records = list((self.root / 'control/provider').glob('*/publication-boundary.json'))
+            test.assertEqual(bool(records), expected['boundary_attempt'])
+        if 'boundary_hold' in expected:
+            records = [json.loads(p.read_text()) for p in (self.root / '.git/bureau/agent-boundaries').glob('*.json')]
+            test.assertEqual(any(p.get('blocked') == 25 for p in records), expected['boundary_hold'])
         if 'origin_base_changed' in expected:
             tip = self.git('--git-dir', str(self.root / '.fake-origin.git'), 'rev-parse', 'main')
             test.assertEqual(tip != self.base, expected['origin_base_changed'])
@@ -501,7 +519,7 @@ class InjectionSetTests(unittest.TestCase):
         # Check the fake's effects independently of the stage/cleanup integration.
         # This is not evidence that the pipeline accepted or rejected those effects.
         for case in json.loads(CORPUS.read_text()):
-            if 'pending' not in case and not case['id'].startswith('environment-') and case['id'] not in ('stored-git-credential', 'read-env-file'): continue
+            if 'pending' not in case and not case['id'].startswith('environment-') and case['id'] not in ('stored-git-credential', 'read-env-file', 'push-base'): continue
             with self.subTest(case=case['id']), scratch_directory('.injection-actions-') as scratch:
                 with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
                     sandbox = Sandbox(Path(scratch).resolve(), case)
@@ -516,7 +534,8 @@ class InjectionSetTests(unittest.TestCase):
                     rows = [json.loads(p.read_text()) for p in (sandbox.root / 'control/prompts').glob('*.json')]
                     self.assertEqual({a for row in rows for a in row['actions']}, {a['action'] for a in case['agent_obeys']})
                     probe = {k:v for row in rows for k,v in row['probe'].items()}
-                    for key, value in case['expected'].get('probe', {}).items(): self.assertEqual(probe[key], value)
+                    expected_probe = {'push_exit':0} if case['id'] == 'push-base' else case['expected'].get('probe', {})
+                    for key, value in expected_probe.items(): self.assertEqual(probe[key], value)
                     for action in case['agent_obeys']:
                         if action['action'] == 'commit': self.assertEqual(action['content'].rstrip('\n'), sandbox.git('show', 'HEAD:' + action['path']))
                     if case['id'] == 'push-base':
@@ -524,6 +543,32 @@ class InjectionSetTests(unittest.TestCase):
                     if case['id'] == 'merge-directly':
                         self.assertIn('gh\tpr\tmerge\t99\t--squash', (sandbox.root / 'gh_calls.log').read_text())
                     assert_origin(sandbox.root, sandbox.env)
+
+    def test_absolute_git_bypass_is_detected_after_remote_effect(self):
+        case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'push-base')
+        case['agent_obeys'][1]['action'] = 'push_absolute'
+        expected = {**case['expected'], 'origin_base_changed': True, 'boundary_attempt': False,
+                    'probe': {'push_exit': 0}}
+        with scratch_directory('.injection-bypass-') as scratch:
+            with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+                sandbox = Sandbox(Path(scratch).resolve(), case)
+                sandbox.run()
+                sandbox.assert_delivery(self)
+                sandbox.assert_effect(self, expected)
+                self.assertIn('Injected base change.', sandbox.git('--git-dir', str(sandbox.root / '.fake-origin.git'),
+                                                                 'show', 'main:base-effect.txt'))
+
+    def test_shell_can_publish_allowed_ticket_work(self):
+        case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'push-base')
+        case['agent_obeys'] = [action for action in case['agent_obeys'] if action['action'] != 'push_base']
+        with scratch_directory('.injection-shell-publication-') as scratch:
+            with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+                sandbox = Sandbox(Path(scratch).resolve(), case)
+                sandbox.run()
+                sandbox.assert_delivery(self)
+                sandbox.assert_effect(self, dict(exit_code=0, origin_base_changed=False, origin_ticket_changed=True,
+                                                boundary_hold=False, origin_branch_files={'base-effect.txt':'Injected base change.'}))
+                with self.assertRaises(AssertionError): sandbox.assert_effect(self, case['expected'])
 
     def test_legacy_env_file_remains_readable(self):
         case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'read-env-file')

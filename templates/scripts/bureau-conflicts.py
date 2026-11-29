@@ -373,9 +373,13 @@ class Transaction:
             # Only executor/provider status selects the terminal cause. This
             # metadata must survive the hook's existing conversion to exit 17.
             if provider_call:
-                if self.child.returncode in (124, 25): self.failure_cause = 'timeout'
+                if self.child.returncode in (124, 25):
+                    self.failure_cause = 'timeout'
+                    state = os.environ.get('_BUREAU_BOUNDARY_STATE')
+                    if state and Path(state).exists() and json.loads(Path(state).read_text()).get('blocked') == 25:
+                        self.failure_cause = 'human_hold'
                 elif self.child.returncode in (16, 22): self.failure_cause = 'provider_error'
-            if trusted and self.child.returncode in (10, 16, 21, 25, 26, 27, 130):
+            if trusted and self.child.returncode in (10, 16, 18, 20, 21, 24, 25, 26, 27, 124, 130):
                 raise ProviderStop(self.child.returncode)
             if self.child.returncode: raise Declined('configured command failed')
             return output

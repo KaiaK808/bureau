@@ -157,7 +157,7 @@ if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
   echo "  [DRY_RUN] would: git push origin HEAD ($BRANCH)"
 else
   bureau_ticket_checkpoint "$ISSUE"
-  git push origin HEAD || exit 18
+  bureau_publish_stage HEAD || exit $?
 fi
 
 echo ""

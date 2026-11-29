@@ -649,6 +649,7 @@ refresh_owned_merge_base() {
   base_head=$(git rev-parse "refs/remotes/origin/$base_ref^{commit}") || return 0
   git merge-base --is-ancestor "$base_head" "$remote_head" && return 0
   before=$(git rev-parse HEAD)
+  export BUREAU_BOUNDARY_BASE_REF="$base_ref"
   merge_origin_main_or_abort "$ISSUE" 'Merge base refresh' "$base_head" || refresh_rc=$?
   case "$refresh_rc" in 10|16|18|21|25|26|27|130) exit "$refresh_rc" ;; esac
   bureau_ticket_checkpoint "$ISSUE" strict
@@ -657,7 +658,7 @@ refresh_owned_merge_base() {
     exit 17
   fi
   bureau_ticket_checkpoint "$ISSUE" strict
-  git push origin "HEAD:refs/heads/$BRANCH" || exit 18
+  bureau_publish_stage HEAD || exit $?
   bureau_ticket_checkpoint "$ISSUE" strict
   move_issue "$ISSUE" "$BUREAU_STATE_BUILD_REVIEW"
   post_comment "$ISSUE" "Merged the current PR base into the branch with a normal push. Nothing was merged to the base; the changed head requires fresh Build Review."
