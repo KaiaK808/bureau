@@ -370,7 +370,9 @@ class Boundary:
         try:
             if context is not None:
                 command, env = context
-                p = subprocess.run([*command, *args], cwd=Path(command[1].split('=', 1)[1]).parent,
+                # Relative credential helpers keep the pinned invocation cwd;
+                # the command and environment still select the private Git store.
+                p = subprocess.run([*command, *args], cwd=self.repo,
                                    env=env, capture_output=True, text=True, timeout=25)
                 if p.returncode: raise BoundaryError(code, 'Pinned remote operation failed')
                 return p.stdout.strip()

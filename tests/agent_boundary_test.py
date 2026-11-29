@@ -760,6 +760,35 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [head, stage])
         self.fixture(check)
 
+    def test_relative_credential_store_works_in_transport_and_private_history(self):
+        def check(f):
+            store = f.repo / '.git/probe-credentials'
+            store.write_text('https://fixture:stored-fixture@example.com\n')
+            store.chmod(0o600)
+            f.git('config', 'credential.helper', 'store --file=.git/probe-credentials')
+            self.assertEqual(f.begin(), 0)
+            pin = json.loads(f.state.read_text())
+            # Later checkout configuration must not replace the pinned helper.
+            f.git('config', 'credential.helper', 'store --file=.git/missing-credentials')
+            real_run = subprocess.run
+            def credential_input(args, *positional, **kwargs):
+                # Supply stdin to the real credential command without any network.
+                if args[-2:] == ['credential', 'fill']:
+                    kwargs['input'] = 'protocol=https\nhost=example.com\n\n'
+                return real_run(args, *positional, **kwargs)
+            with patch.object(boundary.subprocess, 'run', side_effect=credential_input):
+                expected = f.b.transport(pin, ['credential', 'fill'], 18)
+                self.assertIn('username=fixture', expected)
+                self.assertIn('password=stored-fixture', expected)
+                with f.b.transport_context(pin, history=True) as context:
+                    self.assertEqual(f.b.transport(pin, ['credential', 'fill'], 18, context=context), expected)
+                    gitdir = Path(context[0][1].split('=', 1)[1])
+                    selected = Path(f.b.history_read(context, 'rev-parse', '--absolute-git-dir').stdout.decode().strip())
+                    self.assertEqual(selected.resolve(), gitdir.resolve())
+                    self.assertEqual(f.b.history_read(context, 'config', '--get', 'credential.helper').stdout,
+                                     b'store --file=.git/probe-credentials\n')
+        self.fixture(check)
+
     def test_private_history_has_independent_objects_sanitized_environment_and_cleanup(self):
         def check(f):
             f.git('config', 'core.commitGraph', 'true')
