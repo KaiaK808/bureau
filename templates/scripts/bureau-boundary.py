@@ -17,6 +17,8 @@ import time
 import tempfile
 
 SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
+# Boundary outcomes only, not arbitrary process exits. bool is never an int here.
+BLOCKED_CODES = frozenset((0, 18, 19, 20, 24, 25))
 # Only named operations and the fixed internal helpers below are approved.
 # Aliases and unapproved external git-* commands fail closed.
 COMMANDS = frozenset('add am apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fetch fmt-merge-msg for-each-ref format-patch fsck gc get-tar-commit-id grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed pull range-diff read-tree rebase reflog remote repack rerere reset restore rev-list rev-parse revert rm shortlog show show-branch show-index show-ref sparse-checkout stash status stripspace submodule symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'.split())
@@ -37,13 +39,40 @@ class BoundaryError(Exception):
         super().__init__(message)
 
 
-def decode_json(raw):
+def decode_json(raw, code=18):
     # Hostile JSON can exhaust decoder recursion or memory, not just syntax.
     # Keep every decode on the same exit/latch protocol without exposing input.
     try:
-        return json.loads(raw)
+        def unique(pairs):
+            value = {}
+            for key, item in pairs:
+                if key in value: raise ValueError('duplicate field')
+                value[key] = item
+            return value
+        return json.loads(raw, object_pairs_hook=unique)
     except Exception as exc:
-        raise BoundaryError(18, 'Invalid boundary JSON response or snapshot') from exc
+        raise BoundaryError(code, 'Invalid boundary JSON response or snapshot') from exc
+
+
+def read_json(path, code):
+    try:
+        raw = Path(path).read_text(encoding='utf-8')
+    except Exception as exc:
+        raise BoundaryError(code, 'Boundary state unreadable') from exc
+    return decode_json(raw, code)
+
+
+def require(valid, code):
+    if not valid: raise BoundaryError(code, 'Invalid persisted boundary state')
+
+
+def text(value):
+    return type(value) is str and bool(value) and not any(ord(c) < 32 or ord(c) == 127 or
+                                                        0xd800 <= ord(c) <= 0xdfff for c in value)
+
+
+def sha(value):
+    return type(value) is str and SHA.fullmatch(value) is not None
 
 
 def parse_git(args):
@@ -309,16 +338,119 @@ class Boundary:
         if p.returncode: raise BoundaryError(code, 'Boundary Git operation failed')
         return p.stdout.strip()
 
+    def valid_ref(self, value, code):
+        require(type(value) is str and value.startswith('refs/heads/'), code)
+        try: self.ref(value[len('refs/heads/'):])
+        except BoundaryError as exc: raise BoundaryError(code, 'Invalid persisted boundary ref') from exc
+
+    def valid_tips(self, value, refs, code, missing=True):
+        require(type(value) is dict and set(value) == set(refs), code)
+        require(all(sha(tip) or (missing and tip is None) for tip in value.values()), code)
+        require(len({len(tip) for tip in value.values() if tip is not None}) <= 1, code)
+
+    def valid_pull(self, value, number, code=18):
+        fields = {'number', 'state', 'headRefOid', 'headRefName', 'baseRefName', 'mergeCommit'}
+        require(type(value) is dict and set(value) == fields, code)
+        require(type(value['number']) is int and value['number'] > 0 and value['number'] == number, code)
+        require(type(value['state']) is str and value['state'] in ('OPEN', 'CLOSED', 'MERGED') and
+                sha(value['headRefOid']), code)
+        for key in ('headRefName', 'baseRefName'):
+            require(type(value[key]) is str, code)
+            self.valid_ref('refs/heads/' + value[key], code)
+        merge = value['mergeCommit']
+        require(merge is None or (type(merge) is dict and set(merge) == {'oid'} and sha(merge['oid'])), code)
+        require((value['state'] == 'MERGED') == (merge is not None), code)
+
+    def valid_pin(self, pin):
+        code = 24
+        require(type(pin) is dict and type(pin.get('blocked')) is int and pin['blocked'] in BLOCKED_CODES, code)
+        if set(pin) == {'blocked'}:
+            require(pin['blocked'] != 0, code)
+            return
+        fields = {'blocked', 'repository', 'destination', 'ticket', 'protected', 'hooks_mode',
+                  'operator_hooks', 'transport_config', 'tips'}
+        require(fields <= set(pin) and set(pin) <= fields | {'pr', 'github_repository', 'pr_target'}, code)
+        require(type(pin['repository']) is str and re.fullmatch(r'[0-9a-f]{64}', pin['repository']) is not None, code)
+        require(text(pin['destination']) and not pin['destination'].startswith('-'), code)
+        require(text(pin['operator_hooks']) and Path(pin['operator_hooks']).is_absolute(), code)
+        require(type(pin['hooks_mode']) is str and pin['hooks_mode'] in ('off', 'on', 'operator'), code)
+        require(type(pin['protected']) is list and bool(pin['protected']) and
+                all(type(ref) is str for ref in pin['protected']), code)
+        require(pin['protected'] == sorted(set(pin['protected'])), code)
+        for ref in pin['protected']: self.valid_ref(ref, code)
+        if pin['ticket'] is not None: self.valid_ref(pin['ticket'], code)
+        require(pin['ticket'] not in pin['protected'], code)
+        config = pin['transport_config']
+        require(type(config) is str and not any(0xd800 <= ord(c) <= 0xdfff for c in config), code)
+        for row in config.split('\0'):
+            if not row: continue
+            key = row.partition('\n')[0]
+            section, _, tail = key.partition('.')
+            subsection, dot, name = tail.rpartition('.')
+            if not dot: name = tail
+            require(re.fullmatch(r'[A-Za-z0-9-]+', section) is not None and
+                    re.fullmatch(r'[A-Za-z][A-Za-z0-9-]*', name) is not None and '\n' not in subsection, code)
+        refs = pin['protected'] + ([pin['ticket']] if pin['ticket'] else [])
+        self.valid_tips(pin['tips'], refs, 18)
+        require(all(pin['tips'][ref] is not None for ref in pin['protected']), 18)
+        require(('pr' in pin) == ('github_repository' in pin), 18)
+        if 'pr' in pin:
+            require(type(pin['pr']) is int and pin['pr'] > 0 and pin['ticket'] is not None, 18)
+            require(type(pin['github_repository']) is str and
+                    re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', pin['github_repository']) is not None, 18)
+        if 'pr_target' in pin:
+            require('pr' in pin and type(pin['pr_target']) is str, 18)
+            self.valid_ref('refs/heads/' + pin['pr_target'], 18)
+            require('refs/heads/' + pin['pr_target'] in pin['protected'], 18)
+
+    def load_pin(self):
+        pin = read_json(self.state, 24)
+        # A recognisable human hold wins even when another field is damaged.
+        if type(pin) is dict and type(pin.get('blocked')) is int and pin['blocked'] == 25:
+            raise BoundaryError(25, 'Publication boundary is held; prepare a fresh stage')
+        self.valid_pin(pin)
+        if pin['blocked']:
+            raise BoundaryError(pin['blocked'], 'Publication boundary is held; prepare a fresh stage')
+        require(pin['repository'] == self.identity(), 24)
+        return pin
+
+    def valid_snapshot(self, saved, pin):
+        fields = {'repository', 'before', 'pr', 'head', 'stage'}
+        require(type(saved) is dict and fields <= set(saved) and
+                set(saved) <= fields | {'end_pr', 'end_head', 'base_tips', 'stage_commits'}, 18)
+        require(type(saved['repository']) is str and saved['repository'] == pin['repository'], 24)
+        require(sha(saved['head']) and text(saved['stage']), 18)
+        self.valid_tips(saved['before'], pin['tips'], 18)
+        require(all(saved['before'][ref] is not None for ref in pin['protected']), 18)
+        pull = saved['pr']
+        if 'pr' in pin:
+            self.valid_pull(pull, pin['pr'])
+            require(pull['state'] == 'OPEN' and 'refs/heads/' + pull['headRefName'] == pin['ticket'] and
+                    pull['baseRefName'] == pin.get('pr_target'), 18)
+        else: require(pull is None, 18)
+        if 'end_pr' in saved:
+            if 'pr' in pin: self.valid_pull(saved['end_pr'], pin['pr'])
+            else: require(saved['end_pr'] is None, 18)
+        completion = {'end_head', 'base_tips', 'stage_commits'}
+        require(not (set(saved) & completion) or completion <= set(saved), 18)
+        if 'end_head' in saved:
+            require('end_pr' in saved and sha(saved['end_head']), 18)
+            self.valid_tips(saved['base_tips'], pin['protected'], 18)
+            commits = saved['stage_commits']
+            require(commits is None or (type(commits) is list and all(sha(item) for item in commits) and
+                                       len(commits) == len(set(commits))), 18)
+
     def block(self, code):
-        try:
-            pin = decode_json(self.state.read_text()) if self.state.exists() else {}
-        except BoundaryError:
-            # An unreadable pin must not prevent persisting the failure latch.
-            pin = {}
-        if not isinstance(pin, dict): pin = {}
-        # This tombstone also latches failures before the first pin is saved.
-        if pin.get('blocked') != 25: pin['blocked'] = code
+        require(type(code) is int and code in BLOCKED_CODES - {0}, 24)
+        try: pin = read_json(self.state, 24)
+        except BoundaryError: pin = {}
+        held = type(pin) is dict and type(pin.get('blocked')) is int and pin['blocked'] == 25
+        try: self.valid_pin(pin)
+        except Exception: pin = {}
+        # Unreadable or malformed state cannot prevent an atomic failure marker.
+        pin['blocked'] = 25 if held else code
         atomic(self.state, pin)
+        return pin['blocked']
 
     def identity(self):
         top = self.run('--no-replace-objects', 'rev-parse', '--show-toplevel')
@@ -502,9 +634,11 @@ class Boundary:
                             *([self.ref(self.operation_base)] if self.operation_base else [])})
         ticket = self.ref(branch) if branch else None
         if ticket in protected: raise BoundaryError(24, 'Ticket branch is a protected base')
-        if self.state.exists():
-            pin = decode_json(self.state.read_text())
-            if pin.get('blocked'): raise BoundaryError(pin['blocked'], 'Publication boundary is held; prepare a fresh stage')
+        try: self.state.lstat()
+        except FileNotFoundError: existing = False
+        else: existing = True
+        if existing:
+            pin = self.load_pin()
             if pin['repository'] != identity: raise BoundaryError(24, 'Pinned repository changed')
             if pin['ticket'] and ticket and pin['ticket'] != ticket: raise BoundaryError(24, 'Pinned ticket branch changed')
             if pin.get('pr_target'):
@@ -529,7 +663,8 @@ class Boundary:
         if '://' not in destination and ':' not in destination:
             destination = str((self.repo / destination).resolve())
         pin = dict(repository=identity, destination=destination, ticket=ticket, protected=protected, blocked=0)
-        config = decode_json(Path(self.config).read_text()) if self.config else {}
+        config = read_json(self.config, 24) if self.config else {}
+        require(type(config) is dict and ('repo' not in config or type(config['repo']) is dict), 24)
         hooks = (config.get('repo') or {}).get('remote_git_runs_hooks')
         pin['hooks_mode'] = 'on' if hooks is True else 'operator' if hooks == 'operator' else 'off'
         common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
@@ -591,19 +726,7 @@ class Boundary:
         try:
             value = decode_json(self.github('pr', 'view', str(pin['pr']), '--repo', pin['github_repository'],
                                           '--json', 'number,state,headRefOid,headRefName,baseRefName,mergeCommit'))
-            if (type(value['number']) is not int or value['number'] != pin['pr'] or
-                    value['state'] not in ('OPEN', 'CLOSED', 'MERGED') or not SHA.fullmatch(value['headRefOid']) or
-                    not isinstance(value['headRefName'], str) or not isinstance(value['baseRefName'], str)):
-                raise ValueError('invalid PR fields')
-            try:
-                self.ref(value['headRefName']); self.ref(value['baseRefName'])
-            except BoundaryError as exc:
-                raise ValueError('invalid PR refs') from exc
-            merge = value['mergeCommit']
-            if merge is not None and (not isinstance(merge, dict) or not SHA.fullmatch(merge.get('oid', ''))):
-                raise ValueError('invalid merge commit')
-            if value['state'] == 'MERGED' and merge is None: raise ValueError('missing merge commit')
-            if value['state'] != 'MERGED' and merge is not None: raise ValueError('unexpected merge commit')
+            self.valid_pull(value, pin['pr'])
             return value
         except (ValueError, KeyError, TypeError) as exc:
             raise BoundaryError(18, 'Invalid trusted PR boundary response') from exc
@@ -650,19 +773,39 @@ class Boundary:
         return 0
 
     def end(self, snapshot, attempts):
-        pin = decode_json(self.state.read_text())
-        saved = decode_json(Path(snapshot).read_text())
+        # Evidence of a denial establishes the hold before any saved-state read.
+        try: denied = Path(attempts).stat().st_size > 0
+        except FileNotFoundError as exc:
+            if Path(attempts).is_symlink(): raise BoundaryError(18, 'Boundary denial state unreadable') from exc
+            denied = False
+        except OSError as exc: raise BoundaryError(18, 'Boundary denial state unreadable') from exc
+        try: pin = self.load_pin()
+        except BoundaryError:
+            if denied:
+                self.block(25)
+                raise BoundaryError(25, 'Publication boundary is held; prepare a fresh stage')
+            raise
+        if denied: self.block(25)
+        saved = read_json(snapshot, 18)
+        self.valid_snapshot(saved, pin)
         if saved['repository'] != self.identity(): raise BoundaryError(24, 'Repository identity changed during agent pass')
-        denied = Path(attempts).exists() and Path(attempts).stat().st_size > 0
         # Latch the hold before remote I/O: a failed read must never clear it.
         if denied:
-            pin['blocked'] = 25; atomic(self.state, pin)
-            raw = Path(attempts).read_text()
-            try: attempts_record = decode_json(raw)['attempts']
+            pin['blocked'] = 25
+            try: raw = Path(attempts).read_text(encoding='utf-8')
+            except (OSError, UnicodeError) as exc: raise BoundaryError(18, 'Boundary denial state unreadable') from exc
+            try: record = decode_json(raw)
             except BoundaryError as exc:
                 if not isinstance(exc.__cause__, json.JSONDecodeError): raise
                 attempts_record = [decode_json(line) for line in raw.splitlines()]
-            except KeyError: attempts_record = [decode_json(line) for line in raw.splitlines()]
+            else:
+                if type(record) is dict and 'attempts' in record:
+                    require(set(record) <= {'attempts', 'failure_cause'} and
+                            ('failure_cause' not in record or
+                             (type(record['failure_cause']) is str and record['failure_cause'] == 'human_hold')), 18)
+                    attempts_record = record['attempts']
+                else: attempts_record = [record]
+            self.valid_attempts(attempts_record)
             for attempt in attempts_record:
                 self.event(pin, 'command_denied', attempt.get('target_ref'),
                            saved['before'].get(attempt.get('target_ref')), None, saved['stage'])
@@ -698,6 +841,20 @@ class Boundary:
             pin['blocked'] = 25; atomic(self.state, pin)
             return 25
         return rc
+
+    def valid_attempts(self, attempts):
+        require(type(attempts) is list and bool(attempts), 18)
+        fields = {'type', 'operation', 'target_ref', 'stage', 'repository'}
+        for attempt in attempts:
+            require(type(attempt) is dict and set(attempt) == fields, 18)
+            require(type(attempt['type']) is str and attempt['type'] in
+                    ('agent_publication_denied', 'agent_github_denied'), 18)
+            require(type(attempt['operation']) is str and
+                    re.fullmatch(r'[a-z][a-z-]{0,40}', attempt['operation']) is not None, 18)
+            require(attempt['type'] != 'agent_github_denied' or
+                    (attempt['operation'] == 'gh' and attempt['target_ref'] is None), 18)
+            require(text(attempt['stage']) and text(attempt['repository']), 18)
+            if attempt['target_ref'] is not None: self.valid_ref(attempt['target_ref'], 18)
 
     def confirms(self, branch, base, target, sha):
         pin = self.pin(branch, base, target)
@@ -740,12 +897,13 @@ def ticket_sha(value): return bool(SHA.fullmatch(value))
 
 def execute(args):
     b = Boundary(args.repo, args.state, args.config, args.operation_base)
-    if args.action == 'invalidate': b.block(args.code); return args.code
+    if args.action == 'invalidate': return b.block(args.code)
     if args.action == 'begin': return b.begin(args.branch, args.base, args.target, args.snapshot, args.stage, args.pr)
     if args.action == 'end': return b.end(args.snapshot, args.attempts)
     if args.action == 'confirm': return b.confirms(args.branch, args.base, args.target, args.sha)
     if args.action == 'publish': return b.publish(args.branch, args.base, args.target, args.sha, args.lease)
-    return decode_json(Path(args.state).read_text()).get('blocked', 0) if Path(args.state).exists() else 0
+    b.load_pin()
+    return 0
 
 
 def main():
@@ -767,14 +925,17 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX)
             return execute(args)
     except BoundaryError as exc:
+        code = exc.code
         try:
-            if exc.fatal: Boundary(args.repo, args.state, args.config, args.operation_base).block(exc.code)
+            if exc.fatal: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
         except Exception: pass
-        print(str(exc) + ' (' + str(exc.code) + ')', file=sys.stderr); return exc.code
+        message = 'Publication boundary is held; prepare a fresh stage' if code == 25 else str(exc)
+        print(message + ' (' + str(code) + ')', file=sys.stderr); return code
     except Exception:
-        try: Boundary(args.repo, args.state, args.config, args.operation_base).block(24)
+        code = 24
+        try: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
         except Exception: pass
-        print('Publication boundary unavailable; no publication authorised (24)', file=sys.stderr); return 24
+        print('Publication boundary unavailable; no publication authorised (' + str(code) + ')', file=sys.stderr); return code
 
 
 if __name__ == '__main__': sys.exit(main())

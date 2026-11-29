@@ -1,6 +1,7 @@
 """Offline command/publication contracts. All Git writes target temporary repositories."""
 import importlib.util
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -1200,15 +1201,256 @@ bureau_agent_boundary_begin implement "$2"
                         if source == 'attempts': f.attempts.write_text(hostile)
                         if source == 'attempts_jsonl':
                             f.attempts.write_text('{"operation":"gh"}\n' + hostile + '\n')
-                        def decode(raw):
+                        def decode(raw, **kwargs):
                             if raw == hostile: raise error('fixture decoder failure')
-                            return loads(raw)
+                            return loads(raw, **kwargs)
                         with patch.object(sys, 'argv', argv), patch.object(boundary.json, 'loads', side_effect=decode), \
                                 patch.object(boundary.Boundary, 'github', return_value=hostile), patch.object(sys, 'stderr'):
-                            self.assertEqual(boundary.main(), 18)
-                        expected_latch = 25 if source.startswith('attempts') else 18
+                            expected_latch = (25 if source.startswith('attempts') else
+                                              24 if source in ('pin', 'end_state', 'status', 'config') else 18)
+                            self.assertEqual(boundary.main(), expected_latch)
                         self.assertEqual(loads(f.state.read_text())['blocked'], expected_latch)
                     self.fixture(check)
+
+    def boundary_cli(self, f, action, *extra):
+        return subprocess.run([sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-boundary.py'), action,
+                               '--repo', str(f.repo), '--state', str(f.state), '--branch', 'ticket',
+                               '--snapshot', str(f.snapshot), '--attempts', str(f.attempts), *extra],
+                              env=f.env, capture_output=True, timeout=10)
+
+    def test_persisted_blocked_exact_integer_and_documented_outcomes(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            original = json.loads(f.state.read_text())
+            saved = f.snapshot.read_bytes()
+            invalid = (3, 256, -256, True, False, None, 0.0, 18.0, 'fixture-private-state', [], {})
+            for value in invalid:
+                for action in ('begin', 'status', 'end', 'publish', 'confirm'):
+                    with self.subTest(value=value, action=action):
+                        boundary.atomic(f.state, {**original, 'blocked':value})
+                        if action == 'begin': f.snapshot.unlink(missing_ok=True)
+                        else: f.snapshot.write_bytes(saved)
+                        result = self.boundary_cli(f, action, '--sha', f.base)
+                        self.assertEqual(result.returncode, 24, result.stderr)
+                        self.assertEqual(json.loads(f.state.read_text()), {'blocked':24})
+                        self.assertNotIn(b'fixture-private-state', result.stdout + result.stderr)
+                        if action == 'begin': self.assertFalse(f.snapshot.exists())
+            for code in (18, 19, 20, 24, 25):
+                for pin in ({'blocked':code}, {**original, 'blocked':code}):
+                    boundary.atomic(f.state, pin)
+                    self.assertEqual(self.boundary_cli(f, 'status').returncode, code)
+            boundary.atomic(f.state, original)
+            self.assertEqual(self.boundary_cli(f, 'status').returncode, 0)
+            self.assertEqual(self.boundary_cli(f, 'begin').returncode, 0)
+            self.assertTrue(f.snapshot.exists())
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 0)
+            self.assertEqual(f.tip('ticket'), f.base)
+        self.fixture(check)
+
+    def test_persisted_pin_fields_are_validated_before_status_can_pass(self):
+        def check(f):
+            pull = dict(number=7, state='OPEN', headRefOid=f.base, headRefName='ticket',
+                        baseRefName='main', mergeCommit=None)
+            with patch.object(f.b, 'github', side_effect=lambda *args:
+                              'test/repo' if args[:2] == ('repo', 'view') else json.dumps(pull)):
+                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'implement', '7'), 0)
+            original = json.loads(f.state.read_text())
+            cases = {
+                'repository': (None, True, 'bad', '0' * 64),
+                'destination': (None, False, '', '-option', 'fixture-private-state\n'),
+                'ticket': (False, [], '', 'refs/tags/ticket', 'refs/heads/main', 'refs/heads/bad..ref'),
+                'protected': (None, {}, [], [True], ['refs/heads/main', 'refs/heads/main']),
+                'hooks_mode': (None, True, 1, '', 'unexpected'),
+                'operator_hooks': (None, False, '', 'relative'),
+                'transport_config': (None, [], 'malformed-key\nvalue\0'),
+                'tips': (None, [], {}, {'refs/heads/main':f.base},
+                         {'refs/heads/main':None, 'refs/heads/ticket':f.base},
+                         {'refs/heads/main':True, 'refs/heads/ticket':f.base}),
+                'pr': (None, True, 0, -1, 7.0, '7'),
+                'github_repository': (None, True, '', 'invalid'),
+                'pr_target': (None, True, '', 'bad..ref', 'unprotected'),
+                'unexpected': ('fixture-private-state',),
+            }
+            remote = {'tips', 'pr', 'github_repository', 'pr_target'}
+            for key, values in cases.items():
+                for value in values:
+                    with self.subTest(key=key, value=value):
+                        boundary.atomic(f.state, {**original, key:value})
+                        result = self.boundary_cli(f, 'status')
+                        code = 18 if key in remote else 24
+                        self.assertEqual(result.returncode, code, result.stderr)
+                        self.assertEqual(json.loads(f.state.read_text())['blocked'], code)
+                        self.assertNotIn(b'fixture-private-state', result.stdout + result.stderr)
+            for key in original:
+                if key == 'pr_target': continue  # Optional until PR discovery completes.
+                with self.subTest(missing=key):
+                    damaged = dict(original); del damaged[key]
+                    boundary.atomic(f.state, damaged)
+                    result = self.boundary_cli(f, 'status')
+                    self.assertIn(result.returncode, (18, 24), result.stderr)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], result.returncode)
+            boundary.atomic(f.state, original)
+            self.assertEqual(self.boundary_cli(f, 'status').returncode, 0)
+        self.fixture(check)
+
+    def test_persisted_snapshot_fields_cannot_skip_remote_comparison(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            pin = json.loads(f.state.read_text())
+            saved = json.loads(f.snapshot.read_text())
+            completed = {**saved, 'end_pr':None, 'end_head':f.base,
+                         'base_tips':{'refs/heads/main':f.base}, 'stage_commits':None}
+            cases = {
+                'repository': (None, True, '0' * 64), 'head': (None, True, '', 'bad'),
+                'before': (None, [], {}, {'refs/heads/main':f.base},
+                           {'refs/heads/main':None, 'refs/heads/ticket':f.base},
+                           {'refs/heads/main':True, 'refs/heads/ticket':f.base}),
+                'pr': (False, {}, []), 'stage': (None, True, '', 'fixture-private-state\n'),
+                'end_pr': (False, {}, []), 'end_head': (None, True, 'bad'),
+                'base_tips': (None, [], {}, {'refs/heads/main':False}),
+                'stage_commits': (False, {}, [None], ['bad'], [f.base, f.base]),
+                'unexpected': ('fixture-private-state',),
+            }
+            for key, values in cases.items():
+                for value in values:
+                    with self.subTest(key=key, value=value):
+                        boundary.atomic(f.state, pin)
+                        boundary.atomic(f.snapshot, {**completed, key:value})
+                        result = self.boundary_cli(f, 'end')
+                        code = 24 if key == 'repository' else 18
+                        self.assertEqual(result.returncode, code, result.stderr)
+                        self.assertEqual(json.loads(f.state.read_text())['blocked'], code)
+                        self.assertNotIn(b'fixture-private-state', result.stdout + result.stderr)
+            for key in completed:
+                damaged = dict(completed); del damaged[key]
+                boundary.atomic(f.state, pin); boundary.atomic(f.snapshot, damaged)
+                self.assertEqual(self.boundary_cli(f, 'end').returncode, 18)
+            # A corrupt null baseline must not match a deleted remote base and pass.
+            f.git('--git-dir=' + str(f.origin), 'update-ref', '-d', 'refs/heads/main')
+            boundary.atomic(f.state, pin)
+            boundary.atomic(f.snapshot, {**saved, 'before':{'refs/heads/main':None, 'refs/heads/ticket':f.base}})
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 18)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 18)
+            f.git('--git-dir=' + str(f.origin), 'update-ref', 'refs/heads/main', f.base)
+            for good in (saved, completed, {**completed, 'stage_commits':[]},
+                         {**completed, 'stage_commits':[f.base]}):
+                boundary.atomic(f.state, pin); boundary.atomic(f.snapshot, good)
+                self.assertEqual(self.boundary_cli(f, 'end').returncode, 0)
+        self.fixture(check)
+
+    def test_unreadable_state_recovery_replaces_bytes_atomically_and_keeps_holds(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            pin = json.loads(f.state.read_text())
+            corruptions = (b'\xfffixture-private-state', b'{"blocked":', b'[]', b'null', b'{}',
+                           b'{"blocked":25,"blocked":0}', b'{"blocked":0}')
+            replace = Path.replace
+            for raw in corruptions:
+                for requested in (18, 25):
+                    with self.subTest(raw=raw, requested=requested):
+                        f.state.write_bytes(raw)
+                        replacements = []
+                        def observe(source, target):
+                            if target == f.state:
+                                self.assertEqual(f.state.read_bytes(), raw)
+                                self.assertEqual(json.loads(source.read_text()), {'blocked':requested})
+                                replacements.append(source)
+                            return replace(source, target)
+                        argv = ['boundary', 'invalidate', '--repo', str(f.repo), '--state', str(f.state),
+                                '--code', str(requested)]
+                        with patch.object(sys, 'argv', argv), patch.object(Path, 'replace', observe), \
+                                patch.object(sys, 'stderr', new_callable=io.StringIO) as errors:
+                            self.assertEqual(boundary.main(), requested)
+                        self.assertEqual(len(replacements), 1)
+                        self.assertNotIn('fixture-private-state', errors.getvalue())
+                        self.assertEqual(json.loads(f.state.read_text()), {'blocked':requested})
+                        self.assertEqual(self.boundary_cli(f, 'status').returncode, requested)
+                        f.state.write_bytes(raw)
+                        result = self.boundary_cli(f, 'invalidate', '--code', str(requested))
+                        self.assertEqual(result.returncode, requested, result.stderr)
+                        self.assertEqual(json.loads(f.state.read_text()), {'blocked':requested})
+                for action in ('begin', 'status', 'end'):
+                    f.state.write_bytes(raw)
+                    if action == 'begin': f.snapshot.unlink(missing_ok=True)
+                    result = self.boundary_cli(f, action)
+                    self.assertEqual(result.returncode, 24, result.stderr)
+                    self.assertEqual(json.loads(f.state.read_text()), {'blocked':24})
+                    self.assertNotIn(b'fixture-private-state', result.stdout + result.stderr)
+                    if action == 'begin': self.assertFalse(f.snapshot.exists())
+            for requested in (18, 24, 25):
+                boundary.atomic(f.state, {**pin, 'blocked':25, 'destination':False})
+                self.assertEqual(self.boundary_cli(f, 'invalidate', '--code', str(requested)).returncode, 25)
+                self.assertEqual(json.loads(f.state.read_text()), {'blocked':25})
+            read_text = Path.read_text
+            for error in (PermissionError, OSError, UnicodeDecodeError, MemoryError, RuntimeError):
+                for requested in (18, 25):
+                    f.state.write_bytes(b'fixture-private-state')
+                    def unreadable(path, *args, **kwargs):
+                        if path == f.state:
+                            if error is UnicodeDecodeError: raise error('utf-8', b'\xff', 0, 1, 'fixture')
+                            raise error('fixture-private-state')
+                        return read_text(path, *args, **kwargs)
+                    with patch.object(Path, 'read_text', unreadable):
+                        self.assertEqual(f.b.block(requested), requested)
+                    self.assertEqual(json.loads(f.state.read_text()), {'blocked':requested})
+        self.fixture(check)
+
+    def test_persisted_pr_and_denial_fields_fail_closed(self):
+        def check(f):
+            pull = dict(number=7, state='OPEN', headRefOid=f.base, headRefName='ticket',
+                        baseRefName='main', mergeCommit=None)
+            with patch.object(f.b, 'github', side_effect=lambda *args:
+                              'test/repo' if args[:2] == ('repo', 'view') else json.dumps(pull)):
+                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'implement', '7'), 0)
+            pin = json.loads(f.state.read_text())
+            saved = json.loads(f.snapshot.read_text())
+            argv = ['boundary', 'end', '--repo', str(f.repo), '--state', str(f.state),
+                    '--snapshot', str(f.snapshot), '--attempts', str(f.attempts)]
+            cases = {'number':(True, 7.0, '7', 8), 'state':(True, None, 'invalid', 'CLOSED'),
+                     'headRefOid':(True, None, '', 'bad'), 'headRefName':(True, '', 'bad..ref', 'other'),
+                     'baseRefName':(True, '', 'bad..ref', 'other'), 'mergeCommit':(False, {}, [], {'oid':True},
+                     {'oid':f.base}, {'oid':f.base, 'unexpected':None}), 'unexpected':('fixture-private-state',)}
+            for key, values in cases.items():
+                for value in values:
+                    with self.subTest(pr_field=key, value=value):
+                        boundary.atomic(f.state, pin)
+                        boundary.atomic(f.snapshot, {**saved, 'pr':{**pull, key:value}})
+                        with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', new_callable=io.StringIO) as errors:
+                            self.assertEqual(boundary.main(), 18)
+                        self.assertEqual(json.loads(f.state.read_text())['blocked'], 18)
+                        self.assertNotIn('fixture-private-state', errors.getvalue())
+            # Unreadable snapshots use the remote-read code; a known hold wins.
+            for raw in (b'\xfffixture-private-state', b'{"before":', b'null', b'{}',
+                        b'{"before":{},"before":{}}'):
+                for hold in (0, 25):
+                    boundary.atomic(f.state, {**pin, 'blocked':hold}); f.snapshot.write_bytes(raw)
+                    result = self.boundary_cli(f, 'end')
+                    self.assertEqual(result.returncode, 25 if hold else 18, result.stderr)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], result.returncode)
+                    self.assertNotIn(b'fixture-private-state', result.stdout + result.stderr)
+            attempt = dict(type='agent_github_denied', operation='gh', target_ref=None,
+                           stage='implement', repository='repository')
+            records = [b'\xfffixture-private-state', b'{"attempts":', b'null', b'[]', b'{}']
+            bad = {'type':(None, True, 'unknown'), 'operation':(True, '', 'push'),
+                   'target_ref':(False, 'refs/heads/ticket'), 'stage':(None, True, ''),
+                   'repository':(None, True, ''), 'unexpected':('fixture-private-state',)}
+            for key, values in bad.items():
+                for value in values: records.append(json.dumps({'attempts':[{**attempt, key:value}]}).encode())
+            for key in attempt:
+                damaged = dict(attempt); del damaged[key]
+                records.append(json.dumps({'attempts':[damaged]}).encode())
+            records += [json.dumps(record).encode() for record in
+                        ({'attempts':[]}, {'attempts':True}, {'attempts':[attempt], 'failure_cause':False},
+                         {'attempts':[attempt], 'failure_cause':'other'}, {'attempts':[attempt], 'extra':None})]
+            for raw in records:
+                with self.subTest(denial=raw):
+                    boundary.atomic(f.state, pin); boundary.atomic(f.snapshot, saved)
+                    f.attempts.write_bytes(raw)
+                    with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', new_callable=io.StringIO) as errors:
+                        self.assertEqual(boundary.main(), 25)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+                    self.assertNotIn('fixture-private-state', errors.getvalue())
+        self.fixture(check)
 
     def test_pr_read_failure_and_preexisting_merge_refuse_agent_preparation(self):
         for response in ('unavailable', '{}', 'merged'):

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="e287156fce0b8a2f09fe19c97d292ac8084e02b6d026cb60ce6da02b66ca2cb1">
+<meta name="bureau-source-sha256" content="1d266dcec5587fc4b44efdcb74bda8fc24950b0ca1708a83458136f6a9c0b8b0">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4797,12 +4797,17 @@ or bypass those exclusions. Detached HEAD and symbolic refs outside
 <code>refs/heads/</code> supply no fallback branch. The shell uses its
 known number or looks up the open PR for that resolved branch; an
 unavailable lookup or malformed PR response, including an empty or
-invalid head or base ref, stops and latches 18. Every boundary JSON
-decode, including remote responses, saved snapshots, state,
-configuration and denial records, maps decoder exceptions such as
-recursion, memory and value errors to 18 and persists the failure latch.
-An unreadable state is replaced by a failure marker; a readable existing
-human hold remains 25. The initial trusted read pins the GitHub
+invalid head or base ref, stops and latches 18. Persisted boundary input
+is validated before use, including exact field types, allowed values and
+ref-map membership. Duplicate JSON keys, unknown fields, partial writes,
+invalid UTF-8, decoder exceptions and recoverable read failures cannot
+authorize publication or produce arbitrary process exits. Invalid pin
+structure or configuration returns and latches 24; unusable saved remote
+tips, PR data, stage snapshots and remote responses return and latch 18.
+A recognizable existing human hold remains 25 in both state and command
+outcome, including when another field is malformed. A missing status pin
+is unavailable and latches 24. Only initial preparation may create a new
+pin from absent state. The initial trusted read pins the GitHub
 repository identity, and later PR reads select that repository
 explicitly. The actual PR target joins the protected refs. After the
 provider and its owned children stop, the PR read precedes base-ref
@@ -4812,6 +4817,49 @@ and the same durable hold and alert. Evidence and the operator log
 report the PR number, pinned head and observed merge commit. A completed
 merge is an observed effect, not successful Bureau completion and not
 prevented or reversed by this check.</p>
+<p>A pin requires <code>blocked</code> as an exact integer in
+<code>0</code>, <code>18</code>, <code>19</code>, <code>20</code>,
+<code>24</code> or <code>25</code>; booleans, strings, floats and other
+numbers are invalid. These represent ready, failed remote read, rejected
+leased publication, fresh preparation required, unavailable boundary and
+human hold. A latch-only object requires a nonzero code. Full pins
+require a 64-character lowercase hexadecimal repository digest matching
+the checkout, a nonempty destination without control characters or a
+leading option, an absolute operator-hooks path, a hook mode of
+<code>off</code>, <code>on</code> or <code>operator</code>, valid
+serialized Git configuration, a nullable ticket branch ref and a sorted
+unique nonempty protected branch-ref list excluding the ticket. Tip maps
+must have exactly those refs, with lowercase 40- or 64-character
+hexadecimal object IDs of one format; only the ticket tip may be null in
+a pin. Optional PR metadata requires a positive exact integer number and
+an owner/repository string together; a saved PR target must be a valid
+protected branch. Unknown fields are invalid.</p>
+<p>Stage snapshots require the matching repository digest, an exact
+before-tip map with nonnull protected tips, a commit ID, a nonempty
+control-free stage string and either null PR data or the pinned open PR
+identity, head branch and target. PR snapshots require exactly the
+number, allowed state (<code>OPEN</code>, <code>CLOSED</code>,
+<code>MERGED</code>), head commit, valid head/base branch names and a
+merge-commit object containing only a commit ID exactly when merged.
+Optional completion fields require a valid end PR, end commit, exact
+protected-base map and null or a unique list of commit IDs for stage
+evidence. Denial records accept only the documented event fields and
+event types, a bounded lowercase operation name, nullable branch ref and
+nonempty control-free stage/repository strings; a GitHub denial requires
+operation <code>gh</code> and no target ref. Aggregate records allow
+only <code>attempts</code> and optional
+<code>failure_cause: "human_hold"</code>. Any nonempty denial evidence
+establishes 25 before reading snapshots, even if its contents are
+unusable.</p>
+<p><code>invalidate --code 18</code>, <code>24</code> or <code>25</code>
+atomically replaces unreadable or malformed old state with the requested
+failure latch, without printing its bytes or fields. A recognizable
+exact integer human hold keeps 25. Valid existing pins retain their
+metadata; malformed pins become minimal latch objects. Recovery uses the
+same temporary-file replacement and file/directory synchronization as
+normal state writes. If the containing directory cannot be written or
+synchronized, durability cannot be established and publication remains
+refused.</p>
 <p>The merge stage retains authenticated GitHub CLI use in the trusted
 shell. Its final <code>_merge_pr()</code> call stays outside the
 provider child environment, with both independent gate evaluations,
