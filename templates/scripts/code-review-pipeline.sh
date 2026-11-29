@@ -137,28 +137,16 @@ cap_review_comment() {
     (*x*) set +x; local _bpub_trace=1 ;;
     (*) local _bpub_trace=0 ;;
   esac
-  local body limit="$BUREAU_COMMENT_MAX_BYTES" suffix="${REVIEW_RUN_FOOTER:-}" notice
-  body=$(printf '%s' "$1" | bureau_redact && printf x) || { local _bpub_rc=$?; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return "$_bpub_rc"; }
-  body=${body%x}
-  # A scanner notice precedes the original trailing LF, not necessarily the
-  # physical last line. Preserve clean trailing whitespace unless a notice exists.
-  body=$(printf '%s' "$body" | python3 -I -B -c '
-import re, sys
-body = sys.stdin.read()
-trimmed = body.rstrip("\n")
-notice = trimmed.rsplit("\n", 1)[-1]
-pattern = r"Bureau redacted [1-9][0-9]* value\(s\) before publishing \(rules: [a-z-]+(?:, [a-z-]+)*\)\."
-sys.stdout.write(trimmed if re.fullmatch(pattern, notice) else body)
-' && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
-  body=${body%x}
-  notice=${body##*$'\n'}
-  case "$notice" in
-    'Bureau redacted '*') before publishing (rules: '*').')
-      body=${body%$'\n'*}
-      if [ -n "$suffix" ]; then suffix+=$'\n'; fi
-      suffix+="$notice"
-      ;;
-  esac
+  local body parts limit="$BUREAU_COMMENT_MAX_BYTES" suffix="${REVIEW_RUN_FOOTER:-}" notice
+  parts=$(printf '%s' "$1" | bureau_redact --parts && printf x) || { local _bpub_rc=$?; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return "$_bpub_rc"; }
+  parts=${parts%x}
+  parts=${parts#*$'\n'}
+  notice=${parts%%$'\n'*}
+  body=${parts#*$'\n'}
+  if [ -n "$notice" ]; then
+    if [ -n "$suffix" ]; then suffix+=$'\n'; fi
+    suffix+="$notice"
+  fi
   if [ -n "$suffix" ]; then
     limit=$((limit - ${#suffix} - 1))
   fi

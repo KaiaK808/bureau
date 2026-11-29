@@ -86,6 +86,7 @@ def main():
     parser.add_argument('--key')
     parser.add_argument('--expect', default='')
     parser.add_argument('--max-bytes', type=int, default=60000)
+    parser.add_argument('--notice', default='')
     args = parser.parse_args()
     try:
         record = read_record(args.record)
@@ -97,20 +98,19 @@ def main():
                           f'Answer: {hold_id}\n{INSTRUCTIONS}\n\n')
                 body = sys.stdin.read()
                 # Reserve metadata and operator instructions before fitting public prose.
-                room = args.max_bytes - len(prefix.encode())
-                record = dict(key=args.key, branch=args.branch, id=hold_id, body=prefix + body, pending=True)
+                # The scanner passes its notice separately. Body text never
+                # acquires reserved space by imitating a publication notice.
+                notice = '\n' + args.notice if args.notice else ''
+                if len(args.notice.encode('ascii')) > 1024: raise ValueError('publication notice exceeds bound')
+                room = args.max_bytes - len(prefix.encode()) - len(notice.encode())
+                record = dict(key=args.key, branch=args.branch, id=hold_id, body=prefix + body + notice, pending=True)
                 save(args.record, record)
                 if room < 128: raise ValueError('comment cap cannot hold decision metadata and instructions')
                 if len(body.encode()) > room:
                     note = '\n[Questions truncated; reissue if needed.]'
-                    # Outbound redaction precedes this cap. Retain its fixed
-                    # notice even when the questions themselves must be cut.
-                    last = body.rstrip('\r\n').rsplit('\n', 1)[-1]
-                    if re.fullmatch(r'Bureau redacted [1-9][0-9]* value\(s\) before publishing \(rules: [a-z-]+(?:, [a-z-]+)*\)\.', last):
-                        note += '\n' + last
                     if len(note.encode()) > room: raise ValueError('comment cap cannot hold publication notice')
                     body = body.encode()[:room - len(note.encode())].decode('utf-8', 'ignore') + note
-                record['body'] = prefix + body
+                record['body'] = prefix + body + notice
                 save(args.record, record)
             if len(record['body'].encode()) > args.max_bytes: raise ValueError('saved hold exceeds comment cap')
             print(record['body'], end='')

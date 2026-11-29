@@ -177,7 +177,7 @@ echo 'PASS 2 post_comment posts a 200 KB comment fitted; a short one unchanged'
 python3 - "$T/linear/scripts/bureau-config.sh" <<'PY'
 import sys
 p = sys.argv[1]; src = open(p).read()
-old = '  if capped=$(bureau_cap_comment "$body" && printf x); then\n'
+old = '  if capped=$(bureau_cap_comment "$body" "$limit" && printf x); then\n'
 assert src.count(old) == 1, 'cap call not found'
 open(p, 'w').write(src.replace(old, '  if false; then\n'))
 PY

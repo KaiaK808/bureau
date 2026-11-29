@@ -325,6 +325,15 @@ def private_environ(stream):
         raise RedactionError('Secret scanner failed.') from None
 
 
+MAX_PUBLICATION_NOTICE_BYTES = 1024
+
+
+def append_publication_notice(body, notice):
+    if not notice: return body
+    ending = body[len(body.rstrip('\n')):]
+    return body.rstrip('\n') + '\n' + notice + ending
+
+
 def publication(text, warn=True, environ=None):
     # Publishers must not discard controls after scanning and join token pieces.
     # HT and LF survive the shell, JSON and form transports unchanged. Refuse
@@ -332,14 +341,18 @@ def publication(text, warn=True, environ=None):
     if any((ord(char) < 32 and char not in '\t\n') or 127 <= ord(char) <= 159 for char in text):
         raise RedactionError('Secret scanner failed.')
     body, counts = redact(text, environ)
+    # Only scanner-produced counts and rule IDs enter this separate field.
+    # Refuse rather than truncate a notice exceeding the fixed ASCII byte bound.
+    notice = ''
     if counts:
-        ending = body[len(body.rstrip('\n')):]
-        body = body.rstrip('\n') + '\nBureau redacted %d value(s) before publishing (rules: %s).' % (
-            sum(count for _, count in counts), ', '.join(rule for rule, _ in counts)) + ending
+        notice = 'Bureau redacted %d value(s) before publishing (rules: %s).' % (
+            sum(count for _, count in counts), ', '.join(rule for rule, _ in counts))
+        if len(notice.encode('ascii')) > MAX_PUBLICATION_NOTICE_BYTES:
+            raise RedactionError('Secret scanner failed.')
     own = any(rule == 'bureau-own-secret' for rule, _ in counts)
     if own and warn:
         print('Bureau warning: bureau-own-secret detected; the secret should be rotated.', file=sys.stderr)
-    return body, own
+    return body, notice, own
 
 
 def _json_tokens(text):
@@ -1242,9 +1255,10 @@ def main():
             if args.command == 'publish-shell':
                 with os.fdopen(args.secrets_fd, 'rb') as private:
                     environ = private_environ(private)
-            body, own = publication(sys.stdin.buffer.read().decode('utf-8'),
-                                    warn=args.command == 'publish', environ=environ)
-            output = (('own\n' if own else 'ok\n') if args.command == 'publish-shell' else '') + body
+            body, notice, own = publication(sys.stdin.buffer.read().decode('utf-8'),
+                                            warn=args.command == 'publish', environ=environ)
+            output = (('own\n' if own else 'ok\n') + notice + '\n' + body
+                      if args.command == 'publish-shell' else append_publication_notice(body, notice))
             # Encode everything before the first write, including on Python 3.9.
             sys.stdout.buffer.write(output.encode('utf-8'))
             return 0

@@ -642,12 +642,18 @@ def main():
                 # All Linear CRUD stays in the existing helper. No provider call.
                 lookup = ['bash', '-c', setup + 'get_issue_comments "$2"',
                           'bureau-acceptance-delivery', str(args.config_script.resolve()), issue]
-                # post_comment can cooperatively exit this shell 0 without
+                # The transport can cooperatively exit this shell 0 without
                 # posting. Only a successful return reaches the acknowledgment.
+                # The private scanner result stays split until the body cap.
                 command = ['bash', '-c', setup + '_bureau_acceptance_publish() { '
                            'case $- in (*x*) set +x; local trace=1 ;; (*) local trace=0 ;; esac; '
-                           'local body rc; body=$(cat && printf x); body=${body%x}; '
-                           'post_comment "$2" "$body" >/dev/null && printf published; rc=$?; '
+                           'local parts body notice capped rc limit=${BUREAU_COMMENT_MAX_BYTES:-60000}; '
+                           'parts=$(cat && printf x); parts=${parts%x}; parts=${parts#*$\'\\n\'}; '
+                           'notice=${parts%%$\'\\n\'*}; body=${parts#*$\'\\n\'}; '
+                           'if [ -n "$notice" ]; then limit=$((limit - ${#notice} - 1)); fi; '
+                           'if capped=$(bureau_cap_comment "$body" "$limit" && printf x); then body=${capped%x}; fi; '
+                           'if [ -n "$notice" ]; then body+=$\'\\n\'"$notice"; fi; '
+                           '_bureau_post_comment "$2" "$body" >/dev/null && printf published; rc=$?; '
                            'if [ "$trace" = 1 ]; then set -x; fi; return "$rc"; }; _bureau_acceptance_publish "$@"',
                            'bureau-acceptance-delivery', str(args.config_script.resolve()), issue]
             else:
@@ -663,7 +669,10 @@ def main():
             if code or allowed != 'authorized': return False
             try:
                 if not scanner_ready: raise ValueError
-                body, _ = sibling('bureau-redact').publication(body, environ=scanner_environ)
+                redactor = sibling('bureau-redact')
+                body, notice, own = redactor.publication(body, environ=scanner_environ)
+                body = (('own\n' if own else 'ok\n') + notice + '\n' + body
+                        if destination == 'ticket' else redactor.append_publication_notice(body, notice))
             except Exception:
                 print('Secret scanner failed; publication stopped.', file=sys.stderr)
                 return False

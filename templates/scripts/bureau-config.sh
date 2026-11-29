@@ -1471,33 +1471,21 @@ move_issue() {
 BUREAU_COMMENT_MAX_BYTES=60000
 bureau_cap_comment() {
   printf '%s' "$1" | python3 -I -B -c '
-import re, sys
+import sys
 limit = int(sys.argv[1])
 data = sys.stdin.buffer.read().decode("utf-8", "replace").encode("utf-8")
 original_size, max_bytes = len(data), limit
 if len(data) <= limit:
     sys.stdout.buffer.write(data)
     sys.exit(0)
-# Reserve the final notice before looking for a tail cut. Trailing LF can
-# otherwise consume the entire tail budget and leave the notice in the cut.
-suffix = b""
-match = re.search(rb"(?:^|\n)(Bureau redacted [1-9][0-9]* value\(s\) before publishing \(rules: [a-z-]+(?:, [a-z-]+)*\)\.)(\n*)\Z", data)
-if match:
-    suffix = b"\n" + match[1]
-    data = data[:match.start()]
-    limit -= len(suffix)
-    if limit < 0:
-        sys.exit(1)
-    if len(data) <= limit:
-        sys.stdout.buffer.write(data + suffix)
-        sys.exit(0)
+# All input is ordinary body text. Publishers reserve trusted metadata separately.
 def note(cut):
     return ("\n\n[… %d bytes cut from the middle of this comment: it was longer than the %d bytes"
             " Bureau posts to Linear and GitHub. …]\n\n" % (cut, max_bytes)).encode("utf-8")
 # The number of cut bytes has at most as many digits as the whole length.
 room = limit - len(note(original_size))
 if room < 2:
-    sys.stdout.buffer.write(data[:limit].decode("utf-8", "ignore").encode("utf-8") + suffix)
+    sys.stdout.buffer.write(data[:limit].decode("utf-8", "ignore").encode("utf-8"))
     sys.exit(0)
 NEAR = 4096
 tail_start = len(data) - (room - room // 2)
@@ -1516,7 +1504,7 @@ if cut_at >= 0:
 # A cut between two lines far from any break can split a character; drop its bytes.
 head = head.decode("utf-8", "ignore").encode("utf-8")
 tail = tail.decode("utf-8", "ignore").encode("utf-8")
-sys.stdout.buffer.write(head + note(original_size - len(head) - len(tail) - len(suffix)) + tail + suffix)
+sys.stdout.buffer.write(head + note(original_size - len(head) - len(tail)) + tail)
 ' "${2:-$BUREAU_COMMENT_MAX_BYTES}"
 }
 
@@ -1554,12 +1542,14 @@ _bureau_redact_snapshot() {
   return "$_bpub_rc"
 }
 
-# Capture the complete protocol before forwarding anything. FD 3 carries the
-# snapshot; FD 4 restores stdin and is closed before the scanner starts.
+# Capture the complete protocol before forwarding anything: status LF, notice LF,
+# then body. The notice is empty or at most 1024 ASCII bytes. --parts preserves
+# these fields for capping/splitting; --text appends the notice for direct delivery.
+# FD 3 carries the snapshot; FD 4 restores stdin before the scanner starts.
 bureau_redact() {
 (
   { set +x; } 2>/dev/null
-  local output
+  local output body notice ending
   if output=$(
        { _bureau_redact_snapshot 2>/dev/null | _bureau_redact_python publish-shell --secrets-fd 3 \
            3<&0 <&4 4<&- 2>/dev/null && printf x; } 4<&0
@@ -1570,7 +1560,26 @@ bureau_redact() {
       own$'\n'*) echo 'Bureau warning: bureau-own-secret detected; the secret should be rotated.' >&2 ;;
       *) echo 'Secret scanner failed; publication stopped.' >&2; return 1 ;;
     esac
-    printf '%s' "${output#*$'\n'}"
+    body=${output#*$'\n'}
+    case "$body" in
+      *$'\n'*) ;;
+      *) echo 'Secret scanner failed; publication stopped.' >&2; return 1 ;;
+    esac
+    notice=${body%%$'\n'*}
+    body=${body#*$'\n'}
+    [ "${#notice}" -le 1024 ] || { echo 'Secret scanner failed; publication stopped.' >&2; return 1; }
+    case "${1:---text}" in
+      --parts) printf '%s' "$output" ;;
+      --text)
+        if [ -n "$notice" ]; then
+          ending=${body##*[!$'\n']}
+          printf '%s\n%s%s' "${body%"$ending"}" "$notice" "$ending"
+        else
+          printf '%s' "$body"
+        fi
+        ;;
+      *) return 1 ;;
+    esac
   else
     echo 'Secret scanner failed; publication stopped.' >&2
     return 1
@@ -1586,18 +1595,23 @@ post_comment() {
     (*x*) set +x; local _bpub_trace=1 ;;
     (*) local _bpub_trace=0 ;;
   esac
-  local ref="$1" body="$2" capped
+  local ref="$1" body="$2" capped parts notice='' limit="${BUREAU_COMMENT_MAX_BYTES:-60000}"
   if [ "${BUREAU_DRY_RUN:-0}" != 1 ]; then
-    body=$(printf '%s' "$body" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
-    body=${body%x}
+    parts=$(printf '%s' "$body" | bureau_redact --parts && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+    parts=${parts%x}
+    parts=${parts#*$'\n'}
+    notice=${parts%%$'\n'*}
+    body=${parts#*$'\n'}
   fi
   # Ordinary automation cannot impersonate a decision or a runtime hold.
   case "$body" in 'Answer:'*|'<!-- bureau-implement-hold:'*) body="## Bureau update"$'\n\n'"$body" ;; esac
-  if capped=$(bureau_cap_comment "$body" && printf x); then
+  if [ -n "$notice" ]; then limit=$((limit - ${#notice} - 1)); fi
+  if capped=$(bureau_cap_comment "$body" "$limit" && printf x); then
     body="${capped%x}"
   else
     echo "post_comment: could not fit the comment for $ref to the size limit; posting it unchanged" >&2
   fi
+  if [ -n "$notice" ]; then body+=$'\n'"$notice"; fi
   _bureau_post_comment "$ref" "$body"
   local _bpub_rc=$?
   if [ "$_bpub_trace" = 1 ]; then set -x; fi
@@ -1617,7 +1631,7 @@ _bureau_post_comment() {
     if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 0
   fi
-  body=$(printf '%s' "$body" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+  body=$(printf '%s' "$body" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
   body=${body%x}
   local uuid
   uuid=$(_resolve_issue_uuid "$ref") || { local _bpub_rc=$?; if [ "$_bpub_trace" = 1 ]; then set -x; fi; return "$_bpub_rc"; }
@@ -1844,7 +1858,7 @@ comment_on_branch_pr() {
     if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 0
   fi
-  text=$(printf '%s\n' "$text" | bureau_redact && printf x) || {
+  text=$(printf '%s\n' "$text" | bureau_redact --text && printf x) || {
     [ "${3:-}" != required ] || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
     if [ "$_bpub_trace" = 1 ]; then set -x; fi
     return 0
@@ -1960,15 +1974,18 @@ post_implementation_hold() {
     (*x*) set +x; local _bpub_trace=1 ;;
     (*) local _bpub_trace=0 ;;
   esac
-  local issue="$1" branch="$2" body="$3" key="${4:-${BUREAU_STAGE_ATTEMPT_ID:-${BUREAU_RUN_ID:-}}}" record prepared
+  local issue="$1" branch="$2" body="$3" key="${4:-${BUREAU_STAGE_ATTEMPT_ID:-${BUREAU_RUN_ID:-}}}" record prepared parts notice
   if [ "${BUREAU_DRY_RUN:-0}" = 1 ]; then echo "[DRY_RUN] publish implementation hold for $issue" >&2; { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }; fi
   body=$(bureau_comment_projection "$body" && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   body=${body%x}
-  body=$(printf '%s' "$body" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
-  body=${body%x}
+  parts=$(printf '%s' "$body" | bureau_redact --parts && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+  parts=${parts%x}
+  parts=${parts#*$'\n'}
+  notice=${parts%%$'\n'*}
+  body=${parts#*$'\n'}
   record="$(bureau_common_dir)/bureau/implementation-holds/$issue.json" || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   prepared=$(printf '%s' "$body" | python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-hold-context.py" reserve \
-    --record "$record" --branch "$branch" --key "$key" --max-bytes "${BUREAU_COMMENT_MAX_BYTES:-60000}" && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
+    --record "$record" --branch "$branch" --key "$key" --notice "$notice" --max-bytes "${BUREAU_COMMENT_MAX_BYTES:-60000}" && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   prepared=${prepared%x}
   _bureau_post_comment "$issue" "$prepared" || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 24; }
   if [ "${BUREAU_DRY_RUN:-0}" != 1 ]; then
@@ -2897,7 +2914,7 @@ alert_telegram() {
   if [ -n "$log_tail" ]; then
     body=$(printf '%s\n\nLog tail:\n```\n%s\n```' "$body" "$log_tail")
   fi
-  body=$(printf '%s' "$body" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }
+  body=$(printf '%s' "$body" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 0; }
   body=${body%x}
   # The token (it is in the URL), the chat id and the text (its log tail can
   # hold whatever a failing tool printed) reach curl on stdin (-K -), never in

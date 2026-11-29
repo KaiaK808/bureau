@@ -772,12 +772,12 @@ case $- in
   (*x*) set +x; _bpub_trace=1 ;;
   (*) _bpub_trace=0 ;;
 esac
-SUBJECT=$(printf '%s' "$SUBJECT" | bureau_redact && printf x) || {
+SUBJECT=$(printf '%s' "$SUBJECT" | bureau_redact --text && printf x) || {
   if [ "$_bpub_trace" = 1 ]; then set -x; fi
   on_failure "$EXIT_GH_FAILED" "PR title scanning"
 }
 SUBJECT=${SUBJECT%x}
-PR_BODY=$(printf '%s' "$PR_BODY" | bureau_redact && printf x) || {
+PR_BODY=$(printf '%s' "$PR_BODY" | bureau_redact --text && printf x) || {
   if [ "$_bpub_trace" = 1 ]; then set -x; fi
   on_failure "$EXIT_GH_FAILED" "PR body scanning"
 }

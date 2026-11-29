@@ -632,7 +632,7 @@ open_or_update_pr_draft() {
   else
     bureau_ticket_checkpoint "$ISSUE"
     local publish_title publish_body body
-    publish_title=$(printf '%s' "$issue: $title" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    publish_title=$(printf '%s' "$issue: $title" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
     publish_title=${publish_title%x}
     body="## Summary
 Implementation of $issue: $title (in progress).
@@ -640,7 +640,7 @@ Implementation of $issue: $title (in progress).
 Draft PR — see Linear issue for status.
 
 Generated with [Claude Code](https://claude.com/claude-code)"
-    publish_body=$(printf '%s' "$body" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    publish_body=$(printf '%s' "$body" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
     publish_body=${publish_body%x}
     bureau_gh_pr_retry "$BRANCH" create --draft \
       --title "$publish_title" \
@@ -674,7 +674,7 @@ open_or_update_pr_ready() {
   else
     bureau_ticket_checkpoint "$ISSUE"
     local publish_title publish_body body
-    publish_title=$(printf '%s' "$issue: $title" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    publish_title=$(printf '%s' "$issue: $title" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
     publish_title=${publish_title%x}
     body="## Summary
 Implementation of $issue: $title
@@ -683,7 +683,7 @@ Implemented from tasks.md spec.
 See Linear issue for full context.
 
 Generated with [Claude Code](https://claude.com/claude-code)"
-    publish_body=$(printf '%s' "$body" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
+    publish_body=$(printf '%s' "$body" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 18; }
     publish_body=${publish_body%x}
     bureau_gh_pr_retry "$BRANCH" create \
       --title "$publish_title" \

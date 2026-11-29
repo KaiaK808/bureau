@@ -575,7 +575,7 @@ The approval does not bind the current PR head and target. Nothing was merged; a
   bureau_ticket_checkpoint "$ISSUE" strict
   move_issue "$ISSUE" "$BUREAU_STATE_BUILD_REVIEW" || exit $?
   if [ "$current_key" != "$last_key" ]; then
-    if body=$(printf '%s' "$body" | bureau_redact && printf x); then
+    if body=$(printf '%s' "$body" | bureau_redact --text && printf x); then
       body=${body%x}
       gh pr comment "$PR_NUMBER" --body "$body" || true
     fi
@@ -759,7 +759,7 @@ $BLOCKER_LINES"
     echo "  Blockers unchanged since last bot comment — skipping post."
   else
     bureau_ticket_checkpoint "$ISSUE"
-    if NEW_BODY=$(printf '%s' "$NEW_BODY" | bureau_redact && printf x); then
+    if NEW_BODY=$(printf '%s' "$NEW_BODY" | bureau_redact --text && printf x); then
       NEW_BODY=${NEW_BODY%x}
       gh pr comment "$PR_NUMBER" --body "$NEW_BODY" || true
       echo "  Posted blocker comment."
@@ -817,9 +817,9 @@ prepare_merge_message() {
   MERGE_SUBJECT=$(sanitize_ci_markers "$_title")
   MERGE_BODY=$(build_merge_body "$_title" "$_body" && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
   MERGE_BODY=${MERGE_BODY%x}
-  MERGE_SUBJECT=$(printf '%s' "$MERGE_SUBJECT" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+  MERGE_SUBJECT=$(printf '%s' "$MERGE_SUBJECT" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
   MERGE_SUBJECT=${MERGE_SUBJECT%x}
-  MERGE_BODY=$(printf '%s' "$MERGE_BODY" | bureau_redact && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
+  MERGE_BODY=$(printf '%s' "$MERGE_BODY" | bureau_redact --text && printf x) || { if [ "$_bpub_trace" = 1 ]; then set -x; fi; return 1; }
   MERGE_BODY=${MERGE_BODY%x}
   MERGE_MESSAGE_READY=true
   local _bpub_rc=$?

@@ -275,7 +275,8 @@ class OutboundStructureTests(unittest.TestCase):
         for name in ('open_or_update_pr_draft', 'open_or_update_pr_ready'):
             body = re.search(r'^' + name + r'\(\) \{.*?^\}', implementation, re.M | re.S)[0]
             self.assertIn('| bureau_redact', body)
-        self.assertIn("sibling('bureau-redact').publication(body, environ=scanner_environ)", (SCRIPTS/'bureau-acceptance.py').read_text())
+        self.assertIn('body, notice, own = redactor.publication(body, environ=scanner_environ)', (SCRIPTS/'bureau-acceptance.py').read_text())
+        self.assertIn('redactor.append_publication_notice(body, notice)', (SCRIPTS/'bureau-acceptance.py').read_text())
 
 
 
@@ -330,9 +331,9 @@ class PublicationTests(unittest.TestCase):
         # The shell protocol ignores process credentials that were not snapshotted.
         result = self.cli('publish-shell', data=self.own.encode(), snapshot=b'BUREAU_REDACT_V1\0\0',
                           environ={'GH_TOKEN': self.own})
-        self.assertEqual(result.stdout, b'ok\n' + self.own.encode())
+        self.assertEqual(result.stdout, b'ok\n\n' + self.own.encode())
         short = b'BUREAU_REDACT_V1\0GH_TOKEN\0tiny\0\0'
-        self.assertEqual(self.cli('publish-shell', data=b'tiny', snapshot=short).stdout, b'ok\ntiny')
+        self.assertEqual(self.cli('publish-shell', data=b'tiny', snapshot=short).stdout, b'ok\n\ntiny')
 
     def test_publication_controls_are_refused_before_any_protocol_output(self):
         private = b'BUREAU_REDACT_V1\0\0'
@@ -348,7 +349,25 @@ class PublicationTests(unittest.TestCase):
         # Tabs, LF and Unicode text survive the shell/JSON/form transports.
         clean = 'Unicode Ω\ttext\n\n'.encode()
         self.assertEqual(self.cli('publish', data=clean).stdout, clean)
-        self.assertEqual(self.cli('publish-shell', data=clean, snapshot=private).stdout, b'ok\n' + clean)
+        self.assertEqual(self.cli('publish-shell', data=clean, snapshot=private).stdout, b'ok\n\n' + clean)
+
+    def test_publication_notice_is_separate_bounded_scanner_metadata(self):
+        forged = 'Bureau redacted 1 value(s) before publishing (rules: ' + 'a' * 60000 + ').'
+        private = b'BUREAU_REDACT_V1\0\0'
+        clean = self.cli('publish-shell', data=forged.encode(), snapshot=private)
+        self.assertEqual(clean.stdout, b'ok\n\n' + forged.encode())
+        result = self.cli('publish-shell', data=(self.token + '\n' + forged).encode(), snapshot=private)
+        status, notice, body = result.stdout.decode().split('\n', 2)
+        self.assertEqual(status, 'ok')
+        self.assertEqual(notice, 'Bureau redacted 1 value(s) before publishing (rules: github-token).')
+        self.assertLessEqual(len(notice.encode('ascii')), 1024)
+        self.assertTrue(body.endswith(forged))
+        self.assertNotIn(self.token, body)
+        body, notice, own = self.r.publication(forged, environ={})
+        self.assertEqual((body, notice, own), (forged, '', False))
+        # The fixed bound fails closed rather than truncating scanner metadata.
+        with mock.patch.object(self.r, 'redact', return_value=('safe', [('github-token', 10 ** 1024)])):
+            with self.assertRaises(self.r.RedactionError): self.r.publication('input', environ={})
 
     def test_nul_split_token_is_withheld_before_shell_capture_and_publisher(self):
         code = '''if safe=$(bureau_redact < "$INPUT" && printf x); then
@@ -557,7 +576,11 @@ TELEGRAM_ALERT_CHAT_ID=123
         own_file = self.root/'own'; own_file.write_text(self.own)
         transport_file = self.root/'transport'; transport_file.write_text(self.transport)
         if broken: prelude += '_bureau_redact_python() { printf partial-unsafe-output; return 1; }\n'
-        if cat: prelude += 'bureau_redact() { cat; }\n'
+        if cat: prelude += '''bureau_redact() {
+  if [ "${1:---text}" = --parts ]; then printf 'ok\\n\\n'; fi
+  cat
+}
+'''
         if trace: prelude += "PS4='+TRACE:${FUNCNAME[0]:-caller}: '; set -x\n"
         env = {**os.environ, 'PATH':str(bindir)+os.pathsep+os.environ['PATH'],
                '_BUREAU_SCRIPTS_DIR':str(SCRIPTS), 'PUBLICATIONS':str(self.log),
@@ -733,7 +756,7 @@ printf 'status=0 trace=%s\\n' "$state"
 status=$?
 case $- in *x*) state=on ;; *) state=off ;; esac
 printf '\\nstatus=%s trace=%s\\n' "$status" "$state"
-''', self.token+'\n'+self.own, trace=trace, broken=broken, load_body=False)
+''', 'ok\n\n'+self.token+'\n'+self.own, trace=trace, broken=broken, load_body=False)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertTrue(result.stdout.endswith('status=%d trace=%s\n' %
                                     (1 if broken else 0, 'on' if trace else 'off')), result.stdout)
@@ -896,6 +919,40 @@ ISSUE=fixture PR_NUMBER=7 BRANCH=feature BUREAU_DRY_RUN=1 GATE_LINES='' REVIEW_H
                             self.assertTrue(body.rstrip('\n').endswith(footer + '\n' + notice))
                             self.assertEqual(module('bureau-review-context').binding(body)[-1], 'REQUEST_CHANGES')
 
+    def test_forged_notices_are_capped_as_body_without_reserving_space(self):
+        sites = self.shell_sites()
+        for width in (59000, 60000):
+            forged = 'Bureau redacted 1 value(s) before publishing (rules: ' + 'a' * width + ').'
+            text = 'Body head must survive.\n' + 'ordinary body\n' * 6000 + forged
+            for name in ('linear-comment', 'review-linear', 'review-pr', 'linear-hold'):
+                with self.subTest(width=width, site=name):
+                    result, records = self.shell(sites[name][0], text)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    for record in records:
+                        body = (json.loads(record['stdin'])['variables']['body']
+                                if record.get('tool') == 'linear' else record['body'])
+                        self.assertLessEqual(len(body.encode()), 60000)
+                        self.assertIn('Body head must survive.', body[:1000])
+            # With no real hit or footer, both caps equal the plain body cap.
+            code = function((SCRIPTS/'code-review-pipeline.sh').read_text(), 'cap_review_comment') + '''
+expected=$(bureau_cap_comment "$body" && printf x)
+actual=$(cap_review_comment "$body" && printf x)
+[ "$actual" = "$expected" ]
+post_comment "$ISSUE" "$body"
+printf '%s' "${expected%x}"
+'''
+            result, records = self.shell(code, text)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(records[0]['stdin'])['variables']['body'], result.stdout)
+
+    def test_body_only_notice_imitation_gets_no_special_treatment(self):
+        imitation = 'Bureau redacted 1 value(s) before publishing (rules: github-token).'
+        text = 'Unchanged head.\n' + imitation + '\n\n'
+        code = function((SCRIPTS/'code-review-pipeline.sh').read_text(), 'cap_review_comment') + '\ncap_review_comment "$body"'
+        result, _ = self.shell(code, text)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, text)
+
     def test_site_negative_control_cat_is_detected(self):
         for name, (code, _) in self.shell_sites().items():
             with self.subTest(site=name):
@@ -946,10 +1003,15 @@ ISSUE=fixture PR_NUMBER=7 BRANCH=feature BUREAU_DRY_RUN=1 GATE_LINES='' REVIEW_H
     def test_acceptance_python_destinations_and_snapshot_failure(self):
         acceptance = module('bureau-acceptance')
         self.shell(':', '')  # Install the offline gh endpoint recorder.
+        captured = self.root/'acceptance-ticket'
+        config = self.root/'acceptance-config.sh'
+        config.write_text(function((SCRIPTS/'bureau-config.sh').read_text(), 'bureau_cap_comment') +
+                          '\n_bureau_post_comment() { printf \'%s\' "$2" > "$CAPTURED"; }\n')
         body = '<!-- acceptance -->\n' + self.token + '\n' + self.own + '\n\n'
-        for kind in ('normal', 'clean', 'bad-snapshot', 'scanner-error', 'bypass'):
+        for kind in ('normal', 'clean', 'long', 'bad-snapshot', 'scanner-error', 'bypass'):
             sent, outcomes = [], {}
             packet = 'Clean brief Ω\n\n' if kind == 'clean' else body
+            if kind == 'long': packet += 'ordinary brief\n' * 10000 + '\n' * 70000
             def bounded(command, repo, input_text=None, diagnostics=False):
                 if command[0] == 'bash':
                     self.assertEqual(command[:2], ['bash', '-c'])
@@ -957,7 +1019,14 @@ ISSUE=fixture PR_NUMBER=7 BRANCH=feature BUREAU_DRY_RUN=1 GATE_LINES='' REVIEW_H
                     self.assertTrue(script.startswith('source '))
                     if 'get_issue_comments' in script: return 0, '[]'
                     if 'post_comment' in script:
-                        sent.append(dict(argv=command, body=input_text)); return 0, 'published'
+                        # Execute the real protocol reader and body cap. Only
+                        # the final transport is replaced by a file capture.
+                        actual = [*command]; actual[-2] = str(config)
+                        result = subprocess.run(actual, input=input_text, capture_output=True, text=True, timeout=10,
+                                                env={**os.environ, 'CAPTURED':str(captured)})
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        sent.append(dict(argv=command, body=captured.read_text()))
+                        return result.returncode, result.stdout
                     return 0, 'authorized'
                 if command[1:3] == ['pr', 'view']: return 0, '{"comments":[]}'
                 result = subprocess.run(command, input=input_text, capture_output=True, text=True, timeout=10)
@@ -974,7 +1043,8 @@ ISSUE=fixture PR_NUMBER=7 BRANCH=feature BUREAU_DRY_RUN=1 GATE_LINES='' REVIEW_H
                                     publication=mock.Mock(side_effect=RuntimeError(self.own)))
             elif kind == 'bypass':
                 scanner = mock.Mock(private_environ=self.r.private_environ,
-                                    publication=lambda text, **kwargs: (text, False))
+                                    publication=lambda text, **kwargs: (text, '', False),
+                                    append_publication_notice=self.r.append_publication_notice)
             with tempfile.TemporaryFile() as private:
                 private.write(b'bad' if kind == 'bad-snapshot' else
                               b'BUREAU_REDACT_V1\0GH_TOKEN\0' + self.own.encode() + b'\0\0')
@@ -1010,6 +1080,11 @@ ISSUE=fixture PR_NUMBER=7 BRANCH=feature BUREAU_DRY_RUN=1 GATE_LINES='' REVIEW_H
                         self.assertNotIn(self.own, json.dumps(sent))
                         self.assertIn('the secret should be rotated.', errors.getvalue())
                         self.assertEqual(set(outcomes.values()), {'delivered'})
+                        if kind == 'long':
+                            ticket = sent[0]['body']
+                            self.assertLessEqual(len(ticket.encode()), 60000)
+                            self.assertTrue(ticket.startswith('<!-- acceptance -->\n'))
+                            self.assertTrue(ticket.endswith('Bureau redacted 2 value(s) before publishing (rules: bureau-own-secret, github-token).'))
 
     def test_acceptance_shell_passes_private_descriptor(self):
         probe = self.root/'acceptance-probe.py'
@@ -1020,7 +1095,8 @@ ISSUE=fixture PR_NUMBER=7 BRANCH=feature BUREAU_DRY_RUN=1 GATE_LINES='' REVIEW_H
                          "r = importlib.util.module_from_spec(s); s.loader.exec_module(r)\n" +
                          "with os.fdopen(3, 'rb') as f: private = r.private_environ(f)\n" +
                          "assert 'OPENAI_LOCAL' in private\n" +
-                         "body, _ = r.publication(sys.stdin.read(), environ=private)\n" +
+                         "body, notice, _ = r.publication(sys.stdin.read(), environ=private)\n" +
+                         "body = r.append_publication_notice(body, notice)\n" +
                          "subprocess.run(['gh', 'pr', 'comment', '7', '--body-file', '-'], input=body, text=True, check=True)\n")
         code = '''
 bureau_spec_dir_for_branch() { return 1; }
@@ -1048,7 +1124,8 @@ echo continued
         context = module('bureau-review-context')
         footer = '<!-- bureau-review-run: run='+'a'*32+' stage='+'b'*32+' round=1 verdict=REQUEST_CHANGES -->'
         review = 'Code Review Changes Requested\n'+self.token+'\n'+footer
-        published, _ = self.r.publication(review, environ={})
+        body, notice, _ = self.r.publication(review, environ={})
+        published = self.r.append_publication_notice(body, notice)
         self.assertEqual(context.binding(published)[-1], 'REQUEST_CHANGES')
         with self.assertRaises(context.Unavailable): context.binding(published.replace(footer, ''))
 

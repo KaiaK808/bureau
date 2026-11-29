@@ -230,13 +230,14 @@ PIPELINE_EOF
     "$REPO_ROOT/templates/scripts/bureau-redact.py" "$REPO_ROOT/templates/scripts/bureau-secrets.py" "$REPO_ROOT/templates/scripts/bureau-scan.py" \
     "$REPO_ROOT/templates/scripts/bureau-gates.py" "$REPO_ROOT/templates/scripts/bureau-activity.py" \
     "$REPO_ROOT/templates/scripts/bureau-process.py" "$REPO_ROOT/templates/scripts/bureau-paths.py" "$sb/scripts/"
-  sed -n -e '/^bureau_acceptance_brief() {/,/^}/p' -e '/^_bureau_redact_python() {/,/^}/p' -e '/^_bureau_redact_snapshot() {/,/^}/p' \
+  sed -n -e '/^bureau_acceptance_brief() {/,/^}/p' -e '/^bureau_cap_comment() {/,/^}/p' -e '/^_bureau_redact_python() {/,/^}/p' -e '/^_bureau_redact_snapshot() {/,/^}/p' \
     "$REPO_ROOT/templates/scripts/bureau-config.sh" >> "$sb/scripts/bureau-config.sh"
   cat >> "$sb/scripts/bureau-config.sh" <<'ACCEPTANCE'
 _BUREAU_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bureau_spec_dir_for_branch() { return 1; }
 get_issue_comments() { echo '[]'; }
 post_comment() { printf '%s\n' "$2" >> "$STATE_FILE.comments"; }
+_bureau_post_comment() { post_comment "$@"; }
 ACCEPTANCE
   mkdir -p "$sb/bin"
   cat > "$sb/bin/gh" <<'GH'
