@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -64,10 +65,17 @@ class Fixture:
         p = subprocess.run(['git', *args], env=env, cwd=self.repo, capture_output=True, text=True, timeout=10)
         if events.stat().st_size:
             boundary.atomic(self.attempts, {'attempts':[json.loads(line) for line in events.read_text().splitlines()]})
+        imports = events.with_suffix('.imports.jsonl')
+        if imports.exists():
+            with self.attempts.with_suffix('.imports.jsonl').open('a') as out: out.write(imports.read_text())
         return p, events
 
 
 class BoundaryTests(unittest.TestCase):
+    @staticmethod
+    def function(file, name):
+        return re.search(r'^' + name + r'\(\) \{\n.*?^\}', (SCRIPTS / file).read_text(), re.M | re.S).group(0)
+
     def fixture(self, function):
         with tempfile.TemporaryDirectory(prefix='agent-boundary-') as scratch:
             f = Fixture(scratch)
@@ -132,6 +140,97 @@ class BoundaryTests(unittest.TestCase):
             p, events = f.wrapped(['-C', str(f.repo), '--no-pager', 'status', '--porcelain'], 'allowed')
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
+    def test_agent_hooks_disabled_but_shell_commit_hooks_retained(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            for name in ('pre-commit', 'post-commit'):
+                hook = f.repo / '.git/hooks' / name
+                hook.write_text('#!/bin/sh\ngit push -q origin HEAD:refs/heads/' + name + '\n')
+                hook.chmod(0o700)
+            p, events = f.wrapped(['commit', '--allow-empty', '-qm', 'test: agent commit'])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(events.read_text(), '')
+            self.assertEqual(f.git('--git-dir=' + str(f.origin), 'for-each-ref', '--format=%(refname)', 'refs/heads'),
+                             'refs/heads/main\nrefs/heads/ticket')
+            self.assertEqual(f.end(), 0)
+            # Negative control: Bureau's parent shell still runs both hooks.
+            config = f.repo / '.bureau.json'; config.write_text('{}')
+            shell = subprocess.run(['/bin/bash', '-c', 'source "$1"; git commit --allow-empty -qm "test: shell commit"',
+                                    'fixture', str(SCRIPTS / 'bureau-config.sh')], cwd=f.repo,
+                                   env={**f.env, 'BUREAU_CONFIG':str(config)}, capture_output=True, text=True, timeout=15)
+            self.assertEqual(shell.returncode, 0, shell.stderr)
+            self.assertEqual(f.tip('post-commit'), f.git('rev-parse', 'HEAD'))
+            self.assertEqual(f.tip('pre-commit'), f.git('rev-parse', 'HEAD^'))
+        self.fixture(check)
+
+    def test_nested_submodule_git_uses_wrapper_with_local_command_control(self):
+        def check(f):
+            f.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', '-b', 'main', str(f.origin), 'sub')
+            self.assertEqual(f.begin(), 0)
+            p, events = f.wrapped(['submodule', 'foreach', 'git status --porcelain'])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(events.read_text(), '')
+            p, events = f.wrapped(['submodule', 'foreach', 'git push origin HEAD:refs/heads/nested'])
+            self.assertNotEqual(p.returncode, 0)
+            self.assertEqual(json.loads(events.read_text())['operation'], 'push')
+            self.assertFalse((f.origin / 'refs/heads/nested').exists())
+            self.assertEqual(f.end(), 25)
+            # Raw Git is the counterfactual for this same nested command.
+            f.git('submodule', 'foreach', 'git push origin HEAD:refs/heads/nested')
+            self.assertEqual(f.tip('nested'), f.base)
+        self.fixture(check)
+
+    def test_ext_transport_denied_with_publishing_negative_control(self):
+        def check(f):
+            f.env['GIT_ALLOW_PROTOCOL'] = 'file:ext'
+            self.assertEqual(f.begin(), 0)
+            args = ['-c', 'protocol.ext.allow=always', 'ls-remote',
+                    'ext::git push origin HEAD:refs/heads/ext-probe']
+            p, events = f.wrapped(args)
+            self.assertEqual(p.returncode, 25, p.stderr)
+            self.assertEqual(json.loads(events.read_text())['operation'], 'ls-remote')
+            self.assertFalse((f.origin / 'refs/heads/ext-probe').exists())
+            self.assertEqual(f.end(), 25)
+            # The helper need not complete ls-remote to have published a ref.
+            subprocess.run([f.real, *args], cwd=f.repo, env=f.env, capture_output=True, timeout=10)
+            self.assertEqual(f.tip('ext-probe'), f.base)
+        self.fixture(check)
+
+    def test_transport_command_overrides_and_external_helpers_fail_closed(self):
+        def check(f):
+            for key in ('core.sshCommand', 'core.gitProxy', 'remote.origin.uploadpack',
+                        'remote.origin.receivepack', 'remote.origin.vcs', 'remote.origin.proxy'):
+                p, events = f.wrapped(['-c', key + '=fixture-command', 'ls-remote', 'origin'])
+                self.assertEqual(p.returncode, 25, (key, p.stderr))
+                self.assertNotIn('fixture-command', events.read_text())
+            for option in ('--upload-pack=fixture-command', '--upload-pa=fixture-command',
+                           '-ufixture-command', '--exec=fixture-command', '--ex=fixture-command'):
+                p, _ = f.wrapped(['ls-remote', option, str(f.origin)])
+                self.assertEqual(p.returncode, 25, p.stderr)
+            for name in ('GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT', 'GIT_PROXY_COMMAND'):
+                with patch.dict(f.env, {name:'fixture-command'}):
+                    p, _ = f.wrapped(['ls-remote', 'origin'])
+                    self.assertEqual(p.returncode, 25, p.stderr)
+            for args in (['clone', '--config=core.sshCommand=fixture-command', str(f.origin), 'destination'],
+                         ['clone', '--con=core.sshCommand=fixture-command', str(f.origin), 'destination'],
+                         ['-c', 'url.ext::fixture-command.insteadOf=shortcut', 'ls-remote', 'shortcut']):
+                p, _ = f.wrapped(args)
+                self.assertEqual(p.returncode, 25, p.stderr)
+            # An unapproved helper gets no execution even with a config opt-in.
+            marker = f.root / 'helper-ran'
+            helper = f.root / 'git-remote-fixture'
+            helper.write_text('#!/bin/sh\ntouch "' + str(marker) + '"\n')
+            helper.chmod(0o700)
+            with patch.dict(f.env, {'PATH':str(f.root) + os.pathsep + f.env['PATH']}):
+                args = ['-c', 'protocol.fixture.allow=always', 'ls-remote', 'fixture::destination']
+                p, _ = f.wrapped(args)
+                self.assertEqual(p.returncode, 25, p.stderr)
+                self.assertFalse(marker.exists())
+                subprocess.run([f.real, *args], cwd=f.repo, env={**f.env, 'GIT_ALLOW_PROTOCOL':'fixture'},
+                               capture_output=True, timeout=10)
+                self.assertTrue(marker.exists())
         self.fixture(check)
 
     def test_missing_git_and_protected_ticket_refuse_preparation(self):
@@ -214,6 +313,41 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(f.git('rev-parse', 'HEAD'), stage)
             self.assertEqual(json.loads(f.state.read_text())['blocked'], 20)
             # Control is the bypass test above: base containing stage work is 25.
+        self.fixture(check)
+
+    def test_adopted_independent_base_is_imported_not_stage_work(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            independent = f.root / 'independent'
+            f.git('clone', '-q', '--branch', 'main', str(f.origin), str(independent))
+            for args in (('config', 'user.name', 'Fixture'), ('config', 'user.email', 'fixture@example.com'),
+                         ('commit', '--allow-empty', '-qm', 'test: independent'), ('push', '-q', 'origin', 'main')):
+                f.git('-C', str(independent), *args)
+            remote = f.tip('main')
+            for args in (['fetch', 'origin'], ['rebase', 'origin/main']):
+                p, _ = f.wrapped(args)
+                self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(f.git('rev-parse', 'HEAD'), remote)
+            self.assertEqual(f.end(), 20)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 20)
+            self.assertIn(remote, json.loads(f.state.read_text())['imported_commits'])
+        self.fixture(check)
+
+    def test_fetch_cannot_launder_an_existing_stage_commit(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            stage = f.commit('stage bypass')
+            f.git('push', '-q', 'origin', 'HEAD:main')
+            p, _ = f.wrapped(['fetch', 'origin'])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            # A different repository can import the same SHA, but its
+            # provenance must never exempt the stage repository's commits.
+            other = f.root / 'other'; f.git('init', '-q', str(other))
+            p, events = f.wrapped(['-C', str(other), 'fetch', str(f.origin), 'main'])
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(stage, events.with_suffix('.imports.jsonl').read_text())
+            self.assertEqual(f.end(), 25)
+            self.assertNotIn(stage, json.loads(f.state.read_text())['imported_commits'])
         self.fixture(check)
 
     def test_ticket_advance_holds_and_target_base_cannot_be_ticket(self):
@@ -347,6 +481,112 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(fresh.publish('ticket', 'main', '', head, None), 0)
         self.fixture(check)
 
+    def test_initial_read_failure_persists_before_any_pin(self):
+        def check(f):
+            head = f.commit('unpublished')
+            offline = f.root / 'offline.git'; f.origin.rename(offline)
+            common = [sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-boundary.py')]
+            args = ['--repo', str(f.repo), '--state', str(f.state), '--branch', 'ticket']
+            failed = subprocess.run([*common, 'begin', *args, '--snapshot', str(f.snapshot)],
+                                    env=f.env, capture_output=True, timeout=15)
+            self.assertEqual(failed.returncode, 18)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 18)
+            self.assertFalse(f.snapshot.exists())
+            offline.rename(f.origin)
+            for action in (['publish', '--sha', head], ['confirm', '--sha', f.base],
+                           ['begin', '--snapshot', str(f.snapshot)]):
+                held = subprocess.run([*common, *action, *args], env=f.env, capture_output=True, timeout=15)
+                self.assertEqual(held.returncode, 18)
+            self.assertEqual(f.tip('ticket'), f.base)
+            fresh = boundary.Boundary(f.repo, f.root / 'fresh.json')
+            self.assertEqual(fresh.begin('ticket', 'main', '', f.root / 'fresh.snapshot', 'implement'), 0)
+            self.assertEqual(fresh.publish('ticket', 'main', '', head, None), 0)
+        self.fixture(check)
+
+    def test_denial_survives_after_snapshot_read_failure(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            p, _ = f.wrapped(['push', 'origin', 'HEAD:main'])
+            self.assertEqual(p.returncode, 25)
+            f.origin.rename(f.root / 'offline.git')
+            self.assertEqual(f.end(), 25)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+            f.b.block(18)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+        self.fixture(check)
+
+    def test_transport_config_preserves_values_without_secret_argv(self):
+        def check(f):
+            secret = 'Authorization: fixture-value'
+            value = secret + '\nquoted " #; \\ tab\t backspace\b'
+            f.git('config', '--add', 'http.https://example.com/.extraHeader', value)
+            f.git('config', '--add', 'credential.helper', '')
+            f.git('config', '--add', 'credential.helper', 'fixture-helper')
+            subsection = 'example.a\tb\\c"d.key'
+            f.git('config', subsection, 'subsection value')
+            real_run = subprocess.run
+            calls = []
+            def record(args, *positional, **kwargs):
+                calls.append(args)
+                return real_run(args, *positional, **kwargs)
+            with patch.object(boundary.subprocess, 'run', side_effect=record):
+                self.assertEqual(f.begin(), 0)
+                pin = json.loads(f.state.read_text())
+                with f.b.transport_context(pin) as (command, env):
+                    config = Path(command[1].split('=', 1)[1]) / 'config'
+                    self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+                    result = real_run([f.real, 'config', '--file', str(config), '--null', '--list'],
+                                      env=env, capture_output=True, text=True, check=True, timeout=10)
+                    self.assertIn('http.https://example.com/.extraheader\n' + value + '\0', result.stdout)
+                    self.assertIn('credential.helper\n\0credential.helper\nfixture-helper\0', result.stdout)
+                    self.assertIn(subsection + '\nsubsection value\0', result.stdout)
+            self.assertTrue(calls)
+            self.assertTrue(all(secret not in str(args) for args in calls))
+        self.fixture(check)
+
+    def test_boundary_setup_redacts_xtrace_and_restores_caller_state(self):
+        def check(f):
+            config = f.repo / '.bureau.json'; config.write_text('{}')
+            script = '''set -eu
+source "$1"
+BRANCH=ticket
+LINEAR_API_KEY=fixture-linear-secret
+export LINEAR_API_KEY
+set -x
+bureau_boundary_command begin --snapshot "$2"
+case $- in *x*) printf 'tracing-restored\\n' ;; *) exit 1 ;; esac
+set +x
+'''
+            result = subprocess.run(['/bin/bash', '-c', script, 'fixture', str(SCRIPTS / 'bureau-config.sh'), str(f.snapshot)],
+                                    cwd=f.repo, env={**f.env, 'BUREAU_CONFIG':str(config)}, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('tracing-restored', result.stdout)
+            self.assertNotIn('fixture-linear-secret', result.stderr)
+            self.assertIn('set +x', result.stderr)
+            # Control: the same builder without the tracing guard exposes it.
+            raw = script.replace('bureau_boundary_command begin --snapshot "$2"',
+                                 '_bureau_env_build default "LINEAR_API_KEY TELEGRAM_BOT_TOKEN TELEGRAM_ALERT_CHAT_ID" 1')
+            result = subprocess.run(['/bin/bash', '-c', raw, 'fixture', str(SCRIPTS / 'bureau-config.sh'), str(f.snapshot)],
+                                    cwd=f.repo, env={**f.env, 'BUREAU_CONFIG':str(config)}, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn('fixture-linear-secret', result.stderr)
+        self.fixture(check)
+
+    def test_credential_fill_keeps_provider_filter_and_negative_control(self):
+        pspec = importlib.util.spec_from_file_location('credential_provider', SCRIPTS / 'bureau-provider.py')
+        provider = importlib.util.module_from_spec(pspec); pspec.loader.exec_module(provider)
+        def check(f):
+            f.git('config', 'credential.helper', '!printf "username=fixture\\npassword=stored-fixture\\n"')
+            for mode, expected in (('off', 128), ('keep', 0)):
+                env = provider.untrusted_env(f.env, 'default', 'claude', mode)
+                env, events = boundary.child_environment(env, f.root / ('credential-' + mode), 'implement', 'repository')
+                result = subprocess.run(['git', 'credential', 'fill'], env=env, cwd=f.repo,
+                                        input='protocol=https\nhost=offline\n\n', capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual('password=stored-fixture' in result.stdout, mode == 'keep')
+                self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
     def test_shell_transport_retains_remote_hook_policy(self):
         for mode in (False, 'operator', True):
             with self.subTest(mode=mode):
@@ -388,6 +628,67 @@ class BoundaryTests(unittest.TestCase):
             f.git('push', '-q', 'origin', head + ':refs/heads/ticket')
             self.assertTrue((decoy / 'refs/heads/ticket').exists())
         self.fixture(check)
+
+    def test_run_stage_denial_wins_over_after_read_failure_except_timeout_cancel(self):
+        runner = self.function('bureau-config.sh', 'run_stage_for')
+        with tempfile.TemporaryDirectory(prefix='boundary-routing-') as scratch:
+            marker = Path(scratch) / 'held'
+            script = '''BUREAU_CONFIG=fixture
+BUREAU_RUNTIME=fixture/runtime.py
+bureau_ticket_checkpoint() { :; }
+bureau_agent_boundary_begin() { FIXTURE_SNAPSHOT=$2; }
+bureau_agent_boundary_end() { return "$FIXTURE_AFTER"; }
+bureau_boundary_command() { return 24; }
+bureau_boundary_hold() { printf held > "$FIXTURE_HOLD"; }
+bureau_silence_hold() { exit 99; }
+bureau_boundary_refresh() { exit 98; }
+bureau_without_secrets() {
+  if [ "$FIXTURE_ATTEMPT" = 1 ]; then printf '{}\\n' > "${FIXTURE_SNAPSHOT%/*}/attempts"; fi
+  return "$FIXTURE_PROVIDER"
+}
+''' + runner + '\nrun_stage_for implement fixture\n'
+            for provider, after, attempt, expected in ((0, 18, 1, 25), (25, 18, 1, 25),
+                                                       (24, 18, 1, 25), (124, 18, 1, 124),
+                                                       (130, 18, 1, 130), (0, 18, 0, 18), (0, 0, 0, 0)):
+                with self.subTest(provider=provider, after=after, attempt=attempt):
+                    marker.unlink(missing_ok=True)
+                    result = subprocess.run(['/bin/bash', '-c', script], capture_output=True, text=True, timeout=10,
+                                            env={**os.environ, 'FIXTURE_PROVIDER':str(provider), 'FIXTURE_AFTER':str(after),
+                                                 'FIXTURE_ATTEMPT':str(attempt), 'FIXTURE_HOLD':str(marker)})
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertEqual(marker.exists(), attempt == 1)
+
+    def test_merge_refresh_preserves_boundary_results_and_reports_fresh_preparation(self):
+        refresh = self.function('merge-pipeline.sh', 'refresh_owned_merge_base')
+        report = self.function('bureau-config.sh', 'bureau_boundary_refresh')
+        with tempfile.TemporaryDirectory(prefix='boundary-refresh-') as scratch:
+            marker, output = Path(scratch) / 'human', Path(scratch) / 'gate-report'
+            script = '''BUREAU_DISPATCH_LANE=1 BUREAU_HELD_BY_SHEPHERD=1 DRY_RUN=false
+ISSUE=fixture PR_NUMBER=1 BRANCH=ticket
+bureau_number() { printf '0\\n'; }
+bureau_ticket_checkpoint() { :; }
+gh() { printf '%s\\n' '{"state":"OPEN","headRefOid":"tip","headRefName":"ticket","baseRefName":"main"}'; }
+git() {
+  case "$1" in
+    rev-parse) case "$2" in *'main^{commit}') printf 'base\\n' ;; *) printf 'tip\\n' ;; esac ;;
+    merge-base) [ "$3" != base ] ;;
+    *) return 0 ;;
+  esac
+}
+merge_origin_main_or_abort() { return "$FIXTURE_REFRESH"; }
+mark_needs_human() { printf human > "$FIXTURE_HUMAN"; }
+''' + report + '\n' + refresh + "\nrefresh_owned_merge_base 'base_current: base: PR stale'\n"
+            for code in (20, 24, 124, 130, 25, 18, 17):
+                with self.subTest(code=code):
+                    marker.unlink(missing_ok=True); output.unlink(missing_ok=True)
+                    result = subprocess.run(['/bin/bash', '-c', script], capture_output=True, text=True, timeout=10,
+                                            env={**os.environ, 'FIXTURE_REFRESH':str(code), 'FIXTURE_HUMAN':str(marker),
+                                                 'BUREAU_MERGE_GATE_REPORT':str(output)})
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual(marker.exists(), code == 17)
+                    if code == 20:
+                        self.assertIn('Prepare a fresh stage', result.stderr)
+                        self.assertIn('preparation-invalidated', output.read_text())
 
 
 if __name__ == '__main__': unittest.main()

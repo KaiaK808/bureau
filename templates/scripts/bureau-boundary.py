@@ -16,11 +16,13 @@ import time
 import tempfile
 
 SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
-# Only built-in, named operations are approved. In particular, aliases and
-# external git-* programs cannot turn a seemingly local command into a push.
-COMMANDS = frozenset('add am apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-tree config count-objects describe diff diff-files diff-index diff-tree difftool fetch fmt-merge-msg for-each-ref format-patch fsck gc get-tar-commit-id grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed pull range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm shortlog show show-branch show-index show-ref sparse-checkout stash status stripspace submodule symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'.split())
+# Only named operations and the fixed internal helpers below are approved.
+# Aliases and unapproved external git-* commands fail closed.
+COMMANDS = frozenset('add am apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fetch fmt-merge-msg for-each-ref format-patch fsck gc get-tar-commit-id grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed pull range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm shortlog show show-branch show-index show-ref sparse-checkout stash status stripspace submodule symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'.split())
 VALUES = ('-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source', '--shallow-file')
 FLAGS = frozenset(('-p', '-P', '--paginate', '--no-pager', '--bare', '--no-replace-objects', '--literal-pathspecs', '--no-literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs', '--no-optional-locks', '--no-lazy-fetch', '--no-advice'))
+# Git's own submodule script needs these fixed helpers and the exec-path query.
+INTERNAL_COMMANDS = frozenset(('exec-path', 'submodule--helper', 'sh-i18n--envsubst'))
 
 
 class BoundaryError(Exception):
@@ -42,6 +44,7 @@ def parse_git(args):
             i += 1
         elif arg in FLAGS:
             i += 1
+        elif arg == '--exec-path': return 'exec-path', args[i + 1:]
         elif arg in ('--version', '-v'): return 'version', args[i + 1:]
         elif arg in ('--help', '-h'): return 'help', args[i + 1:]
         elif arg.startswith('-'): return 'unknown', []
@@ -72,16 +75,86 @@ def append(path, value):
     finally: os.close(fd)
 
 
+def command_transport(value):
+    # Helper protocols (including ext and fd) can execute arbitrary programs.
+    return bool(re.match(r'^[A-Za-z][A-Za-z0-9+.-]*::', value))
+
+
+def long_option(arg, *names):
+    # Git accepts unambiguous long-option abbreviations too.
+    option = arg.split('=', 1)[0]
+    return option.startswith('--') and len(option) > 2 and any(name.startswith(option) for name in names)
+
+
+def commit_objects(real, globals_, settings):
+    result = subprocess.run([real, *globals_, *settings, 'cat-file', '--batch-all-objects',
+                             '--batch-check=%(objectname) %(objecttype)'],
+                            capture_output=True, text=True, timeout=25)
+    if result.returncode: raise BoundaryError(24, 'Commit provenance unavailable')
+    return {row.split()[0] for row in result.stdout.splitlines() if row.endswith(' commit')}
+
+
+def import_identity(real, globals_):
+    result = subprocess.run([real, *globals_, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'],
+                            capture_output=True, text=True, timeout=25)
+    if result.returncode or len(result.stdout.splitlines()) != 2:
+        raise BoundaryError(24, 'Import repository identity unavailable')
+    top, common = result.stdout.splitlines()
+    return hashlib.sha256((str(Path(top).resolve()) + '\0' + str(Path(common).resolve())).encode()).hexdigest()
+
+
 def git_wrapper(real, events, identity, args):
     operation, rest = parse_git(args)
-    if operation not in COMMANDS:
+    def deny():
         # Never record arbitrary arguments or destinations: they can contain credentials.
         targets = [part.split(':')[-1] for part in rest if re.fullmatch(r'\+?(?:[^\s:]*:)?refs/heads/[A-Za-z0-9_./-]+', part)]
         append(events, dict(type='agent_publication_denied', operation=operation if re.fullmatch(r'[a-z][a-z-]{0,40}', operation) else 'unknown',
                             target_ref=targets[-1] if targets else None, **identity))
         print('Bureau denied agent Git publication or unsupported command; human reconciliation required (25).', file=sys.stderr)
         return 25
-    os.execv(real, [real, *args])
+    if operation not in COMMANDS | INTERNAL_COMMANDS: return deny()
+    globals_ = args[:len(args) - len(rest) - 1] if args else []
+    # Inspect effective configuration, including -c/--config-env, without
+    # forwarding its values into another process's arguments.
+    config = subprocess.run([real, *globals_, 'config', '--null', '--list'],
+                            capture_output=True, text=True, timeout=25)
+    if config.returncode: return deny()
+    rows = [row.partition('\n') for row in config.stdout.split('\0') if row]
+    for key, _, value in rows:
+        key = key.lower()
+        if key in ('core.sshcommand', 'core.gitproxy') or re.fullmatch(r'remote\..*\.(uploadpack|receivepack|vcs|proxy)', key):
+            return deny()
+        if (re.fullmatch(r'remote\..*\.(url|pushurl)', key) or key.startswith('url.')) and command_transport(value):
+            return deny()
+        if key.startswith('url.') and command_transport(key[4:].rsplit('.', 1)[0]): return deny()
+    if any(name.startswith('GIT_SSH') or name == 'GIT_PROXY_COMMAND' for name in os.environ): return deny()
+    if any(command_transport(arg) for arg in rest): return deny()
+    if operation in ('clone', 'fetch', 'pull', 'ls-remote') and any(
+            long_option(arg, '--upload-pack', '--exec') or arg.startswith('-u') for arg in rest):
+        return deny()
+    if operation == 'clone' and any(arg.startswith('-c') or long_option(arg, '--config') for arg in rest): return deny()
+    # These apply to agent Git only. The parent shell retains its own hooks,
+    # credential policy and executable search path.
+    settings = ['-c', 'core.hooksPath=' + str(Path(events).parent / 'empty-hooks'),
+                '-c', 'core.fsmonitor=false', '-c', 'protocol.allow=never']
+    protocols = {'file', 'http', 'https', 'git', 'ssh'}
+    protocols.update(key.split('.')[1] for key, _, _ in rows if re.fullmatch(r'protocol\.[^.]+\.allow', key.lower()))
+    for protocol in sorted(protocols | {'ext', 'fd'}):
+        settings += ['-c', 'protocol.' + protocol + '.allow=' + ('always' if protocol in ('file', 'http', 'https', 'git', 'ssh') else 'never')]
+    for key, _, _ in rows:
+        if key.lower().startswith('hook.') and key.lower().endswith(('.command', '.event')):
+            settings += ['-c', key.rsplit('.', 1)[0] + '.enabled=false']
+    command = [real, *globals_, *settings, *args[len(globals_):]]
+    if operation != 'fetch': os.execv(real, command)
+    # Only objects absent before a wrapped import are imported provenance.
+    # An already-created stage commit cannot be laundered by fetching it back.
+    before = commit_objects(real, globals_, settings)
+    repository = import_identity(real, globals_)
+    result = subprocess.run(command)
+    imported = commit_objects(real, globals_, settings) - before
+    if imported:
+        append(Path(events).with_suffix('.imports.jsonl'), dict(repository=repository, commits=sorted(imported)))
+    return result.returncode
 
 
 def child_environment(env, directory, stage, repository, event_file=None):
@@ -89,10 +162,22 @@ def child_environment(env, directory, stage, repository, event_file=None):
     real = shutil.which('git', path=env.get('PATH'))
     if not real: raise BoundaryError(24, 'Git command boundary could not be established')
     real = str(Path(real).absolute())
-    directory = Path(directory)
+    directory = Path(directory).resolve()
     directory.mkdir(mode=0o700, exist_ok=True)
-    events = Path(event_file) if event_file else directory / 'attempts.jsonl'
+    events = Path(event_file).resolve() if event_file else directory / 'attempts.jsonl'
     events.touch(mode=0o600)
+    (events.parent / 'empty-hooks').mkdir(mode=0o700, exist_ok=True)
+    # Git prepends GIT_EXEC_PATH for hooks and scripted helpers. Mirror the
+    # installed helper directory here so its nested plain git still hits us.
+    try:
+        helpers = subprocess.run([real, '--exec-path'], env=env, capture_output=True, text=True, timeout=25)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BoundaryError(24, 'Git helper boundary unavailable') from exc
+    if helpers.returncode: raise BoundaryError(24, 'Git helper boundary unavailable')
+    for source in Path(helpers.stdout.strip()).iterdir():
+        if source.name == 'git': continue
+        link = directory / source.name
+        if not link.exists() and not link.is_symlink(): link.symlink_to(source)
     # Capture the executable and evidence locations in the shim, not in an
     # allow-push environment variable the agent could set.
     shim = directory / 'git'
@@ -102,7 +187,28 @@ def child_environment(env, directory, stage, repository, event_file=None):
             + repr(dict(stage=stage, repository=repository)) + ', sys.argv[1:]))')
     shim.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' -I -B -c ' + shlex.quote(code) + ' "$@"\n')
     shim.chmod(0o700)
-    return {**env, 'PATH': str(directory) + os.pathsep + env.get('PATH', '')}, events
+    return {**env, 'PATH': str(directory) + os.pathsep + env.get('PATH', ''), 'GIT_EXEC_PATH': str(directory)}, events
+
+
+def write_git_config(path, entries):
+    """Write Git's quoted config syntax; credential values never enter argv."""
+    def quote(value, subsection=False):
+        escaped = value.replace('\\', '\\\\').replace('"', '\\"')
+        # Subsection names only interpret escaped quotes and backslashes.
+        if subsection:
+            if '\n' in value: raise BoundaryError(24, 'Invalid pinned Git subsection')
+        else:
+            escaped = escaped.replace('\n', '\\n').replace('\t', '\\t').replace('\b', '\\b')
+        return '"' + escaped + '"'
+    with path.open('w') as out:
+        os.chmod(path, 0o600)
+        for key, value in entries:
+            section, _, tail = key.partition('.')
+            subsection, dot, name = tail.rpartition('.')
+            if not dot: name = tail
+            if not re.fullmatch(r'[A-Za-z0-9-]+', section) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9-]*', name):
+                raise BoundaryError(24, 'Invalid pinned Git configuration key')
+            out.write('[' + section + (' ' + quote(subsection, True) if dot else '') + ']\n\t' + name + ' = ' + quote(value) + '\n')
 
 
 class Boundary:
@@ -122,11 +228,10 @@ class Boundary:
         return p.stdout.strip()
 
     def block(self, code):
-        if self.state.exists():
-            pin = json.loads(self.state.read_text())
-            # A known publication violation survives a later read failure.
-            if pin.get('blocked') != 25: pin['blocked'] = code
-            atomic(self.state, pin)
+        pin = json.loads(self.state.read_text()) if self.state.exists() else {}
+        # This tombstone also latches failures before the first pin is saved.
+        if pin.get('blocked') != 25: pin['blocked'] = code
+        atomic(self.state, pin)
 
     def identity(self):
         top = self.run('rev-parse', '--show-toplevel')
@@ -147,15 +252,16 @@ class Boundary:
         # A private Git directory shares objects only; no operator config is changed.
         with tempfile.TemporaryDirectory(prefix='bureau-transport-') as scratch:
             gitdir = Path(scratch) / 'repo.git'; gitdir.mkdir()
-            config = gitdir / 'config'; config.touch()
+            config = gitdir / 'config'
+            entries = []
             for row in pin['transport_config'].split('\0'):
                 if not row: continue
                 key, _, value = row.partition('\n')
                 if key.lower().startswith(('url.', 'remote.', 'include.', 'includeif.')): continue
                 if key.lower() in ('core.worktree', 'extensions.worktreeconfig'): continue
-                subprocess.run([self.git, 'config', '--file', str(config), '--add', key, value],
-                               check=True, capture_output=True, timeout=25)
+                entries.append((key, value))
             mode = pin.get('hooks_mode', 'off')
+            overrides = {}
             if mode != 'on':
                 path = pin['operator_hooks'] if mode == 'operator' else os.devnull
                 overrides = {'core.hooksPath': path, 'submodule.recurse':'false',
@@ -167,9 +273,8 @@ class Boundary:
                 if mode == 'off':
                     events = 'applypatch-msg commit-msg fsmonitor-watchman p4-changelist p4-post-changelist p4-pre-submit p4-prepare-changelist post-applypatch post-checkout post-commit post-index-change post-merge post-receive post-rewrite post-update pre-applypatch pre-auto-gc pre-commit pre-merge-commit pre-push pre-rebase pre-receive prepare-commit-msg proc-receive push-to-checkout reference-transaction sendemail-validate update'
                     overrides.update({'hook.' + event + '.enabled':'false' for event in events.split()})
-                for key, value in overrides.items():
-                    subprocess.run([self.git, 'config', '--file', str(config), '--replace-all', key, value],
-                                   check=True, capture_output=True, timeout=25)
+            replaced = {key.lower() for key in overrides}
+            write_git_config(config, [(key, value) for key, value in entries if key.lower() not in replaced] + list(overrides.items()))
             (gitdir / 'HEAD').write_text(self.run('rev-parse', 'HEAD') + '\n')
             (gitdir / 'refs').mkdir()
             if mode == 'on':
@@ -213,8 +318,8 @@ class Boundary:
         if ticket in protected: raise BoundaryError(24, 'Ticket branch is a protected base')
         if self.state.exists():
             pin = json.loads(self.state.read_text())
-            if pin['repository'] != identity: raise BoundaryError(24, 'Pinned repository changed')
             if pin.get('blocked'): raise BoundaryError(pin['blocked'], 'Publication boundary is held; prepare a fresh stage')
+            if pin['repository'] != identity: raise BoundaryError(24, 'Pinned repository changed')
             if pin['ticket'] and ticket and pin['ticket'] != ticket: raise BoundaryError(24, 'Pinned ticket branch changed')
             if not set(pin['protected']).issubset(protected): raise BoundaryError(24, 'Pinned base changed')
             ticket = ticket or pin['ticket']
@@ -242,7 +347,11 @@ class Boundary:
         common = (self.repo / self.run('rev-parse', '--git-common-dir')).resolve()
         pin['operator_hooks'] = str(common / 'hooks')
         pin['transport_config'] = self.run('config', '--null', '--list')
-        pin['tips'] = self.tips(pin)
+        try:
+            pin['tips'] = self.tips(pin)
+        except BoundaryError as exc:
+            self.block(exc.code)
+            raise
         atomic(self.state, pin)
         return pin
 
@@ -258,7 +367,8 @@ class Boundary:
         # Fetch objects from the pinned destination to assess a concurrent base
         # advance. Missing ancestry evidence fails closed, without accusing it.
         baseline = before if unvalidated_before is None else unvalidated_before
-        local = self.run('rev-list', head, '--not', *[sha for sha in baseline.values() if sha], code=18).splitlines()
+        local = set(self.run('rev-list', head, '--not', *[sha for sha in baseline.values() if sha], code=18).splitlines())
+        local.difference_update(pin.get('imported_commits', []))
         hold = False
         for ref in changes:
             old, new = before[ref], after[ref]
@@ -277,7 +387,7 @@ class Boundary:
                                    capture_output=True, timeout=25)
                 if p.returncode not in (0, 1): raise BoundaryError(18, 'Remote ancestry unreadable')
                 if p.returncode == 0: hold = True; break
-        pin['blocked'] = 25 if hold else 20
+        pin['blocked'] = 25 if hold or pin.get('blocked') == 25 else 20
         atomic(self.state, pin)
         return pin['blocked']
 
@@ -307,8 +417,26 @@ class Boundary:
             for attempt in attempts_record:
                 self.event(pin, 'command_denied', attempt.get('target_ref'),
                            saved['before'].get(attempt.get('target_ref')), None, saved['stage'])
-        after = self.tips(pin, allow_missing=True)
-        rc = self.compare(pin, saved['before'], after, self.run('rev-parse', 'HEAD'), saved['stage'])
+        # Wrapped fetches record only commit objects absent before import.
+        # Existing local commits remain unvalidated even if fetched back later.
+        imports = Path(attempts).with_suffix('.imports.jsonl')
+        imported = set(pin.get('imported_commits', []))
+        if imports.exists():
+            for row in imports.read_text().splitlines():
+                record = json.loads(row)
+                if record['repository'] != pin['repository']: continue
+                commits = record['commits']
+                if not isinstance(commits, list) or any(not ticket_sha(sha) for sha in commits):
+                    raise BoundaryError(24, 'Invalid commit provenance')
+                imported.update(commits)
+        pin['imported_commits'] = sorted(imported)
+        atomic(self.state, pin)
+        try:
+            after = self.tips(pin, allow_missing=True)
+            rc = self.compare(pin, saved['before'], after, self.run('rev-parse', 'HEAD'), saved['stage'])
+        except BoundaryError:
+            if denied: return 25
+            raise
         if denied:
             for attempt in attempts_record:
                 ref = attempt.get('target_ref')

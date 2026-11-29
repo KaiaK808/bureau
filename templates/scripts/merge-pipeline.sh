@@ -651,7 +651,10 @@ refresh_owned_merge_base() {
   before=$(git rev-parse HEAD)
   export BUREAU_BOUNDARY_BASE_REF="$base_ref"
   merge_origin_main_or_abort "$ISSUE" 'Merge base refresh' "$base_head" || refresh_rc=$?
-  case "$refresh_rc" in 10|16|18|21|25|26|27|130) exit "$refresh_rc" ;; esac
+  case "$refresh_rc" in
+    20) bureau_boundary_refresh; exit 20 ;;
+    10|16|18|21|24|25|26|27|124|130) exit "$refresh_rc" ;;
+  esac
   bureau_ticket_checkpoint "$ISSUE" strict
   if [ "$refresh_rc" != 0 ]; then
     ( mark_needs_human "$ISSUE" merge 17 ) || true

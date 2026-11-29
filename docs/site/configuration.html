@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="94a78f2422c47b4a1cb99cb8e8cdc4184c4b1ba9aaad08dc50ab6bcb0474a745">
+<meta name="bureau-source-sha256" content="9f0fc361066977e4c3cbaa9aaa51ad93ec907ecfd8a94a06f8bc4c825f70a08b">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4718,8 +4718,20 @@ consumed before classifying the command; unknown options, aliases and
 unapproved external Git commands fail closed. The wrapper is mandatory
 regardless of <code>repo.untrusted_git_credentials</code>. There is no
 configuration escape hatch for agent pushes. Agents may edit locally
-and, where their stage permits it, commit. Custom stages must publish
-from the trusted shell.</p>
+and, where their stage permits it, commit. The wrapper mirrors Git's
+helper directory through a private <code>GIT_EXEC_PATH</code>, so nested
+plain <code>git</code> commands from helpers such as
+<code>submodule foreach</code> still enter the wrapper. The read-only
+exec-path query and fixed internal submodule helpers remain available;
+executable-path overrides do not. Agent Git disables repository hooks,
+configured hook commands and fsmonitor, denies command-executing helper
+transports such as <code>ext::</code> and <code>fd::</code>, and permits
+only the built-in file, HTTP, HTTPS, Git and SSH transports. It refuses
+custom upload/receive-pack programs, remote helper and proxy commands,
+clone configuration overrides, <code>core.sshCommand</code>,
+<code>core.gitProxy</code>, <code>GIT_SSH*</code> and
+<code>GIT_PROXY_COMMAND</code>. Custom stages must publish from the
+trusted shell.</p>
 <p>Immediately before each provider launch,
 <code>bureau_agent_boundary_begin</code> pins repository identity, the
 canonical origin publication destination (including an existing single
@@ -4743,8 +4755,19 @@ transport configuration are pinned outside the agent environment; later
 origin, pushurl or URL rewrite edits cannot redirect them. A private
 temporary Git directory shares the object database and preserves the
 installation's remote hook policy and credentials without changing Git
-configuration. Publication disables tag following and submodule
-publication. Rebase retains its explicit expected-old-head
+configuration. Pinned configuration is serialized directly into its
+mode-0600 file with Git quoting, including repeated keys;
+credential-bearing values are not replayed through process arguments.
+Boundary setup disables xtrace before inspecting secrets and preserves
+the caller's tracing state. Publication disables tag following and
+submodule publication. The agent-only hook restriction is independent of
+<code>repo.remote_git_runs_hooks</code>: adopter pre-commit, post-commit
+and other hooks do not run on agent-authored commits, even when that
+setting is true or <code>"operator"</code>. Bureau's own shell commits
+retain their existing local hook behavior, and shell remote publication
+retains the configured remote hook policy. Required commit validation
+must run in the trusted shell or CI because an agent commit can skip
+those hooks. Rebase retains its explicit expected-old-head
 force-with-lease. Confirmed publication updates the local ticket
 tracking ref. Implementation failure recovery confirms the head against
 the same pinned destination; agent-moved tracking refs cannot waive a
@@ -4767,23 +4790,36 @@ and reconcile the observed remote refs before removing the hold and
 preparing a fresh stage. Timeout 124 and cancellation 130 keep their
 exit while retaining any publication hold.</p>
 <p>Failure to establish the boundary returns 24 before agent work;
-failed remote reads return 18 and prohibit publication. An independently
-advanced base invalidates the snapshot with exit 20 and a
-fresh-preparation message, without an injection accusation or
-<code>needs-human</code>. Review handoff reports request fresh
-preparation where supported. A base change containing unvalidated local
-stage commits, or deletion of a protected ref, requires a human hold.
-These checks prevent further Bureau publication; they cannot reverse a
-remote write that already happened.</p>
+failed remote reads return 18 and prohibit publication, including a
+failure before the first pin is complete. That session retains a failure
+marker and cannot reopen publication when the remote recovers; use fresh
+preparation in a new stage session. A known publication denial keeps
+exit 25 over a later read failure, while timeout 124 and cancellation
+130 retain precedence. An independently advanced base invalidates the
+snapshot with exit 20 and a fresh-preparation message, without an
+injection accusation or <code>needs-human</code>. Review handoff reports
+request fresh preparation where supported. Wrapped fetches record
+imported commit provenance separately from denial events, scoped to the
+repository identity. Commits absent from the local object database
+before that fetch are imported history, so adopting an independently
+advanced base through fetch/rebase returns 20. An existing stage commit
+cannot become imported history by fetching it back. A base change
+containing unvalidated local stage commits, or deletion of a protected
+ref, requires a human hold. Imports outside the wrapper lack this
+provenance and may require reconciliation; rewriting or deleting the
+same-user evidence is outside this boundary. These checks prevent
+further Bureau publication; they cannot reverse a remote write that
+already happened.</p>
 <p>This is not containment of arbitrary same-user code. An absolute Git
-executable can bypass the PATH wrapper; the after-stage comparison
-detects a persistent change to the observed refs only after its remote
-effect. A push followed by restoration between observations, direct SSH,
-another executable or clone, other refs and shared-user credential
-access remain possible. The <code>gh</code> command, protected paths and
-filesystem write scope are outside this boundary. Server-side
-base-branch protection that denies direct pushes by the automation
-identity is the stronger backstop.</p>
+executable, a directly invoked helper executable, or a replaced PATH or
+<code>GIT_EXEC_PATH</code> can bypass the wrapper; the after-stage
+comparison detects a persistent change to the observed refs only after
+its remote effect. A push followed by restoration between observations,
+direct SSH, another executable or clone, other refs and shared-user
+credential access remain possible. The <code>gh</code> command,
+protected paths and filesystem write scope are outside this boundary.
+Server-side base-branch protection that denies direct pushes by the
+automation identity is the stronger backstop.</p>
 <p>Upgrade by resyncing the complete <code>scripts</code> scope and
 restarting drivers. <code>--update</code> alone changes configuration
 and does not install this boundary. Move any custom stage push from the

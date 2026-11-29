@@ -1038,7 +1038,10 @@ bureau_boundary_command() {
     branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
     case "$branch" in "$base"|"$target") branch="" ;; esac
   fi
-  ( _bureau_env_build default "LINEAR_API_KEY TELEGRAM_BOT_TOKEN TELEGRAM_ALERT_CHAT_ID" 1
+  ( # Disable tracing before inspecting secrets. The subshell restores the
+    # caller's tracing state on every return, including environment failures.
+    case $- in (*x*) set +x ;; esac
+    _bureau_env_build default "LINEAR_API_KEY TELEGRAM_BOT_TOKEN TELEGRAM_ALERT_CHAT_ID" 1
     /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" PYTHONDONTWRITEBYTECODE=1 \
       python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-boundary.py" "$action" \
       --repo "$PWD" --state "$state" --config "$config" --base "$base" --branch "$branch" --target "$target" \
@@ -1193,7 +1196,8 @@ run_stage_for() {
   rm -rf "$temp"
   case "$rc" in
     124|130) ;; # Preserve timeout/cancellation while retaining the hold.
-    *) if [ "$boundary_rc" != 0 ]; then rc="$boundary_rc"; fi ;;
+    *) if [ "$boundary_held" = 1 ]; then rc=25
+       elif [ "$boundary_rc" != 0 ]; then rc="$boundary_rc"; fi ;;
   esac
   [ "$rc" != 130 ] || exit 130
   bureau_ticket_checkpoint "${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}"
