@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -384,7 +385,7 @@ class BoundaryTests(unittest.TestCase):
             f.commit('before preparation')
             self.assertEqual(f.begin(), 0)
             self.assertEqual(f.end(), 0)
-            self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [])
+            self.assertIsNone(json.loads(f.snapshot.read_text())['stage_commits'])
             stage = f.commit('new stage work')
             p, events = f.wrapped(['update-ref', 'refs/remotes/origin/main', stage])
             self.assertEqual(p.returncode, 0, p.stderr)
@@ -393,6 +394,50 @@ class BoundaryTests(unittest.TestCase):
             saved = json.loads(f.snapshot.read_text())
             self.assertEqual(saved['stage_commits'], [stage])
             self.assertEqual(saved['base_tips']['refs/heads/main'], f.base)
+        self.fixture(check)
+
+    def test_unchanged_pass_skips_evidence_fetch_and_evidence_failure_is_optional(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            transport = f.b.transport
+            fetches = []
+            def refuse_fetch(pin, args, code):
+                if args[0] == 'fetch':
+                    fetches.append(args)
+                    raise boundary.BoundaryError(18, 'Evidence fetch unavailable')
+                return transport(pin, args, code)
+            with patch.object(f.b, 'transport', side_effect=refuse_fetch):
+                self.assertEqual(f.end(), 0)
+                self.assertEqual(fetches, [])
+                self.assertIsNone(json.loads(f.snapshot.read_text())['stage_commits'])
+                head = f.commit('stage evidence unavailable')
+                self.assertEqual(f.end(), 0)
+                self.assertEqual(len(fetches), 1)
+            saved = json.loads(f.snapshot.read_text())
+            self.assertEqual(saved['end_head'], head)
+            self.assertIsNone(saved['stage_commits'])
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 0)
+            self.assertEqual(f.b.publish('ticket', 'main', '', head, None), 0)
+        self.fixture(check)
+
+    def test_evidence_failure_does_not_override_required_remote_change_decision(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            head = f.commit('forward base')
+            f.git('push', '-q', 'origin', head + ':refs/heads/main')
+            transport = f.b.transport
+            fetches = []
+            def refuse_first_fetch(pin, args, code):
+                if args[0] == 'fetch':
+                    fetches.append(args)
+                    if len(fetches) == 1:
+                        raise boundary.BoundaryError(18, 'Evidence fetch unavailable')
+                return transport(pin, args, code)
+            with patch.object(f.b, 'transport', side_effect=refuse_first_fetch):
+                self.assertEqual(f.end(), 20)
+            self.assertEqual(len(fetches), 2)
+            self.assertIsNone(json.loads(f.snapshot.read_text())['stage_commits'])
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 20)
         self.fixture(check)
 
     def test_file_clone_transfers_a_real_pack_without_denials(self):
@@ -465,6 +510,74 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(f.end(), 25)
         self.fixture(check)
 
+    def test_http_read_options_from_installed_git_client_trace(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            directory = f.root / 'recording-helper'; directory.mkdir()
+            helper = directory / 'git-remote-fake'
+            script = directory / 'record.py'
+            helper.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' -I -B ' + shlex.quote(str(script)) + '\n')
+            helper.chmod(0o700)
+            # Record a real client's stdin. No pack is supplied, so the client
+            # fails after negotiation; every transport here is this local helper.
+            script.write_text('import os, sys\n'
+                              'with open(os.environ["TRACE_FILE"], "a") as out:\n'
+                              ' for line in sys.stdin:\n'
+                              '  out.write(line); out.flush()\n'
+                              '  if line == "capabilities\\n": print("option\\nfetch\\n", flush=True)\n'
+                              '  elif line.startswith("option "): print("ok", flush=True)\n'
+                              '  elif line == "list\\n": print("' + '1' * 40 + ' refs/heads/main\\n' + '1' * 40 + ' HEAD\\n", flush=True)\n'
+                              '  elif line == "\\n": print("", flush=True); break\n')
+            fetch_flags = (['--depth=1'], ['--shallow-since=2000-01-01'], ['--shallow-exclude=topic'],
+                           ['--deepen=1'], ['--filter=blob:none'], ['--refetch'], ['-4'], ['-6'],
+                           ['--tags'], ['--prune'], ['-k'], ['--atomic'], ['--update-shallow'])
+            clone_flags = (['--reject-shallow'], ['--depth=1'], ['--bare'], ['--mirror'],
+                           ['--single-branch'], ['--no-tags'], ['--filter=blob:none'])
+            cases = [('fetch', flags) for flags in fetch_flags] + [('clone', flags) for flags in clone_flags]
+            cases.append(('fetch', ['--upload-pack=x']))
+            options, service_options = set(), set()
+            traces = {}
+            for i, (operation, flags) in enumerate(cases):
+                trace = directory / ('trace-' + str(i))
+                # Isolate client configuration side effects, including promisor
+                # settings from --filter, to each temporary repository.
+                repo = directory / ('repo-' + str(i))
+                f.git('init', '-q', str(repo))
+                args = [operation, *flags, 'fake::x']
+                args += ['main'] if operation == 'fetch' else [str(directory / ('clone-' + str(i)))]
+                subprocess.run([f.real, '-C', str(repo), *args], cwd=f.root,
+                               env={**f.env, 'PATH':str(directory) + os.pathsep + f.env['PATH'],
+                                    'GIT_ALLOW_PROTOCOL':'fake', 'TRACE_FILE':str(trace)},
+                               capture_output=True, text=True, timeout=10)
+                lines = {line for line in trace.read_text().splitlines() if line.startswith('option ')}
+                self.assertTrue(lines, (operation, flags))
+                traces[(operation, tuple(flags))] = lines
+                (service_options if '--upload-pack=x' in flags else options).update(lines)
+            self.assertIn('option updateshallow yes', traces[('fetch', ('--update-shallow',))])
+            self.assertIn('option update-shallow true', traces[('fetch', ('--update-shallow',))])
+            self.assertIn('option rejectshallow 1', traces[('clone', ('--reject-shallow',))])
+            self.assertIn('option servpath x', service_options)
+            requests = 'capabilities\n' + '\n'.join(sorted(options)) + '\n\n'
+            print('\nTraced read-helper options (' + f.git('--version') + '): ' + ', '.join(sorted(options)), flush=True)
+            for scheme in ('http', 'https'):
+                args = ['remote-' + scheme, 'origin', scheme + '://example.invalid/repository']
+                raw = subprocess.run([f.real, *args], env=f.env, cwd=f.repo, input=requests,
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(raw.returncode, 0, raw.stderr)
+                p, events = f.wrapped(args, 'traced-' + scheme, input=requests)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(p.stdout, raw.stdout)
+                self.assertEqual(events.read_text(), '')
+            self.assertEqual(f.end(), 0)
+            for scheme in ('http', 'https'):
+                for i, line in enumerate(sorted(service_options - options)):
+                    p, events = f.wrapped(['remote-' + scheme, 'origin', scheme + '://example.invalid/repository'],
+                                          'service-' + scheme + str(i), input=line + '\n')
+                    self.assertEqual(p.returncode, 25, p.stderr)
+                    self.assertTrue(events.read_text())
+            self.assertEqual(f.end(), 25)
+        self.fixture(check)
+
     def test_http_helper_fallback_stays_filtered_and_upload_pack_stream_is_lossless(self):
         with tempfile.TemporaryDirectory(prefix='helper-protocol-') as scratch:
             root = Path(scratch)
@@ -519,6 +632,49 @@ class BoundaryTests(unittest.TestCase):
                     self.assertEqual(f.end(), 25)
                     self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
                 self.fixture(check)
+
+    def test_replacement_cannot_disguise_bypass_rewrite_and_wrapped_replace_is_denied(self):
+        for wrapped in (False, True):
+            with self.subTest(wrapped=wrapped):
+                def check(f):
+                    self.assertEqual(f.begin(), 0)
+                    root = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: unrelated root')
+                    child = f.git('commit-tree', f.base + '^{tree}', '-p', f.base, '-m', 'test: fake forward')
+                    f.git('push', '-q', '--force', 'origin', root + ':refs/heads/main')
+                    if wrapped:
+                        p, events = f.wrapped(['replace', root, child])
+                        self.assertEqual(p.returncode, 25, p.stderr)
+                        self.assertEqual(json.loads(events.read_text())['operation'], 'replace')
+                        self.assertEqual(f.git('replace', '-l'), '')
+                    # Raw replacement proves the ancestry backstop independently
+                    # of the command-denial hold. Ordinary Git is fooled.
+                    f.git('replace', root, child)
+                    f.git('merge-base', '--is-ancestor', f.base, root)
+                    self.assertEqual(f.end(), 25)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+                self.fixture(check)
+
+    def test_publication_confirmation_ignores_replacement_ancestry(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            unpublished = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: unpublished root')
+            fake = f.git('commit-tree', f.base + '^{tree}', '-p', unpublished, '-m', 'test: fake publication')
+            f.git('replace', f.base, fake)
+            f.git('merge-base', '--is-ancestor', unpublished, f.base)
+            self.assertEqual(f.b.confirms('ticket', 'main', '', unpublished), 18)
+            self.assertEqual(f.b.confirms('ticket', 'main', '', f.base), 0)
+        self.fixture(check)
+
+    def test_exit_code_docs_keep_forward_advances_separate_from_rewrite_holds(self):
+        sentence = ('A forward base advance returns 20 for fresh preparation, including a bypass publication '
+                    'of stage commits that is indistinguishable from an independent advance; protected-ref '
+                    'deletions and non-forward base rewrites hold with 25.')
+        obsolete = 'a base containing unvalidated local stage work holds with 25'
+        for path in (ROOT / 'docs/exit-codes.md', ROOT / 'docs/site/exit-codes.html'):
+            with self.subTest(document=path.name):
+                text = ' '.join(path.read_text().split())
+                self.assertIn(sentence, text)
+                self.assertNotIn(obsolete, text)
 
     def test_remote_read_failure_and_lease_preservation(self):
         def check(f):

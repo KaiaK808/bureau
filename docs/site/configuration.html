@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="5a5126432a3eb87d6480c3adddcbb2987e72ba046ffca5e5819fd314b093b553">
+<meta name="bureau-source-sha256" content="1d4afb8756a5fe57e0ab0c0d18633c365d174d3ba43ebd6ed1b00a06cc3729e9">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4737,20 +4737,23 @@ and <code>upload-pack</code> accepts only a local repository and fixed
 read-service options. The <code>remote-http</code> and
 <code>remote-https</code> helpers accept only the read protocol:
 capabilities, list, fetch, approved read options and connections to
-<code>git-upload-pack</code>. Push, export, list-for-push, receive-pack
-connections and service-path overrides are denied; only a successfully
-accepted upload-pack connection becomes an opaque stream, while fallback
-stays filtered. <code>sh-i18n--envsubst</code> supplies Git script
-localization. Local pack construction grants no remote-write authority.
-Agent Git disables repository hooks, configured hook commands and
-fsmonitor, denies command-executing helper transports such as
+<code>git-upload-pack</code>. Read options include both shallow-update
+spellings and clone shallow rejection. Push, export, list-for-push,
+receive-pack connections and service-path overrides are denied; only a
+successfully accepted upload-pack connection becomes an opaque stream,
+while fallback stays filtered. <code>sh-i18n--envsubst</code> supplies
+Git script localization. Local pack construction grants no remote-write
+authority. Agent Git disables repository hooks, configured hook commands
+and fsmonitor, denies command-executing helper transports such as
 <code>ext::</code> and <code>fd::</code>, and permits only the built-in
 file, HTTP, HTTPS, Git and SSH transports. It refuses custom
 upload/receive-pack programs, remote helper and proxy commands, clone
 configuration overrides, <code>core.sshCommand</code>,
 <code>core.gitProxy</code>, <code>GIT_SSH*</code> and
-<code>GIT_PROXY_COMMAND</code>. Custom stages must publish from the
-trusted shell.</p>
+<code>GIT_PROXY_COMMAND</code>. Agent <code>git replace</code> is
+denied, and every boundary ancestry, reachability and object check
+disables replacement objects, including publication confirmation. Custom
+stages must publish from the trusted shell.</p>
 <p>Immediately before each provider launch,
 <code>bureau_agent_boundary_begin</code> pins repository identity, the
 canonical origin publication destination (including an existing single
@@ -4825,17 +4828,22 @@ Bureau fetches those exact tips for ancestry checks; object presence,
 wrapped-fetch object deltas and local tracking refs such as
 <code>origin/main</code> grant no exemption. History predating
 preparation keeps its provenance through start HEAD. End snapshots
-record end HEAD, the observed base tips and the stage-added commit IDs.
-A forward base advance returns 20, including when the stage branch
-gained only history reachable from that remote base tip; deletion or a
-non-forward rewrite of a protected base requires a human hold. A bypass
-push of a stage commit to the base that is indistinguishable from an
-independent base advance also returns 20. This is a classification
-limit, not proof of independent authorship; server-side branch
-protection denying direct base pushes by the automation identity is the
-backstop. Rewriting or deleting same-user evidence is outside this
-boundary. These checks prevent further Bureau publication; they cannot
-reverse a remote write that already happened.</p>
+record end HEAD and the observed base tips. Stage-added commit IDs are
+optional evidence, computed only when HEAD or observed remote tips
+changed; unchanged passes skip this evidence fetch. Skipped or
+unavailable evidence is recorded as <code>stage_commits: null</code> and
+never changes the boundary decision. Required remote-ref reads and
+ancestry checks remain strict. A forward base advance returns 20,
+including when the stage branch gained only history reachable from that
+remote base tip; deletion or a non-forward rewrite of a protected base
+requires a human hold. A bypass push of a stage commit to the base that
+is indistinguishable from an independent base advance also returns 20.
+This is a classification limit, not proof of independent authorship;
+server-side branch protection denying direct base pushes by the
+automation identity is the backstop. Rewriting or deleting same-user
+evidence is outside this boundary. These checks prevent further Bureau
+publication; they cannot reverse a remote write that already
+happened.</p>
 <p>This is not containment of arbitrary same-user code. An absolute Git
 executable, a directly invoked helper executable, or a replaced PATH or
 <code>GIT_EXEC_PATH</code> can bypass the wrapper; the after-stage

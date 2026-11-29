@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="fdd861c551118a3a036a011b0777022edcd0576326d910ccbc23b92f8e3119bb">
+<meta name="bureau-source-sha256" content="db2ae2a09385cff0b0c4de2a728b224e429f5d3007c71eb79ffcd7939cdc221d">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -38,9 +38,10 @@ denied agent Git publication or an unexplained ticket-ref change returns
 25 with <code>human_hold</code>, <code>needs-human</code>, a bounded
 reconciliation comment and the existing alert, separately from the
 silence watchdog. Timeout 124 and cancellation 130 retain their exits
-and any publication hold. Independent base advancement returns 20 for
-fresh preparation without an injection hold; a base containing
-unvalidated local stage work holds with 25. Persistent bypass detection
+and any publication hold. A forward base advance returns 20 for fresh
+preparation, including a bypass publication of stage commits that is
+indistinguishable from an independent advance; protected-ref deletions
+and non-forward base rewrites hold with 25. Persistent bypass detection
 reports an already completed remote effect and cannot undo it. See <a
 href="configuration.html#agent-git-publication-boundary">agent Git
 publication boundary</a>.</p>

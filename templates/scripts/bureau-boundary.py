@@ -19,7 +19,7 @@ import tempfile
 SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
 # Only named operations and the fixed internal helpers below are approved.
 # Aliases and unapproved external git-* commands fail closed.
-COMMANDS = frozenset('add am apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fetch fmt-merge-msg for-each-ref format-patch fsck gc get-tar-commit-id grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed pull range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm shortlog show show-branch show-index show-ref sparse-checkout stash status stripspace submodule symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'.split())
+COMMANDS = frozenset('add am apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fetch fmt-merge-msg for-each-ref format-patch fsck gc get-tar-commit-id grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed pull range-diff read-tree rebase reflog remote repack rerere reset restore rev-list rev-parse revert rm shortlog show show-branch show-index show-ref sparse-checkout stash status stripspace submodule symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'.split())
 VALUES = ('-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source', '--shallow-file')
 FLAGS = frozenset(('-p', '-P', '--paginate', '--no-pager', '--bare', '--no-replace-objects', '--literal-pathspecs', '--no-literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs', '--no-optional-locks', '--no-lazy-fetch', '--no-advice'))
 # Pack-transfer traces invoke index-pack, pack-objects and rev-list through
@@ -27,7 +27,7 @@ FLAGS = frozenset(('-p', '-P', '--paginate', '--no-pager', '--bare', '--no-repla
 # helpers also speak a write protocol, so their stdin needs a separate gate.
 INTERNAL_COMMANDS = frozenset(('exec-path', 'index-pack', 'fetch-pack', 'upload-pack',
                                'remote-http', 'remote-https', 'submodule--helper', 'sh-i18n--envsubst'))
-REMOTE_READ_OPTIONS = frozenset('verbosity progress depth deepen-since deepen-not deepen-relative followtags check-connectivity cloning update-shallow from-promisor no-dependents connectivity-check family server-option filter object-format refetch'.split())
+REMOTE_READ_OPTIONS = frozenset('verbosity progress depth deepen-since deepen-not deepen-relative followtags check-connectivity cloning update-shallow updateshallow rejectshallow from-promisor no-dependents connectivity-check family server-option filter object-format refetch'.split())
 
 
 class BoundaryError(Exception):
@@ -286,8 +286,8 @@ class Boundary:
         atomic(self.state, pin)
 
     def identity(self):
-        top = self.run('rev-parse', '--show-toplevel')
-        common = str((self.repo / self.run('rev-parse', '--git-common-dir')).resolve())
+        top = self.run('--no-replace-objects', 'rev-parse', '--show-toplevel')
+        common = str((self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve())
         if Path(top).resolve() != self.repo: raise BoundaryError(24, 'Repository identity changed')
         return hashlib.sha256((top + '\0' + common).encode()).hexdigest()
 
@@ -327,11 +327,11 @@ class Boundary:
                     overrides.update({'hook.' + event + '.enabled':'false' for event in events.split()})
             replaced = {key.lower() for key in overrides}
             write_git_config(config, [(key, value) for key, value in entries if key.lower() not in replaced] + list(overrides.items()))
-            (gitdir / 'HEAD').write_text(self.run('rev-parse', 'HEAD') + '\n')
+            (gitdir / 'HEAD').write_text(self.run('--no-replace-objects', 'rev-parse', 'HEAD') + '\n')
             (gitdir / 'refs').mkdir()
             if mode == 'on':
                 (gitdir / 'hooks').symlink_to(pin['operator_hooks'], target_is_directory=True)
-            objects = self.run('rev-parse', '--git-path', 'objects')
+            objects = self.run('--no-replace-objects', 'rev-parse', '--git-path', 'objects')
             (gitdir / 'objects').symlink_to((self.repo / objects).resolve(), target_is_directory=True)
             env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
             # Keep fixture/operator protocol restrictions, never widen them.
@@ -396,7 +396,7 @@ class Boundary:
         config = json.loads(Path(self.config).read_text()) if self.config else {}
         hooks = (config.get('repo') or {}).get('remote_git_runs_hooks')
         pin['hooks_mode'] = 'on' if hooks is True else 'operator' if hooks == 'operator' else 'off'
-        common = (self.repo / self.run('rev-parse', '--git-common-dir')).resolve()
+        common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
         pin['operator_hooks'] = str(common / 'hooks')
         pin['transport_config'] = self.run('config', '--null', '--list')
         try:
@@ -435,7 +435,7 @@ class Boundary:
                 hold = True; continue
             self.transport(pin, ['fetch', '--no-tags', '--no-write-fetch-head', '--', pin['destination'], new], 18)
             if old:
-                ancestry = subprocess.run([self.git, '-C', str(self.repo), 'merge-base', '--is-ancestor', old, new],
+                ancestry = subprocess.run([self.git, '-C', str(self.repo), '--no-replace-objects', 'merge-base', '--is-ancestor', old, new],
                                           capture_output=True, timeout=25)
                 if ancestry.returncode not in (0, 1): raise BoundaryError(18, 'Remote ancestry unreadable')
                 if ancestry.returncode == 1: hold = True
@@ -452,7 +452,7 @@ class Boundary:
         # invalidates this stage. Do not silently rebaseline an agent bypass.
         rc = self.compare(pin, pin['tips'], before, stage)
         if rc: return rc
-        atomic(snapshot, dict(repository=pin['repository'], before=before, head=self.run('rev-parse', 'HEAD'), stage=stage))
+        atomic(snapshot, dict(repository=pin['repository'], before=before, head=self.run('--no-replace-objects', 'rev-parse', 'HEAD'), stage=stage))
         return 0
 
     def end(self, snapshot, attempts):
@@ -471,9 +471,15 @@ class Boundary:
                            saved['before'].get(attempt.get('target_ref')), None, saved['stage'])
         try:
             after = self.tips(pin, allow_missing=True)
-            head = self.run('rev-parse', 'HEAD')
+            head = self.run('--no-replace-objects', 'rev-parse', 'HEAD')
+            commits = None
+            if head != saved['head'] or after != saved['before']:
+                # Evidence is optional, never an input to the boundary verdict.
+                # In particular, an unchanged pass needs no by-SHA fetch.
+                try: commits = self.stage_commits(pin, saved['head'], head, after)
+                except BoundaryError: pass
             saved.update(end_head=head, base_tips={ref: after[ref] for ref in pin['protected']},
-                         stage_commits=self.stage_commits(pin, saved['head'], head, after))
+                         stage_commits=commits)
             atomic(snapshot, saved)
             rc = self.compare(pin, saved['before'], after, saved['stage'])
         except BoundaryError:
@@ -497,7 +503,7 @@ class Boundary:
         if rc: return rc
         remote = current[pin['ticket']]
         if not remote: return 18
-        ancestry = subprocess.run([self.git, '-C', str(self.repo), 'merge-base', '--is-ancestor', sha, remote],
+        ancestry = subprocess.run([self.git, '-C', str(self.repo), '--no-replace-objects', 'merge-base', '--is-ancestor', sha, remote],
                                   capture_output=True, timeout=25)
         if ancestry.returncode not in (0, 1): raise BoundaryError(18, 'Published ancestry unreadable')
         return 0 if ancestry.returncode == 0 else 18
@@ -505,7 +511,7 @@ class Boundary:
     def publish(self, branch, base, target, sha, lease):
         pin = self.pin(branch, base, target)
         if not ticket_sha(sha): raise BoundaryError(24, 'Publication requires an exact commit SHA')
-        self.run('cat-file', '-e', sha + '^{commit}')
+        self.run('--no-replace-objects', 'cat-file', '-e', sha + '^{commit}')
         if not pin['ticket']: raise BoundaryError(24, 'No pinned ticket branch')
         before = self.tips(pin, allow_missing=True)
         rc = self.compare(pin, pin['tips'], before, 'publish')
