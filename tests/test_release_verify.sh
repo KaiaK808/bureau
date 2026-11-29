@@ -16,7 +16,7 @@ import git_maintenance
 
 class ReleaseVerifyTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix='.release-verify-test-', dir=ROOT)
+        temp = tempfile.TemporaryDirectory(prefix='release-verify-test-')
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name)/'repository with spaces'
         self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
@@ -93,6 +93,13 @@ class ReleaseVerifyTests(unittest.TestCase):
         self.write('scripts/release_verify.py', 'new verifier\n')
         self.write('tests/test_release_verify.sh', 'new verifier test\n')
         self.assertIn('PASS', self.verify(self.base, self.commit(), 0))
+
+    def test_preflight_and_its_policy_are_compared(self):
+        for name in ('scripts/release_preflight.py', 'scripts/release-preflight-exceptions.json'):
+            self.write(name, 'new preflight asset\n')
+        output = self.verify(self.base, self.commit(), 1)
+        self.assertIn('scripts/release_preflight.py', output)
+        self.assertIn('scripts/release-preflight-exceptions.json', output)
 
     def test_invalid_ref_fails(self):
         for refs in (('missing-ref', self.base), (self.base, 'missing-ref')):

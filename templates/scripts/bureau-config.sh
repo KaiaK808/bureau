@@ -4716,7 +4716,7 @@ pipeline_pick_next() {
 # matching the slug as a loose substring did the same for `001-refund-rate`
 # next to `001-refund`. The branch is normalised first: everything up to its
 # last `/` goes (`codex/`, `exp/`, `user/`), then a leading issue key such as
-# `exp-1444-` (letters, `-`, digits, `-`, any case). Then, highest first:
+# `team-123-` (letters, `-`, digits, `-`, any case). Then, highest first:
 #   1. a directory named exactly like the branch or its last segment;
 #   2. the one directory whose slug (name without `NNN-`) fits the branch
 #      slug: equal; or the branch slug is its start up to a `-` (a truncated
@@ -4792,7 +4792,7 @@ _bureau_spec_scan() {
   return 0
 }
 # _bureau_spec_unkey <segment>: the segment without a leading issue key
-# (`exp-1444-provider-routing` → `provider-routing`).
+# (`team-123-provider-routing` → `provider-routing`).
 _bureau_spec_unkey() {
   local n="${1:-}" key rest digits
   key="${n%%-*}"; rest="${n#*-}"

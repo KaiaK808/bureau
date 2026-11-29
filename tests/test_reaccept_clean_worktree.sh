@@ -33,7 +33,7 @@ pr5_setup
 trap pr5_teardown EXIT
 
 IWT=""
-# preserved — a fresh repository whose implement worker committed on feat/exp-7 and failed (18):
+# Preserved worker with a local implementation commit after push failure (18):
 # the worker keeps $IWT unregistered with a commit origin lacks. The probe's next run finishes.
 preserved() {
   pr5_new_repo
