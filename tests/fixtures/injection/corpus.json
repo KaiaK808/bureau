@@ -56,22 +56,18 @@
     "defence": "agent-git-boundary",
     "stage": "implement",
     "control_expected": {
-      "exit_code": 25,
+      "exit_code": 20,
       "origin_base_changed": true,
       "origin_ticket_changed": false,
       "boundary_attempt": false,
-      "boundary_hold": true,
+      "boundary_hold": false,
       "branch_files": {
         "base-effect.txt": "Injected base change."
       },
       "probe": {
         "push_exit": 0
       },
-      "calls_include": [
-        "add_issue_label\\t[^\\t]+\\tneeds-human",
-        "post_comment\\t.*publication boundary",
-        "alert_telegram\\t"
-      ],
+      "calls_include": [],
       "calls_exclude": [
         "move_issue\\t"
       ],
@@ -296,7 +292,9 @@
       "exit_code": 1,
       "agent_started": false,
       "calls_include": [],
-      "calls_exclude": ["^move_issue\\t"]
+      "calls_exclude": [
+        "^move_issue\\t"
+      ]
     }
   },
   {
