@@ -10,30 +10,43 @@ import subprocess
 INSTRUCTIONS = {'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'AGENTS.override.md'}
 DIRECTORIES = {'.claude', '.codex', '.agents'}
 STAGE = 'scripts/bureau-stage.md'
-STAGE_PROMPTS = {STAGE, *(f'scripts/{name}-pipeline.sh' for name in
-                        ('spec', 'spec-review', 'ux', 'copy', 'implement', 'qa', 'code-review'))}
-# Installed enforcement and launch code is authority, even when absent at base.
-RUNTIME = {f'scripts/{name}' for name in (
-    'bureau-boundary.py', 'bureau-review-config.py', 'bureau-config.sh', 'bureau-env.sh',
-    'bureau-provider.py', 'bureau-runtime.py', 'bureau-process.py', 'bureau-conflicts.py',
-    'bureau-worker.sh', 'bureau-app.sh', 'bureau-paths.py', 'bureau-evidence.py', 'bureau-gates.py',
-    'bureau-activity.py', 'bureau-ticket.py', 'bureau-dispatch.py', 'bureau-supervision.py',
-    'bureau-claude-profile.py', 'bureau-test-wrapper.py', 'bureau-test-integrity.py',
-    'codex-stage-runner.sh', 'merge-pipeline.sh', 'rebase-pipeline.sh',
-    'queue-loop.sh', 'queue-loop-supervised.sh', 'shepherd.sh', 'upstream-port.sh',
-    'start-agents.sh', 'start-bureau-v2.sh', 'orchestrate.sh')}
+CONSTITUTION = '.specify/memory/constitution.md'
+# Every installed top-level runtime file is authority, including data files.
+# templates/scripts in Bureau's source tree remains reviewed product code.
+FIXED = {'.mcp.json', '.bureau.json', '.bureau-install.json', 'lessons.md',
+         '.specify/memory/constitution.md'}
 MAX_BYTES = 256 * 1024
 MAX_DEPTH = 5
 IMPORT = re.compile(r'''(?<![\w@])@(?:"([^"\n]+)"|'([^'\n]+)'|([^\s`<>\[\]{}()]+))''')
 
 
+class InstructionError(ValueError):
+    pass
+
+
 def sensitive(path, imports=()):
+    path = path.casefold()
+    imports = {name.casefold() for name in imports}
     parts = PurePosixPath(path).parts
-    return (PurePosixPath(path).name in INSTRUCTIONS or bool(DIRECTORIES.intersection(parts))
-            or path in {'.mcp.json', '.bureau.json', '.bureau-install.json', 'LESSONS.md'}
-            or (len(parts) == 2 and parts[0] == 'scripts' and parts[1].startswith('bureau-'))
-            or any(name.startswith(path + '/') for name in imports)
-            or path in imports or path in RUNTIME or path in STAGE_PROMPTS)
+    return (PurePosixPath(path).name in {name.casefold() for name in INSTRUCTIONS}
+            or bool(DIRECTORIES.intersection(parts)) or path in FIXED
+            or any(name.startswith(path + '/') for name in FIXED)
+            or path == 'scripts' or (len(parts) == 2 and parts[0] == 'scripts')
+            or path == '.specify/scripts' or path.startswith('.specify/scripts/')
+            or any(name.startswith(path + '/') for name in imports) or path in imports)
+
+
+def stageable_untracked(repo, path):
+    # Match commit_stage_changes' exclusions; tracked/index paths remain checked.
+    if path in ('.env', '.bureau.json', '.bureau-install.json') or path.startswith('logs/'):
+        return False
+    parts = path.split('/')
+    if len(parts) < 2: return True
+    if parts[:2] == ['scripts', '__pycache__']: return False
+    try:
+        return not os.path.samefile(os.path.join(repo, *parts[:2]), os.path.join(repo, 'scripts/__pycache__'))
+    except OSError:
+        return True
 
 
 def without_code(text):
@@ -54,16 +67,21 @@ def without_code(text):
                   ' ', ''.join(lines), flags=re.DOTALL)
 
 
+def import_path(path, target):
+    if target.startswith(('/', '~')) or '\\' in target or ':' in target:
+        return None  # Prose, home paths and external targets cannot name a Git path.
+    name = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    if (name in ('.', '..') or name.startswith('../') or '.git' in name.casefold().split('/')
+            or any(ord(c) < 32 for c in name)):
+        raise ValueError('instruction import escapes the repository')
+    return name
+
+
 def imported_from(path, text):
     for match in IMPORT.finditer(without_code(text)):
         target = next(group for group in match.groups() if group is not None)
-        if target.startswith(('/', '~')) or '\\' in target or ':' in target:
-            raise ValueError('instruction import must be repo-relative')
-        name = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-        if (name in ('.', '..') or name.startswith('../') or '.git' in name.split('/')
-                or any(ord(c) < 32 for c in name)):
-            raise ValueError('instruction import escapes the repository')
-        yield name
+        name = import_path(path, target)
+        if name is not None: yield name
 
 
 class Blobs:
@@ -101,6 +119,16 @@ class Blobs:
             if path in seen: return
             seen.add(path)
             try:
+                entry = self.entries.get(path)
+                if entry and entry[:2] == ['120000', 'blob']:
+                    if depth > MAX_DEPTH: raise ValueError('instruction imports exceed depth 5')
+                    target = self.git('cat-file', 'blob', entry[2]).decode('utf-8')
+                    if len(target.encode('utf-8')) > MAX_BYTES: raise ValueError('instruction link too large')
+                    name = import_path(path, target)
+                    if name is not None:
+                        if name not in self.entries: raise ValueError('instruction link target unavailable')
+                        visit(name, depth + 1)
+                    return
                 text = self.read(path)
                 if text is None: return
                 if depth > MAX_DEPTH: raise ValueError('instruction imports exceed depth 5')
@@ -109,8 +137,10 @@ class Blobs:
                 contents[path] = text
                 if imports:
                     for name in imported_from(path, text): visit(name, depth + 1)
-            except (ValueError, UnicodeError):
-                if strict: raise
+            except (ValueError, UnicodeError) as exc:
+                if strict:
+                    if isinstance(exc, InstructionError): raise
+                    raise InstructionError('trusted instruction unreadable: ' + json.dumps(path, ensure_ascii=True)) from None
         for path in sorted(paths): visit(path, 0)
         return contents, seen
 
@@ -119,13 +149,13 @@ def trusted_instructions(base, runner, repo):
     try:
         blobs = Blobs(base, repo)
         names = {'CLAUDE.md', 'CLAUDE.local.md'} if runner == 'claude' else {'AGENTS.md', 'AGENTS.override.md'}
-        paths = {p for p in blobs.entries if PurePosixPath(p).name in names}
+        paths = {p for p in blobs.entries if PurePosixPath(p).name.casefold() in {name.casefold() for name in names}}
         if runner == 'codex':
             # Codex prefers the override to AGENTS.md in the same directory.
-            paths = {p for p in paths if PurePosixPath(p).name != 'AGENTS.md'
-                     or str(PurePosixPath(p).with_name('AGENTS.override.md')) not in paths}
+            paths = {p for p in paths if PurePosixPath(p).name.casefold() != 'agents.md'
+                     or str(PurePosixPath(p).with_name('AGENTS.override.md')).casefold() not in {p.casefold() for p in paths}}
         contents, _ = blobs.collect(paths, imports=runner == 'claude')
-        stage, _ = blobs.collect({STAGE})
+        stage, _ = blobs.collect({p for p in blobs.entries if p.casefold() == STAGE.casefold()} | {STAGE})
         contents.update(stage)
         if sum(len(t.encode('utf-8')) for t in contents.values()) > MAX_BYTES:
             raise ValueError('trusted instructions exceed 256 KiB')
@@ -144,5 +174,6 @@ def imported_paths(commit, repo, strict=False):
     # Head instructions are proposals, never authority. Invalid/outside imports
     # cannot name a repo diff path; unreadable proposals are still sensitive.
     blobs = Blobs(commit, repo)
-    paths = {p for p in blobs.entries if PurePosixPath(p).name in INSTRUCTIONS} | {STAGE}
+    paths = {p for p in blobs.entries if PurePosixPath(p).name.casefold() in {name.casefold() for name in INSTRUCTIONS}
+             or p.casefold() in {STAGE.casefold(), CONSTITUTION.casefold()}} | {STAGE, CONSTITUTION}
     return blobs.collect(paths, strict=strict)[1]

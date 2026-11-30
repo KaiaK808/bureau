@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Command and publication boundaries; persistent remote changes are a backstop, not containment."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import importlib.util
 import fcntl
@@ -19,6 +19,11 @@ import time
 import tempfile
 
 SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
+REPORT_PATHS = 20
+REPORT_BYTES = 8192
+INITIAL_FETCH_SECONDS = 600
+INCREMENTAL_FETCH_SECONDS = 120
+
 # Boundary outcomes only, not arbitrary process exits. bool is never an int here.
 BLOCKED_CODES = frozenset((0, 18, 19, 20, 24, 25))
 
@@ -440,7 +445,7 @@ class Boundary:
             for key in ('imports', 'pending'):
                 require(type(paths[key]) is list and all(text(item) for item in paths[key]) and
                         paths[key] == sorted(set(paths[key])), 24)
-            require(type(paths['baseline']) is dict and all(text(k) and text(v)
+            require(type(paths['baseline']) is dict and all(type(k) is str and text(v)
                     for k, v in paths['baseline'].items()), 24)
             require(paths['validated'] is None or sha(paths['validated']), 24)
 
@@ -605,10 +610,22 @@ class Boundary:
         # Publication needs local objects. Trusted history must never share them.
         # Ignore stage-selected temporary roots as well as Git repository locators.
         askpass = self.pinned_askpass(pin)
-        with tempfile.TemporaryDirectory(prefix='bureau-history-' if history else 'bureau-transport-', dir='/tmp') as scratch:
-            if history and Path(scratch).resolve().is_relative_to(self.repo):
-                raise BoundaryError(24, 'Private history location is inside checkout')
-            gitdir = Path(scratch) / 'repo.git'; gitdir.mkdir()
+        store = self.state.with_suffix('.history')
+        require(not store.is_symlink(), 24)
+        store = store.parent.resolve() / store.name
+        manager = nullcontext(str(store)) if history else tempfile.TemporaryDirectory(prefix='bureau-transport-', dir='/tmp')
+        with manager as scratch:
+            if history:
+                common = (self.repo / os.fsdecode(self.local_read('rev-parse', '--git-common-dir')).strip()).resolve()
+                location = Path(scratch).absolute()
+                if location.is_relative_to(self.repo) and not location.is_relative_to(common):
+                    raise BoundaryError(24, 'Private history location is inside checkout')
+                for parent in (location, *location.parents):
+                    require(not parent.is_symlink(), 24)
+                store.mkdir(mode=0o700, parents=True, exist_ok=True)
+            gitdir = Path(scratch) / 'repo.git'
+            if history and gitdir.exists(): self.check_store(gitdir)
+            gitdir.mkdir(exist_ok=history)
             config = gitdir / 'config'
             entries = []
             for row in pin['transport_config'].split('\0'):
@@ -650,11 +667,11 @@ class Boundary:
             replaced = {key.lower() for key in overrides}
             write_git_config(config, [(key, value) for key, value in entries if key.lower() not in replaced] + list(overrides.items()))
             (gitdir / 'HEAD').write_text('ref: refs/heads/bureau-unborn\n' if history else self.run('--no-replace-objects', 'rev-parse', 'HEAD') + '\n')
-            (gitdir / 'refs').mkdir()
+            (gitdir / 'refs').mkdir(exist_ok=history)
             if mode == 'on' and not history:
                 (gitdir / 'hooks').symlink_to(pin['operator_hooks'], target_is_directory=True)
             if history:
-                (gitdir / 'objects').mkdir()
+                (gitdir / 'objects').mkdir(exist_ok=True)
             else:
                 objects = self.run('--no-replace-objects', 'rev-parse', '--git-path', 'objects')
                 (gitdir / 'objects').symlink_to((self.repo / objects).resolve(), target_is_directory=True)
@@ -674,44 +691,66 @@ class Boundary:
             else:
                 yield [self.git, '--git-dir=' + str(gitdir), '--work-tree=' + str(self.repo)], env
 
-    def transport(self, pin, args, code, context=None):
+    def transport(self, pin, args, code, context=None, timeout=25):
         try:
             if context is not None:
                 command, env = context
                 # Relative credential helpers keep the pinned invocation cwd;
                 # the command and environment still select the private Git store.
                 p = subprocess.run([*command, *args], cwd=self.repo,
-                                   env=env, capture_output=True, text=True, timeout=25)
+                                   env=env, capture_output=True, text=True, timeout=timeout)
                 if p.returncode: raise BoundaryError(code, 'Pinned remote operation failed')
                 return p.stdout.strip()
             with self.transport_context(pin) as (command, env):
-                p = subprocess.run([*command, *args], cwd=self.repo, env=env, capture_output=True, text=True, timeout=25)
+                p = subprocess.run([*command, *args], cwd=self.repo, env=env, capture_output=True, text=True, timeout=timeout)
                 if p.returncode: raise BoundaryError(code, 'Pinned remote operation failed', fatal=args[0] != 'push')
                 return p.stdout.strip()
         except (OSError, subprocess.SubprocessError) as exc:
             raise BoundaryError(code, 'Pinned remote operation unavailable', fatal=args[0] != 'push') from exc
 
+    def check_store(self, gitdir):
+        # Private objects only. Never accept checkout accelerators or rewritten ancestry.
+        require(not gitdir.is_symlink() and gitdir.is_dir(), 24)
+        for name in ('shallow', 'info/grafts', 'objects/info/alternates',
+                     'objects/info/http-alternates', 'refs/replace'):
+            path = gitdir / name
+            require(not path.exists() and not path.is_symlink(), 24)
+        for name in ('objects', 'objects/info', 'objects/pack', 'refs', 'info'):
+            require(not (gitdir / name).is_symlink(), 24)
+        packed = gitdir / 'packed-refs'
+        if packed.exists(): require(b'refs/replace/' not in packed.read_bytes(), 24)
+
     @contextmanager
     def history(self, pin, tips):
-        # Fetch complete history from the pinned destination, with no alternates,
-        # filter or shallow metadata inherited from the agent's checkout.
+        # One own-object store per session. Only remotely fetched, completely
+        # validated tips become negotiation refs; imported stage objects do not.
         with self.transport_context(pin, history=True) as context:
             tips = sorted(set(tips))
-            if tips:
-                self.transport(pin, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules',
-                                     '--no-filter', '--', pin['destination'], *tips], 18, context=context)
             gitdir = Path(context[0][1].split('=', 1)[1])
-            if (gitdir / 'shallow').exists() or (gitdir / 'objects/info/alternates').exists():
-                raise BoundaryError(18, 'Incomplete private boundary history')
-            if tips and self.history_read(context, 'rev-list', '--parents', *tips, '--').returncode:
-                raise BoundaryError(18, 'Incomplete private boundary history')
+            record = gitdir.parent / 'validated.json'
+            saved = read_json(record, 24) if record.exists() else dict(destination=pin['destination'], tips=[])
+            require(type(saved) is dict and set(saved) == {'destination', 'tips'} and
+                    saved['destination'] == pin['destination'] and type(saved['tips']) is list and
+                    all(sha(tip) for tip in saved['tips']), 24)
+            missing = sorted(set(tips) - set(saved['tips']))
+            if missing:
+                self.transport(pin, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules',
+                                     '--no-filter', '--', pin['destination'], *missing], 18, context=context,
+                               timeout=INCREMENTAL_FETCH_SECONDS if saved['tips'] else INITIAL_FETCH_SECONDS)
+                self.check_store(gitdir)
+                require(self.history_read(context, 'rev-list', '--parents', *missing, '--').returncode == 0, 18)
+                for tip in missing:
+                    require(self.history_read(context, 'update-ref', 'refs/heads/validated/' + tip, tip).returncode == 0, 24)
+                saved['tips'] = sorted(set(saved['tips']) | set(missing))
+                atomic(record, saved)
+            self.check_store(gitdir)
             yield context
 
     def history_read(self, context, *args, input=None):
         command, env = context
         try:
             return subprocess.run([*command, *args], cwd=Path(command[1].split('=', 1)[1]).parent,
-                                  env=env, input=input, capture_output=True, timeout=25)
+                                  env=env, input=input, capture_output=True, timeout=INCREMENTAL_FETCH_SECONDS)
         except (OSError, subprocess.SubprocessError) as exc:
             raise BoundaryError(18, 'Private boundary history unavailable') from exc
 
@@ -735,7 +774,9 @@ class Boundary:
             sha = pending.pop()
             if sha in seen: continue
             seen.add(sha)
-            if self.history_read(context, 'cat-file', '-e', sha + '^{commit}').returncode == 0: continue
+            present = self.history_read(context, 'cat-file', '-e', sha + '^{commit}').returncode == 0
+            if present and (not trees or self.history_read(context, 'cat-file', '-e', sha + '^{tree}').returncode == 0):
+                continue
             command = [self.git, '-C', str(self.repo), '--no-replace-objects', '-c', 'core.commitGraph=false',
                        '-c', 'core.fsmonitor=false', 'cat-file', 'commit', sha]
             try:
@@ -791,13 +832,14 @@ class Boundary:
 
     def local_paths(self, imports):
         policy = protected_policy()
-        names = self.local_read('ls-files', '-z', '--cached', '--others').split(b'\0')
+        names = self.local_read('ls-files', '-z', '--cached').split(b'\0')
+        names += [raw for raw in self.local_read('ls-files', '-z', '--others', '--exclude-standard').split(b'\0')
+                  if raw and policy.stageable_untracked(self.repo, os.fsdecode(raw))]
         result = {}
         for raw in names:
             if not raw: continue
             name = os.fsdecode(raw)
             if not policy.sensitive(name, imports): continue
-            require(text(name), 24)
             path = self.repo / name
             # Never follow an agent-created parent symlink outside the checkout.
             unsafe_parent = False
@@ -818,7 +860,6 @@ class Boundary:
             if not row: continue
             meta, raw = row.split(b'\t', 1); name = os.fsdecode(raw)
             if policy.sensitive(name, imports):
-                require(text(name), 24)
                 result['index:' + name + ':' + meta.split()[2].decode()] = meta.decode()
         return result
 
@@ -828,7 +869,10 @@ class Boundary:
         bases = {pin['tips'][ref] for ref in pin['protected']}
         with self.history(pin, bases) as context:
             repo = Path(context[0][1].split('=', 1)[1])
-            imports = sorted(set().union(*(protected_policy().imported_paths(tip, repo, strict=True) for tip in bases)))
+            try:
+                imports = sorted(set().union(*(protected_policy().imported_paths(tip, repo, strict=True) for tip in bases)))
+            except ValueError as exc:
+                raise BoundaryError(24, str(exc)[:512]) from exc
         pin['paths'] = dict(base=authority, imports=imports,
                             start=self.run('--no-replace-objects', 'rev-parse', 'HEAD'),
                             excluded=sorted({tip for tip in pin['tips'].values() if tip}),
@@ -858,12 +902,58 @@ class Boundary:
             if paths: findings.append(dict(commit=commit, paths=paths))
         return findings
 
+    @staticmethod
+    def bounded_findings(findings):
+        rows, count = [], sum(len(row['paths']) for row in findings)
+        used = 0
+        for row in findings:
+            for name in row['paths']:
+                item = {key:value for key,value in row.items() if key != 'paths'}
+                item['paths'] = [name]
+                candidate = dict(findings=rows + [item], omitted_paths=count - used - 1)
+                if used >= REPORT_PATHS or len(json.dumps(candidate, ensure_ascii=True).encode()) > REPORT_BYTES - 64:
+                    return json.dumps(dict(findings=rows, omitted_paths=count - used), ensure_ascii=True)
+                rows.append(item); used += 1
+        return json.dumps(dict(findings=rows, omitted_paths=count - used), ensure_ascii=True)
+
     def path_hold(self, pin, findings):
         self.block(25)
         append(self.state.with_suffix('.events.jsonl'), dict(type='protected_paths', findings=findings))
-        for finding in findings:
-            print('Protected paths held: ' + json.dumps(finding, ensure_ascii=True, sort_keys=True), file=sys.stderr)
+        print('Protected paths held: ' + self.bounded_findings(findings), file=sys.stderr)
         return 25
+
+    def local_findings(self, paths, head, moving=False):
+        now = self.local_paths(paths['imports'])
+        if moving:
+            # A trusted checkout/rebase can change protected HEAD content, but
+            # cannot smuggle dirty protected files into the replacement baseline.
+            changed = set()
+            for args in (('diff', '--name-only', '-z', '--no-renames', 'HEAD', '--'),
+                         ('diff', '--cached', '--name-only', '-z', '--no-renames', 'HEAD', '--')):
+                changed.update(os.fsdecode(raw) for raw in self.local_read(*args).split(b'\0') if raw)
+            tracked = {os.fsdecode(raw) for raw in self.local_read('ls-files', '-z', '--cached').split(b'\0') if raw}
+            changed.update(key[5:] for key in now if key.startswith('work:') and key[5:] not in tracked
+                           and now.get(key) != paths['baseline'].get(key))
+            dirty = sorted(name for name in changed if protected_policy().sensitive(name, paths['imports']))
+        else:
+            dirty = sorted({key.split(':', 1)[1].rsplit(':', 1)[0] if key.startswith('index:')
+                            else key.split(':', 1)[1] for key in set(now) | set(paths['baseline'])
+                            if now.get(key) != paths['baseline'].get(key)})
+        return now, [dict(commit=head, layer='index/worktree', paths=dirty)] if dirty else []
+
+    def prepare_paths(self, pin):
+        paths = pin['paths']
+        require(not paths['pending'], 24)
+        head = self.run('--no-replace-objects', 'rev-parse', 'HEAD')
+        with self.history(pin, paths['excluded']) as context:
+            self.import_stage_commits(context, head, trees=True)
+            findings = self.protected_findings(context, head, paths['excluded'], paths['imports'], paths['reconciled'])
+        now, local = self.local_findings(paths, head, moving=head != paths['start'])
+        findings.extend(local)
+        if findings: return self.path_hold(pin, findings)
+        paths.update(start=head, baseline=now, validated=None)
+        atomic(self.state, pin)
+        return 0
 
     def validate_paths(self, pin, head=None, completing=None):
         require('paths' in pin, 24)
@@ -919,7 +1009,12 @@ class Boundary:
                 findings.extend(self.protected_findings(context, head, [paths['base']], paths['imports']))
                 invalid = self.changed_paths(context, paths['base'], head, paths['imports'])
             else:
-                require(len(parents) == 2 and parents[0] == before and parents[1] in paths['excluded'], 24)
+                require(len(parents) == 2 and parents[0] == before, 24)
+                if parents[1] not in paths['excluded']:
+                    current = self.tips(pin, allow_missing=True)
+                    rc = self.compare(pin, pin['tips'], current, 'reconciliation')
+                    if rc: return rc
+                    raise BoundaryError(24, 'Reconciliation parent is not a pinned base')
                 changed = self.changed_paths(context, before, head, paths['imports'])
                 bases = self.checked_history(context, 'merge-base', '--all', before, parents[1]).decode().splitlines()
                 require(len(bases) == 1, 24)
@@ -941,7 +1036,7 @@ class Boundary:
             for line in reversed(path.read_text(encoding='utf-8').splitlines()):
                 event = decode_json(line, 24)
                 if event.get('type') == 'protected_paths':
-                    print(json.dumps(event['findings'], ensure_ascii=True, sort_keys=True))
+                    print(self.bounded_findings(event['findings']))
                     break
         return 0
 
@@ -963,7 +1058,10 @@ class Boundary:
                 record['destination'] == hashlib.sha256(pin['destination'].encode()).hexdigest(), 25)
         require(pin['tips'][pin['ticket']] == head, 25)
         with self.history(pin, [authority, head]) as context:
-            imports = protected_policy().imported_paths(authority, Path(context[0][1].split('=', 1)[1]), strict=True)
+            try:
+                imports = protected_policy().imported_paths(authority, Path(context[0][1].split('=', 1)[1]), strict=True)
+            except ValueError as exc:
+                raise BoundaryError(24, str(exc)[:512]) from exc
             findings = self.protected_findings(context, head, [authority], imports)
             bases = self.checked_history(context, 'merge-base', '--all', authority, head).decode().splitlines()
             require(len(bases) == 1, 25)
@@ -1129,13 +1227,12 @@ class Boundary:
         self.ensure_paths(pin, base)
         if stage == 'preparation':
             require(not pin['paths']['pending'], 24)
-            pin['paths']['validated'] = None
-            atomic(self.state, pin)
+            rc = self.prepare_paths(pin)
+            if rc: return rc
         if stage != 'preparation':
-            if not pin['paths']['pending'] and pin['paths']['validated'] is None:
-                # Bureau may have staged trusted base reconciliation before a
-                # resolver starts. Freeze the agent's input after that setup.
-                pin['paths']['baseline'] = self.local_paths(pin['paths']['imports'])
+            if not pin['paths']['pending']:
+                _, findings = self.local_findings(pin['paths'], self.run('--no-replace-objects', 'rev-parse', 'HEAD'))
+                if findings: return self.path_hold(pin, findings)
             token = hashlib.sha256(str(Path(snapshot).resolve()).encode()).hexdigest()
             require(token not in pin['paths']['pending'], 24)
             pin['paths']['pending'] = sorted(set(pin['paths']['pending']) | {token})
@@ -1295,6 +1392,10 @@ def execute(args):
     if args.action == 'validate': return b.validate_paths(b.load_pin())
     if args.action == 'reconciled': return b.reconciled(args.branch, args.base, args.target, args.from_head, args.rebase)
     if args.action == 'merge-check': return b.merge_check(args.branch, args.base, args.sha, args.target)
+    if args.action == 'protected-status':
+        path = b.state.with_suffix('.events.jsonl')
+        return 0 if path.exists() and any(decode_json(line, 24).get('type') == 'protected_paths'
+                                         for line in path.read_text().splitlines()) else 1
     if args.action == 'report': return b.protected_report()
     # Status validates the whole pin, including the pinned askpass record.
     b.load_pin()
@@ -1304,7 +1405,7 @@ def execute(args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('action', choices=('begin', 'end', 'publish', 'status', 'invalidate', 'confirm',
-                                    'validate', 'reconciled', 'merge-check', 'report'))
+                                    'validate', 'reconciled', 'merge-check', 'report', 'protected-status'))
     p.add_argument('--repo', required=True); p.add_argument('--state', required=True)
     p.add_argument('--branch', default=''); p.add_argument('--base', default='main'); p.add_argument('--target', default='')
     p.add_argument('--config')

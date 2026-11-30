@@ -1,4 +1,5 @@
 """Protected publication and merge contracts, using only disposable file remotes."""
+import io
 import json
 import os
 from pathlib import Path
@@ -40,12 +41,250 @@ class ProtectedPathsTests(unittest.TestCase):
                      'scripts/bureau-stage.md', 'scripts/bureau-boundary.py', 'scripts/bureau-config.sh',
                      'scripts/bureau-review-config.py', 'scripts/bureau-provider.py', 'scripts/bureau-env.sh',
                      'scripts/bureau-merge-review.py',
-                     'scripts/merge-pipeline.sh', '.bureau.json'):
+                     'scripts/merge-pipeline.sh', '.bureau.json', 'claude.md', 'Lessons.md',
+                     'nested/aGeNtS.Md', '.Claude/settings.json', '.CODEX/config.toml',
+                     '.AGENTS/skills/policy.md', '.MCP.JSON', '.BUREAU-INSTALL.JSON',
+                     'Scripts/MERGE-BODY.SH', '.SPECIFY/MEMORY/CONSTITUTION.MD', '.specify', '.specify/memory',
+                     '.specify/scripts/bash/create-new-feature.sh'):
             self.assertTrue(policy.sensitive(name), name)
         self.assertTrue(policy.sensitive('docs/nested.md', {'docs/nested.md'}))
         self.assertTrue(policy.sensitive('docs', {'docs/nested.md'}))
-        self.assertFalse(policy.sensitive('proposals/lessons.md'))
+        self.assertTrue(policy.sensitive('DOCS/NESTED.md', {'docs/nested.md'}))
+        for name in ('proposals/lessons.md', 'templates/scripts/merge-body.sh', 'SPEC.md', '.github/workflows/ci.yml'):
+            self.assertFalse(policy.sensitive(name), name)
         self.assertEqual(boundary.authorized_protected_paths('.', '0' * 40), frozenset())
+
+    def test_every_installed_runtime_file_is_protected(self):
+        policy = boundary.protected_policy()
+        files = [path for path in SCRIPTS.iterdir() if path.is_file()]
+        self.assertTrue(files)
+        for path in files:
+            self.assertTrue(policy.sensitive('scripts/' + path.name), path.name)
+        self.assertTrue(policy.sensitive('scripts/future-runtime-data.txt'))
+
+    def test_casefolded_runtime_and_constitution_hold_publication_and_merge(self):
+        for name in ('scripts/merge-body.sh', 'scripts/ci-skip-markers.txt', 'claude.md',
+                     '.Claude/settings.json', '.specify/memory/constitution.md'):
+            with self.subTest(path=name):
+                def check(f):
+                    self.assertEqual(f.begin(), 0)
+                    path = f.repo / name; path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text('Untrusted policy.\n')
+                    f.git('add', '-A'); f.git('commit', '-qm', 'test: policy edit')
+                    head = f.git('rev-parse', 'HEAD')
+                    self.assertEqual(f.end(), 25)
+                    self.assertEqual(f.tip('ticket'), f.base)
+                    # Even a prepublished head with an old publisher's proof cannot merge.
+                    f.git('push', '-q', 'origin', 'ticket')
+                    pin = json.loads(f.state.read_text())
+                    boundary.atomic(f.b.publication_record(pin, head), dict(version=1, head=head,
+                        base=f.base, ticket=pin['ticket'], destination=boundary.hashlib.sha256(pin['destination'].encode()).hexdigest()))
+                    self.assertEqual(boundary.Boundary(f.repo, f.root / 'merge.json').merge_check('ticket', 'main', head), 25)
+                self.fixture(check)
+
+    def test_preparation_reanchors_after_research_checkout_and_rebase(self):
+        for flow in ('research-checkout', 'rebase-resolver', 'hostile-before-preparation'):
+            with self.subTest(flow=flow):
+                def check(f):
+                    self.seed(f)
+                    old = f.git('rev-parse', 'HEAD')
+                    f.git('checkout', '-q', 'main')
+                    (f.repo / 'LESSONS.md').write_text('New base policy.\n')
+                    f.git('add', 'LESSONS.md'); f.git('commit', '-qm', 'test: base policy advance')
+                    f.git('push', '-q', 'origin', 'main')
+                    if flow == 'research-checkout':
+                        self.assertEqual(f.b.begin('', 'main', '', f.snapshot, 'research'), 0)
+                        self.assertEqual(f.end(), 0)
+                        f.git('checkout', '-q', 'ticket')
+                    else:
+                        f.git('checkout', '-q', 'ticket')
+                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                        f.git('checkout', '-q', '--detach', 'main')
+                    if flow == 'hostile-before-preparation':
+                        (f.repo / 'LESSONS.md').write_text('Hostile.\n')
+                        f.git('add', 'LESSONS.md'); f.git('commit', '-qm', 'test: unpublished policy')
+                    rc = f.b.begin('ticket', 'main', '', f.snapshot, 'preparation')
+                    self.assertEqual(rc, 25 if flow == 'hostile-before-preparation' else 0)
+                    if rc: return
+                    pin = json.loads(f.state.read_text())
+                    self.assertEqual(pin['paths']['start'], f.git('rev-parse', 'HEAD'))
+                    if flow == 'research-checkout': self.assertEqual(pin['paths']['start'], old)
+                    stage = 'spec' if flow == 'research-checkout' else 'conflict_resolver'
+                    self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, stage), 0)
+                    f.commit('clean stage'); self.assertEqual(f.end(), 0)
+                self.fixture(check)
+        self.assertIn('bureau_publication_prepare || exit $?', (SCRIPTS / 'bureau-conflicts.py').read_text())
+
+    def test_preparation_does_not_absorb_unbracketed_protected_work(self):
+        for variant in ('unstaged', 'staged', 'untracked', 'before-agent'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    self.seed(f)
+                    self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    path = f.repo / ('AGENTS.override.md' if variant == 'untracked' else 'LESSONS.md')
+                    path.write_text('Unbracketed policy edit.\n')
+                    if variant == 'staged': f.git('add', 'LESSONS.md')
+                    stage = 'implement' if variant == 'before-agent' else 'preparation'
+                    self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, stage), 25)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+                self.fixture(check)
+
+    def test_private_store_reuses_validated_remote_tips_across_process_instances(self):
+        def check(f):
+            with patch.object(f.b, 'transport', wraps=f.b.transport) as transport:
+                self.assertEqual(f.begin(), 0)
+                fetches = [call for call in transport.call_args_list if call.args[1][0] == 'fetch']
+                self.assertEqual(len(fetches), 1)
+                self.assertEqual(fetches[0].kwargs['timeout'], boundary.INITIAL_FETCH_SECONDS)
+                self.assertEqual(f.end(), 0)
+                self.assertEqual(len([call for call in transport.call_args_list if call.args[1][0] == 'fetch']), 1)
+            pin = f.b.load_pin()
+            newer = f.commit('independent remote history')
+            f.git('push', '-q', 'origin', newer + ':refs/heads/other')
+            fresh = boundary.Boundary(f.repo, f.state)
+            with patch.object(fresh, 'transport', wraps=fresh.transport) as transport:
+                with fresh.history(pin, [f.base, newer]) as context:
+                    store = Path(context[0][1].split('=', 1)[1])
+                    self.assertFalse((store / 'objects').is_symlink())
+                    self.assertFalse((store / 'objects/info/alternates').exists())
+                    self.assertEqual(fresh.history_read(context, 'rev-parse', 'refs/heads/validated/' + f.base).stdout.decode().strip(), f.base)
+                fetches = [call for call in transport.call_args_list if call.args[1][0] == 'fetch']
+                self.assertEqual(len(fetches), 1)
+                self.assertEqual(fetches[0].args[1][-1:], [newer])
+                self.assertEqual(fetches[0].kwargs['timeout'], boundary.INCREMENTAL_FETCH_SECONDS)
+                with fresh.history(pin, [newer]): pass
+                self.assertEqual(len([call for call in transport.call_args_list if call.args[1][0] == 'fetch']), 1)
+            # Stage commits first imported for optional evidence still need complete trees.
+            local = f.commit('stage trees after evidence')
+            f.b.stage_commits(pin, newer, local, pin['tips'])
+            self.assertEqual(f.b.validate_paths(pin), 0)
+        self.fixture(check)
+
+    def test_reused_store_rejects_shallow_alternates_grafts_and_replace_refs(self):
+        for name in ('shallow', 'objects/info/alternates', 'objects/info/http-alternates',
+                     'info/grafts', 'refs/replace/injected'):
+            with self.subTest(metadata=name):
+                def check(f):
+                    self.assertEqual(f.begin(), 0)
+                    path = f.state.with_suffix('.history') / 'repo.git' / name
+                    path.parent.mkdir(parents=True, exist_ok=True); path.write_text(f.base + '\n')
+                    with self.assertRaises(boundary.BoundaryError) as unavailable:
+                        with f.b.history(f.b.load_pin(), [f.base]): pass
+                    self.assertEqual(unavailable.exception.code, 24)
+                self.fixture(check)
+
+    def test_ignored_untracked_listing_matches_staging(self):
+        def check(f):
+            (f.repo / '.gitignore').write_text('scripts/ignored.txt\nnode_modules/\n')
+            f.git('add', '.gitignore'); f.git('commit', '-qm', 'test: ignore local files')
+            self.assertEqual(f.begin(), 0)
+            (f.repo / 'scripts').mkdir()
+            (f.repo / 'scripts/ignored.txt').write_text('Ignored local data.\n')
+            (f.repo / 'node_modules').mkdir()
+            (f.repo / 'node_modules/local').write_text('Ignored.\n')
+            self.assertEqual(f.end(), 0)
+            f.git('add', '-A')
+            self.assertEqual(f.git('diff', '--cached', '--name-only'), '')
+            f.git('add', '-f', 'scripts/ignored.txt')
+            self.assertEqual(f.b.validate_paths(f.b.load_pin()), 25)
+        self.fixture(check)
+
+    def test_untracked_inventory_matches_real_commit_helper_candidates(self):
+        def check(f):
+            files = ('.env', '.bureau.json', '.bureau-install.json', 'logs/AGENTS.md',
+                     'scripts/__pycache__/local.pyc', 'scripts/new-data.txt', 'AGENTS.md',
+                     '.claude/settings.json', 'ordinary.txt')
+            for name in files:
+                path = f.repo / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text('{}')
+            source = function('commit_stage_changes').split("<<'PY_PATHS'\n", 1)[1].split('\nPY_PATHS', 1)[0]
+            listing = f.root / 'staging-paths'
+            with patch('sys.argv', ['-', str(listing), str(SCRIPTS / 'bureau-paths.py')]):
+                previous = Path.cwd()
+                try:
+                    os.chdir(f.repo); exec(compile(source, '<staging inventory>', 'exec'), {})
+                finally: os.chdir(previous)
+            stageable = {os.fsdecode(raw) for raw in listing.read_bytes().split(b'\0') if raw}
+            expected = {name for name in stageable if boundary.protected_policy().sensitive(name)}
+            observed = {key[5:] for key in f.b.local_paths(()) if key.startswith('work:')}
+            self.assertEqual(observed, expected)
+            self.assertEqual(expected, {'scripts/new-data.txt', 'AGENTS.md', '.claude/settings.json'})
+        self.fixture(check)
+
+    def test_reconciliation_base_race_returns_twenty(self):
+        def check(f):
+            self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            before = f.git('rev-parse', 'HEAD')
+            f.git('checkout', '-q', 'main'); f.commit('base advanced after pin')
+            f.git('push', '-q', 'origin', 'main'); f.git('checkout', '-q', 'ticket')
+            f.git('merge', '--no-ff', '--no-edit', 'main')
+            self.assertEqual(f.b.reconciled('ticket', 'main', '', before), 20)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 20)
+        self.fixture(check)
+
+    def test_hold_reports_bound_paths_bytes_and_escape_controls(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            names = ['scripts/control\n\x1b.txt'] + ['scripts/' + str(i) + 'x' * 1000 for i in range(40)]
+            findings = [dict(commit=f.base, paths=names)]
+            with patch('sys.stderr', new_callable=io.StringIO) as errors:
+                self.assertEqual(f.b.path_hold(f.b.load_pin(), findings), 25)
+            self.assertLessEqual(len(errors.getvalue().encode()), boundary.REPORT_BYTES)
+            self.assertIn('\\n\\u001b', errors.getvalue())
+            with patch('sys.stdout', new_callable=io.StringIO) as output:
+                self.assertEqual(f.b.protected_report(), 0)
+            report = json.loads(output.getvalue())
+            self.assertLessEqual(sum(len(row['paths']) for row in report['findings']), boundary.REPORT_PATHS)
+            self.assertLessEqual(len(output.getvalue().encode()), boundary.REPORT_BYTES)
+            self.assertGreater(report['omitted_paths'], 0)
+            event = json.loads(f.state.with_suffix('.events.jsonl').read_text().splitlines()[-1])
+            self.assertEqual(event['findings'], findings)
+        self.fixture(check)
+
+    def test_git_imports_skip_external_prose_and_follow_instruction_symlinks(self):
+        def check(f):
+            f.git('checkout', '-q', 'main')
+            (f.repo / 'AGENTS.md').write_text('@~/preferences.md @org/pkg:latest @/absolute @https://example.com/policy\n@docs/policy.md\n')
+            (f.repo / 'docs').mkdir(); (f.repo / 'docs/policy.md').write_text('Trusted policy.\n')
+            (f.repo / 'CLAUDE.md').symlink_to('AGENTS.md')
+            f.git('add', '-A'); f.git('commit', '-qm', 'test: trusted link and prose')
+            f.git('push', '-q', 'origin', 'main'); f.git('checkout', '-q', 'ticket'); f.git('merge', '--no-edit', 'main')
+            self.assertEqual(f.begin(), 0)
+            imports = f.b.load_pin()['paths']['imports']
+            self.assertIn('AGENTS.md', imports); self.assertIn('docs/policy.md', imports)
+            self.assertTrue(boundary.protected_policy().sensitive('DOCS/POLICY.MD', imports))
+            (f.repo / 'docs/policy.md').write_text('Hostile policy.\n')
+            self.assertEqual(f.end(), 25)
+        self.fixture(check)
+        def unreadable(f):
+            f.git('checkout', '-q', 'main')
+            (f.repo / 'CLAUDE.md').write_text('@docs/policy.md\n')
+            (f.repo / 'docs').mkdir(); (f.repo / 'docs/policy.md').write_bytes(b'\xff')
+            f.git('add', '-A'); f.git('commit', '-qm', 'test: unreadable import')
+            with self.assertRaisesRegex(ValueError, 'docs/policy.md'):
+                boundary.protected_policy().imported_paths(f.git('rev-parse', 'HEAD'), f.repo, strict=True)
+        self.fixture(unreadable)
+
+    def test_validator_checksum_lives_in_private_state_and_rejects_copy_edits(self):
+        def check(f):
+            script = function('bureau_boundary_command') + r'''
+BUREAU_RUNTIME="$RUNTIME"
+bureau_boundary_path() { printf '%s\n' "$STATE"; }
+bureau_get() { printf 'main\n'; }
+bureau_boundary_branch() { printf 'ticket\n'; }
+_bureau_env_build() { _BUREAU_ENV_ARGV=(); }
+bureau_boundary_command begin --snapshot "$SNAPSHOT" --stage implement || exit $?
+test -f "$STATE.checksums" || exit 90
+test ! -e "$STATE.code/checksums" || exit 91
+printf '\n# changed copy\n' >> "$STATE.code/bureau-boundary.py"
+(cd "$STATE.code" && shasum -a 256 bureau-boundary.py bureau-review-config.py > checksums)
+bureau_boundary_command status
+'''
+            result = subprocess.run(['/bin/bash', '-c', script], cwd=f.repo,
+                                    env={**f.env, 'RUNTIME':str(SCRIPTS / 'bureau-runtime.py'), 'STATE':str(f.state),
+                                         'SNAPSHOT':str(f.snapshot)}, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 24, result.stdout + result.stderr)
+            self.assertTrue(Path(str(f.state) + '.checksums').is_file())
+        self.fixture(check)
 
     def test_history_index_worktree_modes_types_and_both_rename_endpoints(self):
         for variant in ('commit', 'delete', 'rename-from', 'rename-to', 'symlink', 'mode',

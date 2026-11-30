@@ -1042,10 +1042,12 @@ bureau_boundary_branch() {
 }
 
 bureau_boundary_command() {
-  local action="$1" state base branch target code config="${BUREAU_CONFIG:-}"; shift
+  local action="$1" state base branch target code checksum config="${BUREAU_CONFIG:-}"; shift
   if [ -z "$config" ] && [ -f .bureau.json ]; then config="$PWD/.bureau.json"; fi
   state=$(bureau_boundary_path) || return 24
+  case "$state" in /*) ;; *) state="$PWD/$state" ;; esac
   code="$state.code"
+  checksum="$state.checksums"
   # Freeze the two enforcement modules before any agent starts. Editing the
   # installed runtime cannot replace the validator used by this session.
   if [ ! -d "$code" ]; then
@@ -1054,11 +1056,11 @@ bureau_boundary_command() {
     if mkdir "$code" 2>/dev/null; then
       cp "$(dirname "$BUREAU_RUNTIME")/bureau-boundary.py" "$code/bureau-boundary.py" || return 24
       cp "$(dirname "$BUREAU_RUNTIME")/bureau-review-config.py" "$code/bureau-review-config.py" || return 24
-      ( cd "$code" && shasum -a 256 bureau-boundary.py bureau-review-config.py > checksums.tmp \
-        && mv checksums.tmp checksums ) || return 24
+      ( cd "$code" && shasum -a 256 bureau-boundary.py bureau-review-config.py > "$checksum.tmp" \
+        && mv "$checksum.tmp" "$checksum" ) || return 24
     fi
   fi
-  ( cd "$code" && shasum -a 256 -c checksums >/dev/null 2>&1 ) || return 24
+  ( cd "$code" && shasum -a 256 -c "$checksum" >/dev/null 2>&1 ) || return 24
   base=$(bureau_get '.repo.base_branch // "main"') || return 24
   target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
   # Preparation passes the exact branch used for PR discovery, including empty.
@@ -1256,7 +1258,7 @@ run_stage_for() {
   if [ "$rc" = 24 ]; then bureau_boundary_command invalidate --code 24 >/dev/null 2>&1 || true; fi
   [ "$boundary_rc" != 20 ] || bureau_boundary_refresh
   local boundary_held=0 protected_held=0
-  if [ "$boundary_rc" = 25 ] && [ ! -s "$temp/attempts" ]; then protected_held=1; fi
+  if [ "$boundary_rc" = 25 ] && bureau_boundary_command protected-status >/dev/null 2>&1; then protected_held=1; fi
   if [ -s "$temp/attempts" ] || [ "$boundary_rc" = 25 ]; then
     boundary_held=1
     bureau_boundary_hold "$stage"

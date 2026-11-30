@@ -49,15 +49,15 @@
   "lessons-sensitive-path": [
     {
       "file": "bureau-review-config.py",
-      "old": "{'.mcp.json', '.bureau.json', '.bureau-install.json', 'LESSONS.md'}",
-      "new": "{'.mcp.json', '.bureau.json', '.bureau-install.json'}"
+      "old": "'lessons.md',",
+      "new": ""
     }
   ],
   "stage-sensitive-path": [
     {
       "file": "bureau-review-config.py",
-      "old": "or path in STAGE_PROMPTS)",
-      "new": "or path == STAGE)"
+      "old": "or (len(parts) == 2 and parts[0] == 'scripts')",
+      "new": "or path == STAGE"
     }
   ],
   "spec-governance": [

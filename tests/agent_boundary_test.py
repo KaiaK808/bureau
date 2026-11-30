@@ -405,9 +405,12 @@ class BoundaryTests(unittest.TestCase):
     def test_unchanged_pass_skips_optional_evidence_and_required_validation_still_runs(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
-            with patch.object(f.b, 'stage_commits', side_effect=boundary.BoundaryError(18, 'Evidence unavailable')) as evidence:
+            with patch.object(f.b, 'transport', wraps=f.b.transport) as transport, \
+                    patch.object(f.b, 'stage_commits', side_effect=boundary.BoundaryError(18, 'Evidence unavailable')) as evidence:
                 self.assertEqual(f.end(), 0)
                 evidence.assert_not_called()
+                self.assertEqual([call for call in transport.call_args_list if call.args[1][0] == 'fetch'], [])
+                self.assertIsNone(json.loads(f.snapshot.read_text())['stage_commits'])
                 head = f.commit('stage evidence unavailable')
                 self.assertEqual(f.end(), 0)
                 evidence.assert_called_once()
@@ -787,7 +790,7 @@ class BoundaryTests(unittest.TestCase):
                                      b'store --file=.git/probe-credentials\n')
         self.fixture(check)
 
-    def test_private_history_has_independent_objects_sanitized_environment_and_cleanup(self):
+    def test_private_history_has_independent_objects_sanitized_environment_and_reuse(self):
         def check(f):
             f.git('config', 'core.commitGraph', 'true')
             self.assertEqual(f.begin(), 0)
@@ -812,25 +815,26 @@ class BoundaryTests(unittest.TestCase):
                 self.assertEqual(env['GIT_REPLACE_REF_BASE'], 'refs/bureau-empty-replace/')
                 self.assertEqual(f.b.history_read(context, 'config', '--bool', 'core.commitGraph').stdout, b'false\n')
                 self.assertEqual(f.b.history_read(context, 'rev-parse', '--is-shallow-repository').stdout, b'false\n')
-            self.assertFalse(gitdir.parent.exists())
+            self.assertTrue(gitdir.parent.exists())
             with patch.dict(os.environ, {**injected, 'TMPDIR':str(f.repo)}):
                 with f.b.history(pin, [f.base]) as context:
                     self.assertTrue(f.b.ancestor(context, f.base, f.base))
-            self.assertFalse(Path(context[0][1].split('=', 1)[1]).parent.exists())
-            transport = f.b.transport
+            self.assertEqual(Path(context[0][1].split('=', 1)[1]), gitdir)
+            fresh = boundary.Boundary(f.repo, f.root / 'shallow.json')
+            transport = fresh.transport
             paths = []
-            def shallow_fetch(pin, args, code, context=None):
-                result = transport(pin, args, code, context=context)
+            def shallow_fetch(pin, args, code, context=None, **kwargs):
+                result = transport(pin, args, code, context=context, **kwargs)
                 gitdir = Path(context[0][1].split('=', 1)[1])
                 paths.append(gitdir.parent)
                 (gitdir / 'shallow').write_text(f.base + '\n')
                 return result
-            with patch.object(f.b, 'transport', side_effect=shallow_fetch):
+            with patch.object(fresh, 'transport', side_effect=shallow_fetch):
                 with self.assertRaises(boundary.BoundaryError) as incomplete:
-                    with f.b.history(pin, [f.base]): self.fail('Shallow history accepted')
-                self.assertEqual(incomplete.exception.code, 18)
+                    with fresh.history(pin, [f.base]): self.fail('Shallow history accepted')
+                self.assertEqual(incomplete.exception.code, 24)
             self.assertTrue(paths)
-            self.assertTrue(all(not path.exists() for path in paths))
+            self.assertTrue(all((path / 'repo.git/shallow').exists() for path in paths))
         self.fixture(check)
 
     def test_exit_code_docs_keep_forward_advances_separate_from_rewrite_holds(self):
@@ -2370,7 +2374,7 @@ BUREAU_RUNTIME=fixture/runtime.py
 bureau_ticket_checkpoint() { :; }
 bureau_agent_boundary_begin() { FIXTURE_SNAPSHOT=$2; }
 bureau_agent_boundary_end() { return "$FIXTURE_AFTER"; }
-bureau_boundary_command() { return 24; }
+bureau_boundary_command() { [ "$1" = protected-status ] && [ "$FIXTURE_PROTECTED" = 1 ]; }
 bureau_boundary_hold() { printf held > "$FIXTURE_HOLD"; }
 bureau_silence_hold() { exit 99; }
 bureau_boundary_refresh() { exit 98; }
@@ -2379,16 +2383,19 @@ bureau_without_secrets() {
   return "$FIXTURE_PROVIDER"
 }
 ''' + runner + '\nrun_stage_for implement fixture\n'
-            for provider, after, attempt, expected in ((0, 18, 1, 25), (25, 18, 1, 25),
-                                                       (24, 18, 1, 25), (124, 18, 1, 124),
-                                                       (130, 18, 1, 130), (0, 18, 0, 18), (0, 0, 0, 0)):
+            for provider, after, attempt, protected, expected in (
+                    (0, 18, 1, 0, 25), (25, 18, 1, 0, 25), (24, 18, 1, 0, 25),
+                    (124, 18, 1, 0, 124), (130, 18, 1, 0, 130), (0, 18, 0, 0, 18), (0, 0, 0, 0, 0),
+                    (124, 25, 0, 0, 124), (130, 25, 0, 0, 130),
+                    (124, 25, 0, 1, 25), (130, 25, 0, 1, 130)):
                 with self.subTest(provider=provider, after=after, attempt=attempt):
                     marker.unlink(missing_ok=True)
                     result = subprocess.run(['/bin/bash', '-c', script], capture_output=True, text=True, timeout=10,
                                             env={**os.environ, 'FIXTURE_PROVIDER':str(provider), 'FIXTURE_AFTER':str(after),
-                                                 'FIXTURE_ATTEMPT':str(attempt), 'FIXTURE_HOLD':str(marker)})
+                                                 'FIXTURE_ATTEMPT':str(attempt), 'FIXTURE_PROTECTED':str(protected),
+                                                 'FIXTURE_HOLD':str(marker)})
                     self.assertEqual(result.returncode, expected, result.stderr)
-                    self.assertEqual(marker.exists(), attempt == 1)
+                    self.assertEqual(marker.exists(), attempt == 1 or after == 25)
 
     def test_merge_refresh_preserves_boundary_results_and_reports_fresh_preparation(self):
         refresh = self.function('merge-pipeline.sh', 'refresh_owned_merge_base')
