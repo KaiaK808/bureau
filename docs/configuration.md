@@ -601,7 +601,7 @@ The supervisor selects the environment override first, then `.bureau.json`, then
 
 ### Model conflict resolver
 
-`agents.conflict_resolver` is an optional object. Absent or `enabled: false` disables provider repair; it does not disable existing deterministic strategies. Set `enabled: true`, `max_attempts: 1` (only integer 1 or 2), and an explicit nonblank, non-comment `repo.test_command`. Existing per-stage `runner`, `model`, `sandbox`, `reasoning_effort`, `timeout_seconds` and silence-watchdog options apply through `run_stage_for conflict_resolver`; there is no separate provider integration. Invalid resolver configuration fails closed.
+`agents.conflict_resolver` is an optional object. Absent or `enabled: false` disables provider repair; it does not disable existing deterministic strategies. Set `enabled: true`, `max_attempts: 1` (only integer 1 or 2), and an explicit nonblank, non-comment `repo.test_command`. Existing per-stage `runner`, `model`, `sandbox`, `reasoning_effort`, `timeout_seconds` and silence-watchdog options apply through `run_stage_for conflict_resolver`; there is no separate provider integration. Invalid resolver configuration fails closed. Resolver wall-clock timeout rolls back the operation and returns 124; timeout alone adds no needs-human label. Provider silence rolls back with 25 and `timeout_kind: silence`.
 
 ```json
 {

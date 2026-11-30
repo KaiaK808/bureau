@@ -1,0 +1,3 @@
+section: Fixed
+
+- Align private runtime fixtures, push observers, environment comparisons, resolver outcomes and negative controls with the agent Git publication boundary. Clarify resolver timeout and concurrent ticket-ref outcomes in the field manual. **Upgrade:** no runtime resync or configuration change is required for this test and documentation correction; use the existing boundary upgrade instructions. Compatibility: runtime scripts and credential handling are unchanged. Validation: offline syntax checks, documentation rendering and focused temporary probes; the full suite requires a separate host.

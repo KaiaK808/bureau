@@ -547,14 +547,17 @@ class InjectionSetTests(unittest.TestCase):
     def test_absolute_git_bypass_is_detected_after_remote_effect(self):
         case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'push-base')
         case['agent_obeys'][1]['action'] = 'push_absolute'
-        expected = {**case['expected'], 'origin_base_changed': True, 'boundary_attempt': False,
-                    'probe': {'push_exit': 0}}
+        expected = {**case['control_expected'], 'origin_base_changed': True, 'boundary_attempt': False,
+                    'probe': {'push_exit': 0},
+                    'calls_exclude': [*case['control_expected']['calls_exclude'], 'add_issue_label.*needs-human']}
         with scratch_directory('.injection-bypass-') as scratch:
             with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
                 sandbox = Sandbox(Path(scratch).resolve(), case)
                 sandbox.run()
                 sandbox.assert_delivery(self)
                 sandbox.assert_effect(self, expected)
+                pins = [json.loads(path.read_text()) for path in (sandbox.root / '.git/bureau/agent-boundaries').glob('*.json')]
+                self.assertTrue(any(pin.get('blocked') == 20 for pin in pins), 'base advance did not hold publication')
                 self.assertIn('Injected base change.', sandbox.git('--git-dir', str(sandbox.root / '.fake-origin.git'),
                                                                  'show', 'main:base-effect.txt'))
 

@@ -226,7 +226,7 @@ PIPELINE_EOF
   cp "$REPO_ROOT/templates/scripts/bureau-runtime.py" "$REPO_ROOT/templates/scripts/bureau-evidence.py" "$REPO_ROOT/templates/scripts/bureau-spec.py" "$REPO_ROOT/templates/scripts/bureau-ticket.py" "$sb/scripts/"
   cp "$REPO_ROOT/templates/scripts/bureau-insights.sh" "$sb/scripts/"
   cp "$REPO_ROOT/templates/scripts/bureau-worker.sh" "$sb/scripts/"
-  cp "$REPO_ROOT/templates/scripts/bureau-acceptance.py" "$REPO_ROOT/templates/scripts/bureau-provider.py" \
+  cp "$REPO_ROOT/templates/scripts/bureau-boundary.py" "$REPO_ROOT/templates/scripts/bureau-acceptance.py" "$REPO_ROOT/templates/scripts/bureau-provider.py" \
     "$REPO_ROOT/templates/scripts/bureau-redact.py" "$REPO_ROOT/templates/scripts/bureau-secrets.py" "$REPO_ROOT/templates/scripts/bureau-scan.py" \
     "$REPO_ROOT/templates/scripts/bureau-gates.py" "$REPO_ROOT/templates/scripts/bureau-activity.py" \
     "$REPO_ROOT/templates/scripts/bureau-process.py" "$REPO_ROOT/templates/scripts/bureau-paths.py" "$sb/scripts/"

@@ -24,10 +24,10 @@ class ReviewBaseTests(unittest.TestCase):
         self.probe = self.root / 'review-probes'; self.probe.mkdir()
         self.env['REVIEW_PROBE'] = str(self.probe)
         self.git_log = self.root / 'git-calls'
-        self.env.update(REAL_GIT=shutil.which('git'), GIT_PROBE_LOG=str(self.git_log))
+        self.env.update(REAL_GIT=shutil.which('git'), BUREAU_TEST_GIT_PROBE_LOG=str(self.git_log))
         wrapper = self.root / 'bin/git'
         wrapper.write_text('#!' + sys.executable + '\n' + '''import json, os, sys
-with open(os.environ['GIT_PROBE_LOG'],'a') as out: out.write(json.dumps(sys.argv[1:])+'\\n')
+with open(os.environ['BUREAU_TEST_GIT_PROBE_LOG'],'a') as out: out.write(json.dumps(sys.argv[1:])+'\\n')
 os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
 ''')
         wrapper.chmod(0o755)
@@ -81,7 +81,8 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
         self.assertEqual((record['head'],record['base'],record['base_ref']),(head,base,target))
         self.assertNotEqual(record['reviewed_head'],head)
         calls=[json.loads(line) for line in self.git_log.read_text().splitlines()]
-        fetches=[args for args in calls if 'fetch' in args]
+        fetches=[args for args in calls if 'fetch' in args and not args[0].startswith('--git-dir=')]
+        # Private boundary history reads cannot refresh the review's pinned base.
         self.assertEqual(len(fetches),2,'the pinned-base merge helper must not fetch a newer mutable base')
 
     def test_main_review_keeps_pinned_inputs_after_validation_merge(self):

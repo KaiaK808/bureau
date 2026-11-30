@@ -148,6 +148,7 @@ _throttle_record() { :; }
         for branch, side in [('feature', 'ours'), ('main', 'theirs')]:
             self.git('checkout', '-q', branch); self.write('notes.md', heading + side + '\n')
             self.commit(side)
+        self.git('push', '-q', 'origin', 'main')
         self.base = self.git('rev-parse', 'main')
         self.git('checkout', '-q', 'feature'); self.head = self.git('rev-parse', 'HEAD')
         self.settings['agents'] = {'conflict_resolver': {'enabled': False}}

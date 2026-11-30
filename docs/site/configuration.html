@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f14038512602dcf9f77c5cbbea1f8c99e1f6129768738295648dcb8548821711">
+<meta name="bureau-source-sha256" content="151f54b61d7aa422100d90ea871431c82c9b0e1c2c7952f0b7f876dd482be344">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -3297,7 +3297,10 @@ or 2), and an explicit nonblank, non-comment
 <code>model</code>, <code>sandbox</code>, <code>reasoning_effort</code>,
 <code>timeout_seconds</code> and silence-watchdog options apply through
 <code>run_stage_for conflict_resolver</code>; there is no separate
-provider integration. Invalid resolver configuration fails closed.</p>
+provider integration. Invalid resolver configuration fails closed.
+Resolver wall-clock timeout rolls back the operation and returns 124;
+timeout alone adds no needs-human label. Provider silence rolls back
+with 25 and <code>timeout_kind: silence</code>.</p>
 <div class="sourceCode" id="cb17"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
 <span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;agents&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
