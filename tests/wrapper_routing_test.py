@@ -98,7 +98,7 @@ class RoutingTests(unittest.TestCase):
         return subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c', bootstrap + body, 'routing-fixture', *args],
                               cwd=self.repo, env={**os.environ, **(env or {})}, capture_output=True, text=True, timeout=20)
 
-    def assert_envelope(self, before, expected=1):
+    def assert_envelope(self, before, expected=1, *, completed=True):
         records = self.records()[before:]
         self.assertEqual(expected, len(records), 'wrapper prefix not observed for every launch')
         for record in records:
@@ -115,7 +115,7 @@ class RoutingTests(unittest.TestCase):
             request = json.loads((envelope.parent / 'request.json').read_text())
             self.assertEqual(request['policy_digest'], self.route.policy.identity)
             self.assertTrue((envelope.parent / 'start.json').is_file())
-            self.assertTrue((envelope.parent / 'end.json').is_file())
+            if completed: self.assertTrue((envelope.parent / 'end.json').is_file())
         return records
 
     def options(self, timeout=3):
@@ -603,7 +603,8 @@ class RoutingTests(unittest.TestCase):
 
     def test_forged_marker_after_plain_failure_keeps_qa_retry_path(self):
         self.command, marker = self.forged_stop_command(1)
-        output = self.run_kind('qa.initial')
+        with patch.dict(os.environ, {self.w.STOP_ENV: str(marker)}):
+            output = self.run_kind('qa.initial')
         self.assertIn('initial test run (exit 1)', output)
         self.assertIn('retry: also failed', output)
         self.assertTrue(marker.is_file())
@@ -661,6 +662,18 @@ class RoutingTests(unittest.TestCase):
         self.assertNotIn('retry-was-reached', result.stdout)
         self.assertFalse(self.events.exists())
 
+    def test_report_preallocation_failure_stops_without_traceback(self):
+        # Limit only the preallocation Python child, leaving mktemp and the
+        # shell's report descriptor setup on their real successful paths.
+        result = self.shell('python3() { (ulimit -f 0; command python3 "$@"); };\n'
+                            'rc=0; bureau_wrapped_test 1 /usr/bin/true || rc=$?\n'
+                            'echo retry-was-reached')
+        self.assertEqual(24, result.returncode, result.stderr)
+        self.assertIn('Test wrapper: stop report preallocation failed', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertNotIn('retry-was-reached', result.stdout)
+        self.assertFalse(self.events.exists())
+
     def test_stop_report_write_failure_preserves_coordinator_timeout_code(self):
         path = self.file('read-only-report'); path.touch()
         report = os.open(path, os.O_RDONLY); path.unlink()
@@ -696,6 +709,12 @@ class RoutingTests(unittest.TestCase):
         self.assertIn('policy-refused', result.stdout)
 
     def test_run_stage_for_outside_gate_initializes_authenticated_stop_reporting(self):
+        self.assert_run_stage_for_authenticated_stop(capture=True)
+
+    def test_direct_run_stage_for_initializes_authenticated_stop_reporting(self):
+        self.assert_run_stage_for_authenticated_stop(capture=False)
+
+    def assert_run_stage_for_authenticated_stop(self, *, capture):
         # Replace only provider work/authentication, retaining its real outside
         # gate executor and the real shell run_stage_for/coordinator handoff.
         path = self.installed / 'bureau-provider.py'
@@ -705,16 +724,20 @@ class RoutingTests(unittest.TestCase):
                    "    try: outside_gate(options, Path.cwd(), 'sleep 2', Path(os.environ['GATE_LOG']))\n"
                    "    except GateExecutionError as exc: sys.exit(exc.code)\n")
         path.write_text(original.replace("if __name__=='__main__': sys.exit(main())", fixture))
+        invocation = 'bureau_wrapper_capture response run_stage_for' if capture else 'run_stage_for'
         try:
             result = self.shell('bureau_ticket_checkpoint() { :; }; bureau_silence_hold() { echo wrong-hold; };\n'
-                                'rc=0; bureau_wrapper_capture response run_stage_for implement prompt || rc=$?\n'
-                                '[ "$rc" = 124 ]; bureau_wrapper_stopped; echo provider-stopped',
+                                'rc=0; ' + invocation + ' implement prompt || rc=$?\n'
+                                '[ "$rc" = 124 ];\n'
+                                'bureau_wrapper_stopped || { echo "authenticated provider stop missing" >&2; exit 99; };\n'
+                                '[ "$_BUREAU_WRAPPER_STOP_CODE" = 124 ]; echo provider-stopped',
                                 env=dict(GATE_LOG=str(self.file('provider-gate.log'))))
         finally: path.write_text(original)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn('provider-stopped', result.stdout)
         self.assertNotIn('wrong-hold', result.stdout)
-        self.assert_envelope(0)
+        # A timed-out envelope may be killed before publishing end.json.
+        self.assert_envelope(0, completed=False)
 
     def test_disabled_policy_ignores_invalid_untrusted_settings_at_freeze(self):
         for wrapper in (None, []):

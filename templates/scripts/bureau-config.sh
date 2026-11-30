@@ -127,7 +127,14 @@ bureau_wrapper_begin() {
   fi
   if [ "$rc" = 0 ]; then
     # Reserve report space before project code can exhaust the filesystem.
-    _BUREAU_WRAPPER_NONCE=$(python3 -I -B -c 'import os,secrets; os.pwrite(8, bytes(16384), 0); os.fsync(8); print(secrets.token_hex(32))') || rc=24
+    _BUREAU_WRAPPER_NONCE=$(python3 -I -B -c 'import os,secrets,sys
+try:
+    if os.pwrite(8, bytes(16384), 0) != 16384: raise OSError("short report preallocation")
+    os.fsync(8)
+    print(secrets.token_hex(32))
+except (OSError, MemoryError, OverflowError, ValueError):
+    print("Test wrapper: stop report preallocation failed", file=sys.stderr)
+    sys.exit(24)') || rc=24
   fi
   _BUREAU_WRAPPER_REPORT_FD=8
   export -n _BUREAU_WRAPPER_NONCE _BUREAU_WRAPPER_REPORT_FD
