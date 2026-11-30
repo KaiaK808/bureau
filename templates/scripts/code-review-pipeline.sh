@@ -38,6 +38,7 @@ _review_cleanup() {
   local rc=$?
   _review_stop_specialists
   bureau_boundary_session_ending
+  bureau_boundary_session_cleanup
   # Also collect a failed/partial round's receipts. Unknown decisions and
   # measurements remain null; this cannot replace the stage's original exit.
   if [ "${REVIEW_ROUND_STARTED:-0}" = 1 ]; then

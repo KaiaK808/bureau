@@ -70,6 +70,7 @@ echo "  Done."
 _spec_recovery() {
   local rc=$?
   bureau_boundary_session_ending
+  bureau_boundary_session_cleanup
   [ "$rc" = 0 ] && return 0
   # Publication holds were already reported and must stay parked for a human.
   [ "$rc" != 25 ] || return 25

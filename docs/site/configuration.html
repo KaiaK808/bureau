@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="bb3cf6e2abd107e0cdff53ae7ef2dc27014b53f282f0473c8ad6efc707d811a2">
+<meta name="bureau-source-sha256" content="0dee7ff0a3399cb3afa6b3d579d2c1ddb27f78b8d2e012bd75b20743378a69ca">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -5174,14 +5174,24 @@ rebase-apply, preparation accepts a protected index or worktree entry
 only when its mode and blob match one operation side or a clean
 three-way merge computed by Bureau from private-history blobs. A merge
 uses the unique merge base; a replay uses the original commit's parent.
-The sides still undergo unpublished protected-history checks, and a
-merge target must be pinned. Unmerged protected entries and all other
-content hold. These operation markers grant no provenance themselves.
-The resolver prepares again after a rebase moves HEAD. An ordinary agent
-begin checks the resulting baseline without silently re-capturing edits.
-A trusted merge may carry existing base lessons; it grants no authority
-to rewrite them. Independent base advancement invalidates preparation
-with 20.</p>
+Bureau resolves merge attributes only from the pinned trusted base tree,
+using a private temporary index. The built-in text and union drivers can
+authorize their clean three-way result; binary and unset merge
+attributes authorize only an operation side. An unspecified merge
+attribute uses the text driver. A named custom driver requires a human
+hold and is never executed. Ticket, index, worktree, user and system
+attributes cannot authorize a result. If no protected entry differs from
+HEAD, preparation does not need operation sides. If a protected entry
+differs and the sides are ambiguous, including multiple merge bases or a
+missing REBASE_HEAD, preparation holds with 25 and reports the
+ambiguity. The sides still undergo unpublished protected-history checks,
+and a merge target must be pinned. Unmerged protected entries and all
+other content hold. These operation markers grant no provenance
+themselves. The resolver prepares again after a rebase moves HEAD. An
+ordinary agent begin checks the resulting baseline without silently
+re-capturing edits. A trusted merge may carry existing base lessons; it
+grants no authority to rewrite them. Independent base advancement
+invalidates preparation with 20.</p>
 <p>After the provider and its children stop, deterministic validation
 inspects every newly publishable commit, the final tree, staged entries,
 unstaged content and stageable untracked files. The untracked listing
@@ -5239,8 +5249,11 @@ remain separate from remote provenance. The store never uses checkout
 objects, alternates, ancestry grafts, replace refs, shallow history,
 filters or commit graphs. Holds remove the store, and pipeline EXIT
 cleanup removes all stores owned by the session after joining its
-writers. EXIT preservation calls also clean up at completion, including
-failed calls; helper shells retain the parent's owner and do not end its
+writers and completing the last publication or confirmation, including
+EXIT preservation. Cleanup is confined to the agent-boundaries
+directory, does not wait on another session's lock and never changes
+boundary state. Removal failures are reported and leave stores for later
+pruning. Helper shells retain the parent's owner and do not end its
 session. Small boundary state, checksums and events remain for
 inspection. At every preparation, stores older than 24 hours whose
 owning process is gone are pruned under a nonblocking state lock; live

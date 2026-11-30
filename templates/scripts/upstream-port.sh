@@ -107,7 +107,14 @@ TMP_DIFF="$(mktemp -t upstream-port-diff.XXXXXX)"
 TMP_BUILD_LOG="$(mktemp -t upstream-port-build.XXXXXX)"
 TMP_TEST_LOG="$(mktemp -t upstream-port-test.XXXXXX)"
 readonly TMP_DIFF TMP_BUILD_LOG TMP_TEST_LOG
-trap 'rm -f "$TMP_DIFF" "$TMP_BUILD_LOG" "$TMP_TEST_LOG"' EXIT
+_upstream_cleanup() {
+  local rc=$?
+  bureau_boundary_session_ending
+  bureau_boundary_session_cleanup
+  rm -f "$TMP_DIFF" "$TMP_BUILD_LOG" "$TMP_TEST_LOG" || true
+  return "$rc"
+}
+trap _upstream_cleanup EXIT
 
 log_step() {
   printf '==> %s\n' "$*" >&2

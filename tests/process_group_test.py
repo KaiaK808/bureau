@@ -621,6 +621,7 @@ STATUS=COMPLETE; COMMITS_TOTAL=1; THIS_TIMEOUT=1; PROMPT=fixture
 ''' + definitions + '\n' + trap + '''
 trap _push_on_exit EXIT
 bureau_boundary_session_ending() { :; }
+bureau_boundary_session_cleanup() { :; }
 push_branch_loud() { echo publication >> events; }
 bureau_outcome_signal() { echo "$1" >> causes; }
 bureau_ticket_checkpoint() { :; }

@@ -1025,25 +1025,25 @@ _BUREAU_BOUNDARY_OWNER_PID="${_BUREAU_BOUNDARY_PARENT_OWNER_PID:-$$}"
 bureau_boundary_session_cleanup() {
   # Resolver/helper shells share their parent's session and must not end it.
   [ "$_BUREAU_BOUNDARY_OWNER_PID" = "$$" ] || return 0
-  local common code state
+  local common code state cleanup_state
   common=$(git rev-parse --git-common-dir 2>/dev/null) || return 0
   case "$common" in /*) ;; *) common="$PWD/$common" ;; esac
+  cleanup_state="$common/bureau/agent-boundaries/finish-$_BUREAU_BOUNDARY_OWNER_PID.json"
   # Cleanup must neither read candidate configuration nor freeze fresh code
   # after an agent. Use a pre-existing, checksum-verified session validator.
   for code in "$common"/bureau/agent-boundaries/*.json.code; do
     [ -d "$code" ] && [ ! -L "$code" ] || continue
     state="${code%.code}"
     ( cd "$code" && shasum -a 256 -c "$state.checksums" >/dev/null 2>&1 ) || continue
-    if python3 -I -B "$code/bureau-boundary.py" finish --repo "$PWD" --state "$state" \
-      --owner-pid "$_BUREAU_BOUNDARY_OWNER_PID" >/dev/null 2>&1; then break; fi
+    if python3 -I -B "$code/bureau-boundary.py" finish --repo "$PWD" --state "$cleanup_state" \
+      --owner-pid "$_BUREAU_BOUNDARY_OWNER_PID" >/dev/null; then break; fi
   done
 }
 
 bureau_boundary_session_ending() {
-  # Called after the pipeline has joined its writers. Any subsequent EXIT
-  # preservation boundary removes its store as soon as that call completes.
+  # Mark the final publication phase after joining writers. Keep warm history
+  # until the handler's last boundary call, then explicitly clean the session.
   _BUREAU_BOUNDARY_ENDING=1
-  bureau_boundary_session_cleanup
 }
 # Pipelines with their own EXIT handler call session_ending after joining writers.
 if [ -z "$(trap -p EXIT)" ]; then trap bureau_boundary_session_cleanup EXIT; fi
@@ -1072,7 +1072,6 @@ bureau_boundary_branch() {
 bureau_boundary_command() {
   local action="$1" state base branch target code checksum config="${BUREAU_CONFIG:-}"; shift
   local session_options=(--owner-pid "${_BUREAU_BOUNDARY_OWNER_PID:-$$}")
-  [ "${_BUREAU_BOUNDARY_ENDING:-0}" != 1 ] || session_options+=(--finish-session)
   if [ -z "$config" ] && [ -f .bureau.json ]; then config="$PWD/.bureau.json"; fi
   state=$(bureau_boundary_path) || return 24
   case "$state" in /*) ;; *) state="$PWD/$state" ;; esac

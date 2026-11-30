@@ -1037,11 +1037,17 @@ _push_on_exit() {
   _stop_post_implement_runner "$rc"
   bureau_boundary_session_ending
   rm -rf "$IMPLEMENT_GATE_TMP"
-  [ "$EXIT_PUSH_ARMED" = 1 ] || return "$rc"
-  _implement_process_checkpoint "$rc"
-  # Preserve commits already made, including on withdrawal or a signal. This
-  # best-effort push must not refresh the ticket or replace the stage's exit.
-  ( push_if_ahead "the stage ends before its end-of-run push" "${HEAD_BEFORE_HOOK:-HEAD}" ) || true
+  if [ "$EXIT_PUSH_ARMED" = 1 ]; then
+    # A checkpoint can exit. Keep cleanup in the parent after that exit and
+    # after every preservation boundary, without replacing the stage status.
+    local checkpoint_rc=0
+    (
+      _implement_process_checkpoint "$rc" || exit $?
+      push_if_ahead "the stage ends before its end-of-run push" "${HEAD_BEFORE_HOOK:-HEAD}" || true
+    ) || checkpoint_rc=$?
+    [ "$checkpoint_rc" = 0 ] || rc="$checkpoint_rc"
+  fi
+  bureau_boundary_session_cleanup
   return "$rc"
 }
 # Capture alongside EXIT installation, never in the interruptible cleanup path.

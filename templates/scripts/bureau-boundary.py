@@ -623,6 +623,7 @@ class Boundary:
     def finish_session(self):
         # A stage may have changed checkout or directory since research. Remove
         # every history store it owns, retaining small boundary/evidence files.
+        if self.state.parent.name != 'agent-boundaries': return 0
         for store in self.state.parent.glob('*.history'):
             if store.is_symlink() or not store.is_dir(): continue
             owner = store / 'owner.json'
@@ -630,7 +631,9 @@ class Boundary:
             try: value = read_json(owner, 24)
             except BoundaryError: continue
             if type(value) is dict and type(value.get('pid')) is int and value['pid'] == self.owner_pid:
-                shutil.rmtree(store)
+                try: shutil.rmtree(store)
+                except OSError:
+                    print('Session history cleanup incomplete; store retained for later pruning', file=sys.stderr)
         return 0
 
     def prune_history(self):
@@ -638,8 +641,8 @@ class Boundary:
         if self.state.parent.name != 'agent-boundaries': return
         for store in self.state.parent.glob('*.history'):
             if store == self.state.with_suffix('.history') or store.is_symlink() or not store.is_dir(): continue
-            if time.time() - store.stat().st_mtime < HISTORY_RETENTION_SECONDS: continue
             try:
+                if time.time() - store.stat().st_mtime < HISTORY_RETENTION_SECONDS: continue
                 with store.with_suffix('.lock').open('a') as lock:
                     try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError: continue
@@ -777,7 +780,7 @@ class Boundary:
         require(not gitdir.is_symlink() and gitdir.is_dir(), 24)
         grafts = gitdir.parent / 'empty-grafts'
         require(not grafts.is_symlink() and grafts.is_file() and grafts.stat().st_size == 0, 24)
-        for name in ('commondir', 'shallow', 'info/grafts', 'objects/info/alternates',
+        for name in ('commondir', 'shallow', 'info/grafts', 'info/attributes', 'objects/info/alternates',
                      'objects/info/http-alternates', 'refs/replace'):
             path = gitdir / name
             require(not path.exists() and not path.is_symlink(), 24)
@@ -883,8 +886,8 @@ class Boundary:
             roots.extend(row.split(b'\t', 1)[0].split()[2].decode() for row in rows
                          if row and row.split(b'\t', 1)[0].split()[1] == b'tree')
 
-    def checked_history(self, context, *args):
-        result = self.history_read(context, *args)
+    def checked_history(self, context, *args, input=None):
+        result = self.history_read(context, *args, input=input)
         require(result.returncode == 0, 24)
         return result.stdout
 
@@ -999,10 +1002,14 @@ class Boundary:
         rebasing = (marker('REBASE_HEAD').exists() or marker('rebase-merge').is_dir()
                     or marker('rebase-apply').is_dir())
         if not merging and not rebasing: return None
-        require(not (merging and rebasing), 24)
+        if merging and rebasing:
+            return dict(reason='Ambiguous operation: both merge and rebase markers are present')
         name = 'MERGE_HEAD' if merging else 'REBASE_HEAD'
-        other = marker(name).read_text().strip()
-        require(sha(other), 24)
+        try: other = marker(name).read_text().strip()
+        except (OSError, UnicodeError):
+            return dict(reason='Ambiguous operation: ' + name + ' is missing or unreadable')
+        if not sha(other):
+            return dict(reason='Ambiguous operation: ' + name + ' does not identify one commit')
         paths = pin['paths']
         self.import_stage_commits(context, other, trees=True)
         # Markers identify the operation, never authority. Unpublished protected
@@ -1010,23 +1017,68 @@ class Boundary:
         findings = self.protected_findings(context, other, paths['excluded'], paths['imports'], paths['reconciled'])
         if findings: return dict(findings=findings)
         if merging:
-            require(other in paths['excluded'], 24)
+            if other not in paths['excluded']:
+                return dict(reason='Ambiguous operation: merge target is not a pinned trusted side')
             bases = self.checked_history(context, 'merge-base', '--all', head, other).decode().splitlines()
         else:
             # A replay is a three-way application of the original commit's
             # parent to the current rebased HEAD, not its older common ancestor.
             bases = self.checked_history(context, 'rev-list', '--parents', '-n', '1', other).decode().split()[1:]
-        require(len(bases) == 1, 24)
+        if len(bases) != 1:
+            return dict(reason=('Ambiguous operation: merge requires exactly one merge base' if merging
+                                else 'Ambiguous operation: replay requires exactly one parent'))
         return dict(sides=(head, other), base=bases[0], findings=[])
 
+    def merge_attributes(self, context, pin, names):
+        # Resolve only the pinned base tree in a fresh private index. Never read
+        # ticket, checkout, user, system or private-store override attributes.
+        with tempfile.TemporaryDirectory(prefix='bureau-attributes-', dir='/tmp') as scratch:
+            command, env = context
+            trusted = (command + ['-c', 'core.attributesFile=' + os.devnull],
+                       {**env, 'GIT_INDEX_FILE':str(Path(scratch) / 'index'), 'GIT_ATTR_NOSYSTEM':'1'})
+            self.checked_history(trusted, 'read-tree', pin['paths']['base'])
+            # check-attr renders boolean states and literal driver names such
+            # as merge=set identically. Prefix explicit values in trusted
+            # attribute blobs so custom names cannot impersonate those states.
+            rows = self.checked_history(context, 'ls-tree', '-rz', pin['paths']['base'], '--')
+            for row in rows.split(b'\0'):
+                if not row: continue
+                meta, name = row.split(b'\t', 1)
+                mode, kind, oid = meta.split()
+                if name.rsplit(b'/', 1)[-1] != b'.gitattributes' or mode not in (b'100644', b'100755'): continue
+                raw = self.checked_history(context, 'cat-file', 'blob', oid.decode())
+                def distinguish(match):
+                    pattern, attributes = match.groups()
+                    if pattern.lstrip().startswith(b'#'): return match.group()
+                    return pattern + re.sub(rb'(?<!\S)merge=([^\s]+)', rb'merge=bureau-driver-\1', attributes)
+                adjusted = re.sub(rb'^([ \t]*(?:"(?:[^"\\\r\n]|\\.)*"|[^ \t\r\n]+))([ \t]+[^\r\n]*)',
+                                  distinguish, raw, flags=re.M)
+                if adjusted != raw:
+                    new = self.checked_history(context, 'hash-object', '-w', '--stdin', input=adjusted).strip()
+                    self.checked_history(trusted, 'update-index', '--cacheinfo', mode.decode(), new.decode(), os.fsdecode(name))
+            output = self.checked_history(trusted, 'check-attr', '--cached', '-z', '--stdin', 'merge',
+                                          input=b''.join(os.fsencode(name) + b'\0' for name in names))
+        fields = output.split(b'\0')
+        require(fields[-1] == b'' and len(fields) == 3 * len(names) + 1, 24)
+        values = {os.fsdecode(fields[i]):os.fsdecode(fields[i + 2]) for i in range(0, len(fields) - 1, 3)}
+        return {name:('builtin-' + value.removeprefix('bureau-driver-') if value in ('bureau-driver-union', 'bureau-driver-binary', 'bureau-driver-text')
+                      else value) for name, value in values.items()}
+
     def operation_local_findings(self, context, pin, head, now, local):
-        operation = self.operation_sides(context, pin, head)
-        if operation is None: return local
-        if operation['findings']: return local + operation['findings']
         dirty = {name for row in local for name in row['paths']}
         unmerged = {key[6:].rsplit(':', 1)[0] for key in now
                     if key.startswith('index:') and not key.endswith(':0')}
         dirty.update(unmerged)
+        if not dirty: return local
+        try: operation = self.operation_sides(context, pin, head)
+        except BoundaryError as exc:
+            if exc.code != 24: raise
+            operation = dict(reason='Ambiguous operation: trusted sides could not be determined')
+        if operation is None: return local
+        if 'reason' in operation:
+            return [dict(commit=head, layer='index/worktree', paths=sorted(dirty), reason=operation['reason'])]
+        if operation['findings']: return local + operation['findings']
+        attributes = self.merge_attributes(context, pin, sorted(dirty))
         trees = []
         for tip in (*operation['sides'], operation['base']):
             entries = {}
@@ -1050,20 +1102,25 @@ class Boundary:
             return data
 
         rejected = []
+        custom = []
         for name in sorted(dirty):
+            driver = attributes[name]
+            if driver not in ('builtin-union', 'builtin-binary', 'builtin-text', 'set', 'unset', 'unspecified'):
+                custom.append(name); continue
             if name in unmerged:
                 rejected.append(name); continue
             left, right, base = (tree.get(name) for tree in trees)
             accepted = {left, right}
             merged = None
-            if (left and right and base and left[0] == right[0] == base[0]
+            if (driver not in ('builtin-binary', 'unset') and left and right and base and left[0] == right[0] == base[0]
                     and left[0] in ('100644', '100755')):
                 data = [blob(entry) for entry in (left, base, right)]
                 if all(b'\0' not in raw for raw in data):
                     with tempfile.TemporaryDirectory(prefix='bureau-three-way-', dir='/tmp') as scratch:
                         files = [Path(scratch) / str(i) for i in range(3)]
                         for path, raw in zip(files, data): path.write_bytes(raw)
-                        result = self.history_read(context, 'merge-file', '-p', *map(str, files))
+                        flags = ['--union'] if driver == 'builtin-union' else []
+                        result = self.history_read(context, 'merge-file', '-p', *flags, *map(str, files))
                     if result.returncode == 0:
                         merged = result.stdout
                         oid = hashlib.new('sha1' if len(left[1]) == 40 else 'sha256',
@@ -1075,7 +1132,11 @@ class Boundary:
             index = now.get('index:' + name + ':0')
             staged = tuple(index.split()[:2]) if index is not None else None
             if staged not in accepted or now.get('work:' + name) not in work: rejected.append(name)
-        return [dict(commit=head, layer='index/worktree', paths=rejected)] if rejected else []
+        findings = [dict(commit=head, layer='index/worktree', paths=rejected)] if rejected else []
+        if custom:
+            findings.append(dict(commit=head, layer='index/worktree', paths=custom,
+                                 reason='Trusted merge attribute names a custom driver'))
+        return findings
 
     def local_findings(self, paths, head, moving=False):
         now = self.local_paths(paths['imports'])
@@ -1602,6 +1663,13 @@ def main():
     p.add_argument('--from-head')
     p.add_argument('--rebase', action='store_true')
     args = p.parse_args()
+    # Finish never waits on a state lock or latches state, even on cleanup
+    # failures. It only inspects owner records and removes this owner's stores.
+    if args.action == 'finish':
+        try: return execute(args)
+        except Exception:
+            print('Session history cleanup unavailable; no boundary state changed', file=sys.stderr)
+            return 0
     try:
         state = Path(args.state)
         state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

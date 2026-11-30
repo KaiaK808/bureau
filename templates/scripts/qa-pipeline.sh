@@ -217,6 +217,7 @@ _qa_cleanup() {
     wait "$QA_COMPLETION_PID" 2>/dev/null || true
   fi
   bureau_boundary_session_ending
+  bureau_boundary_session_cleanup
   if [ -f "${QA_LOG_PATH:-}" ]; then bureau_archive_evidence_dir_log || true; fi
   # The full log is already in $QA_LOG_PATH when a needs-human arm ends with 25
   # because its label could not be written; nothing to keep there either.
