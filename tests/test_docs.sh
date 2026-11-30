@@ -1,22 +1,41 @@
 #!/bin/bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-python3 "$ROOT/scripts/changelog.py" check
-python3 - "$ROOT" <<'PY'
-import hashlib, pathlib, re, sys
+python3 -B "$ROOT/scripts/changelog.py" check
+python3 -B - "$ROOT" <<'PY'
+import hashlib, importlib.util, os, pathlib, re, subprocess, sys, tempfile
 from html.parser import HTMLParser
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 root=pathlib.Path(sys.argv[1]).resolve();site=root/'docs/site'
 pages={root/'README.md':site/'index.html',**{p:site/(p.stem.lower()+'.html') for p in (root/'docs').glob('*.md') if p.name!='CODEX-SUPPORT-PLAN.md'}}
 for source,target in pages.items():
     content=target.read_text()
     digest=hashlib.sha256(source.read_bytes()).hexdigest()
-    assert f'name="bureau-source-sha256" content="{digest}"' in content, f'Render docs after editing {source}'
+    assert f'name="bureau-source-sha256" content="{digest}"' in content, f'Render docs after editing {source.relative_to(root)}'
 
-class Links(HTMLParser):
-    def handle_starttag(self, tag, attrs):
-        for name,link in attrs:
-            if name not in ('href','src') or link is None:continue
+# Read HEAD, not the case-insensitive filesystem or the working-tree inventory.
+tracked={'.':'tree'}
+for record in subprocess.check_output(['git','-C',str(root),'ls-tree','-r','-t','-z','HEAD'],timeout=10).split(b'\0'):
+    if record:
+        metadata,path=record.split(b'\t',1)
+        tracked[os.fsdecode(path)]=metadata.split()[1].decode('ascii')
+
+class Page(HTMLParser):
+    def __init__(self,content):
+        super().__init__();self.links=[];self.anchors=set();self.feed(content)
+    def handle_starttag(self,tag,attrs):
+        for name,value in attrs:
+            if value is None:continue
+            if name in ('id','name'):self.anchors.add(value)
+            if name in ('href','src'):self.links.append((name,value))
+    handle_startendtag=handle_starttag
+
+
+def check_site(directory):
+    directory=directory.resolve()
+    parsed={target:Page(target.read_text()) for target in directory.rglob('*.html')}
+    for target,page in parsed.items():
+        for attribute,link in page.links:
             url=urlsplit(link)
             if url.netloc.lower()=='github.com' and url.path.lower().startswith('/kaiak808/bureau/'):
                 route=url.path.split('/')[3].lower()
@@ -25,20 +44,91 @@ class Links(HTMLParser):
                             'discussions','forks','graphs','issues','labels','milestones','network','projects',
                             'pull','pulls','releases','security','settings','stargazers','tags','watchers','wiki')
                 if route and route not in navigation:
-                    match=re.fullmatch(r'/KaiaK808/bureau/(blob|tree)/([^/]+)/(.+)',url.path,re.I)
+                    match=re.fullmatch(r'/KaiaK808/bureau/(blob|tree)/([^/]+)/(.+)',url.path)
                     assert url.scheme=='https' and match,(target,link,'expected pinned-ref repository link')
                     kind,ref,path=match.groups()
-                    assert unquote(ref).strip(),(target,link,'missing ref')
-                    resolved=(root/unquote(path)).resolve()
-                    assert resolved.is_relative_to(root) and resolved.exists(),(target,link,'missing repository path')
-                    assert (resolved.is_dir() if kind.lower()=='tree' else resolved.is_file()),(target,link,'wrong repository link kind')
-            if url.scheme or url.netloc or link.startswith('#'):continue
-            resolved=(target.parent/unquote(url.path)).resolve()
-            assert resolved.is_relative_to(site),(target,link,'relative link leaves docs/site')
-            assert resolved.exists(),(target,link)
+                    assert re.fullmatch(r'[A-Za-z0-9._-]+',ref) and ref not in ('.','..'),(target,link,'invalid ref')
+                    assert subprocess.run(['git','check-ref-format','--allow-onelevel',ref],capture_output=True,timeout=10).returncode==0,(target,link,'invalid Git ref')
+                    assert tracked.get(unquote(path))==kind,(target,link,'missing exact tracked path or wrong repository link kind')
+                    if attribute=='src':
+                        assert kind=='blob' and [value for key,value in parse_qsl(url.query,keep_blank_values=True) if key=='raw']==['true'],(target,link,'repository embeds require raw=true')
+            if url.scheme or url.netloc:continue
+            resolved=(target.parent/unquote(url.path)).resolve() if url.path else target
+            assert resolved.is_relative_to(directory),(target,link,'relative link leaves docs/site')
+            if resolved.is_dir():resolved=resolved/'index.html'
+            assert resolved.is_file(),(target,link,'missing site file or directory index.html')
+            if url.fragment:
+                assert resolved in parsed and unquote(url.fragment) in parsed[resolved].anchors,(target,link,'missing site anchor')
 
-for target in sorted(site.rglob('*.html')):
-    Links().feed(target.read_text())
+
+def check_workflow(content):
+    assert re.search(r"^  deploy:\n    if: github.ref == 'refs/heads/main'$",content,re.M),'Pages job must refuse non-main dispatch'
+    checkout=re.search(r'^        uses: actions/checkout@[^\n]+\n        with:\n((?:          [^\n]+\n)+)',content,re.M)
+    assert checkout and re.search(r'^          ref: refs/heads/main$',checkout[1],re.M),'Pages checkout must select main'
+    assert re.search(r'^  workflow_dispatch:',content,re.M),'Main manual dispatch must remain available'
+
+
+def rejects(label,call):
+    try:call()
+    except (AssertionError,ValueError):return
+    raise AssertionError('Negative control accepted: '+label)
+
+check_site(site)
+workflow=(root/'.github/workflows/pages.yml').read_text()
+check_workflow(workflow)
+rejects('non-main dispatch',lambda:check_workflow(workflow.replace("    if: github.ref == 'refs/heads/main'\n",'')))
+rejects('dispatched-ref checkout',lambda:check_workflow(workflow.replace('          ref: refs/heads/main\n','')))
+
+spec=importlib.util.spec_from_file_location('render_docs',root/'scripts/render_docs.py')
+renderer=importlib.util.module_from_spec(spec);spec.loader.exec_module(renderer)
+assert renderer.tracked_tree()==tracked,'Renderer must read the exact HEAD inventory'
+for ref in ('main','v3.10.0'):renderer.validate_ref(ref)
+for ref in ('..','.','release/../main','release//main','feature/topic','release candidate','main?view=1','main%2Fother','main..next','main.lock','-main',''):
+    rejects('invalid renderer ref '+repr(ref),lambda ref=ref:renderer.validate_ref(ref))
+
+# Every fixture is temporary; no synthetic source or page enters the repository.
+with tempfile.TemporaryDirectory(prefix='bureau-docs-') as temporary:
+    fixture=pathlib.Path(temporary).resolve();fixture_site=fixture/'docs/site';fixture_site.mkdir(parents=True)
+    # A regressed CLI must not overwrite real pages while this control fails.
+    (fixture/'scripts').mkdir()
+    cli=fixture/'scripts/render_docs.py';cli.write_text((root/'scripts/render_docs.py').read_text())
+    result=subprocess.run([sys.executable,'-B',str(cli),'--ref','..'],capture_output=True,text=True,timeout=10)
+    assert result.returncode==2 and '--ref must be' in result.stderr,'Invalid CLI refs must fail clearly before rendering'
+    target=fixture_site/'index.html'
+    (fixture_site/'other.html').write_text('<h1 id="other">Other</h1><a name="legacy"></a>')
+    (fixture_site/'assets').mkdir()
+    (fixture_site/'guide').mkdir();(fixture_site/'guide/index.html').write_text('<h1 id="guide">Guide</h1>')
+    (fixture/'untracked.png').write_bytes(b'fixture')
+    (fixture/'docs/configuration.md').write_text('Tracked source fixture')
+    def fixture_link(link,attribute='href'):
+        element='<img src="'+link+'">' if attribute=='src' else '<a href="'+link+'">Link</a>'
+        target.write_text('<h1 id="home">Home</h1><a name="legacy"></a>'+element)
+        check_site(fixture_site)
+    for link in ('#home','#legacy','?view=1#home','other.html#other','other.html#legacy','guide/#guide',renderer.REPOSITORY+'/blob/main/LICENSE',renderer.REPOSITORY+'/tree/main/docs'):
+        fixture_link(link)
+    for link in ('#missing','other.html#missing','?view=1#missing','assets/',renderer.REPOSITORY+'/blob/../LICENSE',renderer.REPOSITORY+'/blob/main/docs/CONFIGURATION.md',renderer.REPOSITORY+'/blob/main/untracked.png',renderer.REPOSITORY+'/tree/main/LICENSE',renderer.REPOSITORY+'/blob/main/docs'):
+        rejects('invalid site link '+link,lambda link=link:fixture_link(link))
+    # Use an actual tracked blob for both positive and negative embed controls.
+    raw=renderer.REPOSITORY+'/blob/main/docs/assets/workflow.svg?raw=true'
+    fixture_link(raw,'src')
+    rejects('repository image without raw=true',lambda:fixture_link(raw.removesuffix('?raw=true'),'src'))
+    rejects('repository image with false raw',lambda:fixture_link(raw.replace('raw=true','raw=false'),'src'))
+    # Exercise the renderer against the real HEAD inventory with a temporary root.
+    renderer.ROOT=fixture;renderer.SITE=fixture_site
+    source=fixture/'docs/source.md'
+    mapped={fixture/'docs/configuration.md':fixture_site/'configuration.html'}
+    def check_query(original,rewritten):
+        assert rewritten==original,'Query-only and fragment-only links must stay on the current page'
+    for link in ('?view=1','?view=1#home','#home'):
+        check_query(link,renderer.rewrite_link(link,source,target,mapped,'main',tree=tracked))
+    rejects('query rewritten to repository',lambda:check_query('?view=1#home',renderer.REPOSITORY+'/tree/main/docs?view=1#home'))
+    for link in ('../untracked.png','CONFIGURATION.md',renderer.REPOSITORY+'/blob/main/untracked.png',renderer.REPOSITORY+'/tree/main/LICENSE',renderer.REPOSITORY+'/blob/main/docs',renderer.REPOSITORY+'/blob/main'):
+        rejects('invalid renderer target '+link,lambda link=link:renderer.rewrite_link(link,source,target,mapped,'main',tree=tracked))
+    assert renderer.rewrite_link('configuration.md',source,target,mapped,'main',tree=tracked)=='configuration.html'
+    assert renderer.rewrite_link('../LICENSE',source,target,mapped,'main',tree=tracked)==renderer.REPOSITORY+'/blob/main/LICENSE'
+    assert renderer.rewrite_link('assets/workflow.svg',source,target,mapped,'main','src',tracked)==raw
+    assert renderer.rewrite_link(raw.removesuffix('?raw=true'),source,target,mapped,'main','src',tracked)==raw
+
 assert '<td><code>25</code></td>' in (site/'exit-codes.html').read_text()
-print('PASS rendered docs match canonical sources, site links stay inside docs/site and pinned repository paths resolve')
+print('PASS rendered source hashes, main-only deployment, exact HEAD paths/kinds, site anchors/indexes and raw embeds; all negative controls rejected')
 PY

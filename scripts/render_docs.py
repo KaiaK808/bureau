@@ -18,9 +18,42 @@ def sources():
     return {ROOT/'README.md':SITE/'index.html', **{p:SITE/(p.stem.lower()+'.html') for p in (ROOT/'docs').glob('*.md') if p.name != 'CODEX-SUPPORT-PLAN.md'}}
 
 
-def rewrite_link(value, source, target, pages, ref, attribute='href'):
+def validate_ref(ref):
+    # One URL segment avoids ambiguous GitHub routes and encoded separators.
+    if (not re.fullmatch(r'[A-Za-z0-9._-]+', ref) or ref in ('.', '..')
+            or subprocess.run(['git', 'check-ref-format', '--allow-onelevel', ref],
+                              capture_output=True, timeout=10).returncode):
+        raise ValueError('--ref must be a URL-safe single-component Git ref (letters, digits, dot, underscore or hyphen; no dot segments)')
+
+
+def tracked_tree():
+    records=subprocess.check_output(['git', '-C', str(ROOT), 'ls-tree', '-r', '-t', '-z', 'HEAD'], timeout=10)
+    tree={'.':'tree'}
+    for record in records.split(b'\0'):
+        if record:
+            metadata, path=record.split(b'\t',1)
+            tree[os.fsdecode(path)]=metadata.split()[1].decode('ascii')
+    return tree
+
+
+def rewrite_link(value, source, target, pages, ref, attribute='href', tree=None):
     url=urlsplit(value)
-    if not value or url.scheme or url.netloc or value.startswith(('#','/')):
+    if url.netloc.lower()=='github.com' and url.path.lower().startswith('/kaiak808/bureau/'):
+        match=re.fullmatch(r'/KaiaK808/bureau/(blob|tree)/([^/]+)/(.+)',url.path)
+        if url.path.split('/')[3].lower() in ('blob','tree') and not match:
+            raise ValueError('Expected a pinned-ref repository file or directory link: '+value)
+        if match:
+            kind, pinned_ref, path=match.groups()
+            validate_ref(pinned_ref)
+            tree=tracked_tree() if tree is None else tree
+            if url.scheme!='https' or tree.get(unquote(path))!=kind:
+                raise ValueError('Invalid tracked repository target: '+value)
+            if attribute=='src':
+                if kind!='blob':
+                    raise ValueError('Embedded repository target must be a blob: '+value)
+                query=urlencode([(key,value) for key,value in parse_qsl(url.query,keep_blank_values=True) if key!='raw']+[('raw','true')])
+                return urlunsplit((url.scheme,url.netloc,url.path,query,url.fragment))
+    if not value or url.scheme or url.netloc or not url.path or value.startswith('/'):
         return value
     path=unquote(url.path)
     query=url.query
@@ -30,18 +63,22 @@ def rewrite_link(value, source, target, pages, ref, attribute='href'):
         if not destination.exists() and destination not in pages.values():
             raise ValueError('Missing site link: '+value)
     else:
-        resolved=(source.parent/path).resolve()
-        if not resolved.exists() or not resolved.is_relative_to(ROOT):
+        # Normalize dot components without following filesystem aliases or symlinks.
+        resolved=Path(os.path.abspath(source.parent/path))
+        tree=tracked_tree() if tree is None else tree
+        kind=tree.get(resolved.relative_to(ROOT).as_posix()) if resolved.is_relative_to(ROOT) else None
+        if kind not in ('blob','tree'):
             raise ValueError('Invalid repository link in '+str(source.relative_to(ROOT))+': '+value)
         destination=pages.get(resolved,resolved)
     if destination.is_relative_to(SITE):
         rewritten=quote(os.path.relpath(destination,target.parent),safe='/')
     else:
-        kind='tree' if destination.is_dir() else 'blob'
         rewritten=REPOSITORY+'/'+kind+'/'+quote(ref,safe='')+'/'+quote(destination.relative_to(ROOT).as_posix(),safe='/')
         if kind=='blob' and attribute=='src':
             # Embedded files need the file bytes rather than GitHub's HTML viewer.
             query=urlencode([(key,value) for key,value in parse_qsl(query,keep_blank_values=True) if key!='raw']+[('raw','true')])
+        elif attribute=='src':
+            raise ValueError('Embedded repository target must be a blob: '+value)
     return urlunsplit(('', '', rewritten, query, url.fragment))
 
 
@@ -49,16 +86,19 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ref',default='main',help='GitHub ref for repository links (default: main)')
     args=parser.parse_args()
-    if not args.ref or args.ref.strip()!=args.ref:
-        parser.error('--ref must be non-empty and have no surrounding whitespace')
+    try:
+        validate_ref(args.ref)
+    except ValueError as error:
+        parser.error(str(error))
     pages=sources()
+    tree=tracked_tree()
     for source, target in pages.items():
         rendered=subprocess.check_output(['pandoc',str(source),'--from=gfm','--to=html5','--standalone',
             '--template',str(ROOT/'scripts/docs-page.html'),'--metadata','pagetitle='+source.stem,
             '--metadata','sourcehash='+hashlib.sha256(source.read_bytes()).hexdigest()],text=True)
         def link(match):
             attribute, raw=match.groups(); value=html.unescape(raw)
-            rewritten=rewrite_link(value,source,target,pages,args.ref,attribute)
+            rewritten=rewrite_link(value,source,target,pages,args.ref,attribute,tree)
             return attribute+'="'+html.escape(rewritten,quote=True)+'"'
         rendered=re.sub(r'(href|src)="([^"]+)"',link,rendered)
         target.write_text(rendered)
