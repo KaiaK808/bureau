@@ -27,12 +27,18 @@ def validate_ref(ref):
 
 
 def tracked_tree():
-    records=subprocess.check_output(['git', '-C', str(ROOT), 'ls-tree', '-r', '-t', '-z', 'HEAD'], timeout=10)
+    records=subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '-s', '-z'], timeout=10)
     tree={'.':'tree'}
     for record in records.split(b'\0'):
         if record:
             metadata, path=record.split(b'\t',1)
-            tree[os.fsdecode(path)]=metadata.split()[1].decode('ascii')
+            mode, _, stage=metadata.split()
+            if stage!=b'0':
+                raise ValueError('Unmerged Git index entry: '+os.fsdecode(path))
+            path=Path(os.fsdecode(path))
+            tree[path.as_posix()]='commit' if mode==b'160000' else 'blob'
+            for parent in path.parents:
+                tree[parent.as_posix()]='tree'
     return tree
 
 

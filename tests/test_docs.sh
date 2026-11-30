@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 python3 -B "$ROOT/scripts/changelog.py" check
 python3 -B - "$ROOT" <<'PY'
-import hashlib, importlib.util, os, pathlib, re, subprocess, sys, tempfile
+import hashlib, importlib.util, os, pathlib, re, shutil, subprocess, sys, tempfile
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, unquote, urlsplit
 root=pathlib.Path(sys.argv[1]).resolve();site=root/'docs/site'
@@ -13,12 +13,21 @@ for source,target in pages.items():
     digest=hashlib.sha256(source.read_bytes()).hexdigest()
     assert f'name="bureau-source-sha256" content="{digest}"' in content, f'Render docs after editing {source.relative_to(root)}'
 
-# Read HEAD, not the case-insensitive filesystem or the working-tree inventory.
-tracked={'.':'tree'}
-for record in subprocess.check_output(['git','-C',str(root),'ls-tree','-r','-t','-z','HEAD'],timeout=10).split(b'\0'):
-    if record:
-        metadata,path=record.split(b'\t',1)
-        tracked[os.fsdecode(path)]=metadata.split()[1].decode('ascii')
+# Read exact index paths, including staged additions and their parent directories.
+def index_tree(repository):
+    tracked={'.':'tree'}
+    for record in subprocess.check_output(['git','-C',str(repository),'ls-files','-s','-z'],timeout=10).split(b'\0'):
+        if record:
+            metadata,path=record.split(b'\t',1)
+            mode,_,stage=metadata.split()
+            assert stage==b'0','Unmerged Git index entry'
+            path=pathlib.Path(os.fsdecode(path))
+            tracked[path.as_posix()]='commit' if mode==b'160000' else 'blob'
+            for parent in path.parents:
+                tracked[parent.as_posix()]='tree'
+    return tracked
+
+tracked=index_tree(root)
 
 class Page(HTMLParser):
     def __init__(self,content):
@@ -81,7 +90,7 @@ rejects('dispatched-ref checkout',lambda:check_workflow(workflow.replace('      
 
 spec=importlib.util.spec_from_file_location('render_docs',root/'scripts/render_docs.py')
 renderer=importlib.util.module_from_spec(spec);spec.loader.exec_module(renderer)
-assert renderer.tracked_tree()==tracked,'Renderer must read the exact HEAD inventory'
+assert renderer.tracked_tree()==tracked,'Renderer must read the exact index inventory'
 for ref in ('main','v3.10.0'):renderer.validate_ref(ref)
 for ref in ('..','.','release/../main','release//main','feature/topic','release candidate','main?view=1','main%2Fother','main..next','main.lock','-main',''):
     rejects('invalid renderer ref '+repr(ref),lambda ref=ref:renderer.validate_ref(ref))
@@ -113,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-') as temporary:
     fixture_link(raw,'src')
     rejects('repository image without raw=true',lambda:fixture_link(raw.removesuffix('?raw=true'),'src'))
     rejects('repository image with false raw',lambda:fixture_link(raw.replace('raw=true','raw=false'),'src'))
-    # Exercise the renderer against the real HEAD inventory with a temporary root.
+    # Exercise the renderer against the real index inventory with a temporary root.
     renderer.ROOT=fixture;renderer.SITE=fixture_site
     source=fixture/'docs/source.md'
     mapped={fixture/'docs/configuration.md':fixture_site/'configuration.html'}
@@ -129,6 +138,49 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-') as temporary:
     assert renderer.rewrite_link('assets/workflow.svg',source,target,mapped,'main','src',tracked)==raw
     assert renderer.rewrite_link(raw.removesuffix('?raw=true'),source,target,mapped,'main','src',tracked)==raw
 
+# A temporary clone exercises index changes without staging the real checkout.
+with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
+    clone=pathlib.Path(temporary)/'clone'
+    subprocess.run(['git','clone','--quiet','--no-hardlinks',str(root),str(clone)],check=True,capture_output=True,timeout=20)
+    renderer.ROOT=clone;renderer.SITE=clone/'docs/site'
+    source=clone/'README.md';target=renderer.SITE/'index.html'
+    original_page=target.read_text()
+    guide=clone/'docs/new-guide.md';guide.write_text('# New guide\n')
+    unstaged=clone/'docs/unstaged-guide.md';unstaged.write_text('# Unstaged guide\n')
+    asset=clone/'docs/new-assets/note.txt';asset.parent.mkdir();asset.write_text('Staged asset\n')
+    source.write_text(source.read_text()+'\n[New guide](docs/new-guide.md)\n[New assets](docs/new-assets/)\n')
+    subprocess.run(['git','-C',str(clone),'add','README.md','docs/new-guide.md','docs/new-assets/note.txt'],check=True,capture_output=True,timeout=10)
+    tracked=index_tree(clone)
+    assert renderer.tracked_tree()==tracked,'Renderer must include staged additions and implied directories'
+    mapped=renderer.sources()
+    (renderer.SITE/'new-guide.html').write_text('<h1 id="new-guide">New guide</h1>')
+    def render_index_link(link):
+        return renderer.rewrite_link(link,source,target,mapped,'main')
+    assert render_index_link('docs/new-guide.md')=='new-guide.html','A staged new page must render before commit'
+    assert render_index_link('docs/new-assets/note.txt')==renderer.REPOSITORY+'/blob/main/docs/new-assets/note.txt'
+    assert render_index_link('docs/new-assets/')==renderer.REPOSITORY+'/tree/main/docs/new-assets'
+    target.write_text(original_page+'<a href="'+render_index_link('docs/new-guide.md')+'">New guide</a><a href="'+render_index_link('docs/new-assets/')+'">New assets</a>')
+    check_site(renderer.SITE)
+    for link in ('docs/unstaged-guide.md','docs/New-guide.md','docs/New-assets/'):
+        rejects('invalid index target '+link,lambda link=link:render_index_link(link))
+    target.write_text(original_page+'<a href="'+renderer.REPOSITORY+'/blob/main/docs/new-assets/note.txt">Staged asset</a>')
+    check_site(renderer.SITE)
+    target.write_text(original_page+'<a href="'+renderer.REPOSITORY+'/blob/main/docs/unstaged-guide.md">Unstaged guide</a>')
+    rejects('untracked site target',lambda:check_site(renderer.SITE))
+    # Keep link checks dependency-light; also exercise the real CLI when available.
+    if shutil.which('pandoc'):
+        cli=clone/'scripts/render_docs.py';cli.write_text((root/'scripts/render_docs.py').read_text())
+        result=subprocess.run([sys.executable,'-B',str(cli)],capture_output=True,text=True,timeout=20)
+        assert result.returncode==0,result.stderr
+        assert 'href="new-guide.html"' in target.read_text(),'CLI must render a link to a staged new page'
+        check_site(renderer.SITE)
+        source.write_text(source.read_text()+'\n[Unstaged guide](docs/unstaged-guide.md)\n')
+        result=subprocess.run([sys.executable,'-B',str(cli)],capture_output=True,text=True,timeout=20)
+        assert result.returncode!=0 and 'Invalid repository link in README.md: docs/unstaged-guide.md' in result.stderr,'CLI must reject an unstaged target'
+        print('PASS real renderer CLI: staged new page renders; unstaged target rejected')
+    else:
+        print('NOTE Pandoc unavailable; staged-addition regression checked link rendering without the CLI')
+
 assert '<td><code>25</code></td>' in (site/'exit-codes.html').read_text()
-print('PASS rendered source hashes, main-only deployment, exact HEAD paths/kinds, site anchors/indexes and raw embeds; all negative controls rejected')
+print('PASS rendered source hashes, main-only deployment, exact index paths/kinds, staged-addition clone regression, site anchors/indexes and raw embeds; all negative controls rejected')
 PY
