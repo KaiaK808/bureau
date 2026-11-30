@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="a9ee48518939b20c56c6c43102c8f2e11f82f499bac6df975f763089ff3516d6">
+<meta name="bureau-source-sha256" content="bb3cf6e2abd107e0cdff53ae7ef2dc27014b53f282f0473c8ad6efc707d811a2">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4890,6 +4890,12 @@ hexadecimal object IDs of one format; only the ticket tip may be null in
 a pin. Optional PR metadata requires a positive exact integer number and
 an owner/repository string together; a saved PR target must be a valid
 protected branch. Unknown fields are invalid.</p>
+<p>New pins also contain <code>history_limits</code>, an exact map of
+<code>initial_fetch_seconds</code>,
+<code>incremental_fetch_seconds</code> and <code>read_seconds</code>
+with the integer bounds documented below. Older pins may omit this map
+and use the frozen validator's defaults. When present, partial maps,
+unknown keys and invalid values are rejected.</p>
 <p>Stage snapshots require the matching repository digest, an exact
 before-tip map with nonnull protected tips, a commit ID, a nonempty
 control-free stage string and either null PR data or the pinned open PR
@@ -5060,40 +5066,38 @@ publication; they cannot reverse a remote write that already
 happened.</p>
 <p>Trusted ancestry and reachability checks, including rewrite
 classification, optional stage evidence and publication confirmation,
-run in a fresh Bureau-owned bare Git directory under the system
-temporary directory. This directory has mode 0700 and an independent
-object store, with no links or alternates to checkout objects and no
-checkout configuration paths. It exists only during that history
-operation and is removed on success or failure. Bureau fetches complete,
-unfiltered history for the needed protected or ticket tips from the
-pinned remote using its pinned credentials; it rejects shallow history.
-Unchanged agent passes skip only the optional stage-evidence fetch;
-mandatory protected-path validation still reads complete trusted
-history. Changed HEAD or remote tips trigger optional evidence fetching;
-changed protected bases also trigger the required ancestry fetch, and
-confirmation fetches the ticket history. Each operation gets a separate
-store, so optional local evidence cannot influence required remote
-ancestry. Unpublished stage commits and start HEAD are copied as raw,
-hash-checked commit objects for optional evidence and required
-protected-path validation. The required validator also copies
-hash-checked raw trees. Parent walks run only in the private store.
-Unavailable optional evidence remains null; unavailable required
+run in a session-owned bare Git directory beside boundary state in the
+Git common directory. This directory has mode 0700 and independent
+objects, with no links or alternates to checkout objects and no checkout
+configuration paths. Bureau fetches complete, unfiltered history for the
+needed protected or ticket tips from the pinned remote using its pinned
+credentials. Remote read or fetch failures retain 18; unsafe
+private-store metadata follows the unavailable-boundary classification
+in <a href="exit-codes.html">exit codes</a>. Unchanged agent passes skip
+only optional stage evidence; mandatory protected-path validation still
+reads trusted history. Only validated remote tips become negotiation
+refs. Unpublished stage commits and start HEAD are copied as raw,
+hash-checked commit objects; required validation also copies
+hash-checked trees. These imported objects never become remote
+provenance or negotiation refs. Parent walks run only in the private
+store. Unavailable optional evidence remains null; unavailable required
 validation refuses publication. Trusted commands clear inherited Git
-environment variables, including repository, worktree, common directory,
-object directory, alternates, index, namespace, shallow file,
-configuration injection and executable-path selectors. The shell's
-protocol restriction, SSH selection and terminal-prompt settings are
-retained, together with the askpass values captured at boundary
-preparation. They use an empty graft file, an empty replacement-ref
-namespace, <code>--no-replace-objects</code>,
+repository, worktree, common-directory, object, alternate, index,
+namespace, shallow, configuration and executable-path selectors. The
+shell's protocol restriction, SSH selection and terminal-prompt settings
+are retained, together with the askpass values captured at boundary
+preparation. Each call recreates an empty regular graft file without
+following symlinks, and store validation checks it again. Store
+validation also refuses a commondir redirect, alternates and replacement
+refs. Commands use an empty replacement-ref namespace,
+<code>--no-replace-objects</code>,
 <code>GIT_NO_REPLACE_OBJECTS=1</code>, <code>GIT_NO_LAZY_FETCH=1</code>
-and <code>core.commitGraph=false</code>; global and system configuration
-are disabled, and hooks, fsmonitor, recursive submodule fetch and
-automatic maintenance are disabled. The pinned transport configuration
-supplies credentials without loading later checkout configuration. A
-same-user process can still discover and tamper with the temporary
-directory or evidence; filesystem isolation remains outside this
-boundary.</p>
+and <code>core.commitGraph=false</code>; global and system
+configuration, hooks, fsmonitor, recursive submodule fetch and automatic
+maintenance are disabled. Pinned transport configuration supplies
+credentials without loading later checkout configuration. Session
+cleanup and deadlines are described below; filesystem isolation from
+same-user processes remains outside this boundary.</p>
 <p>This is not containment of arbitrary same-user code. An absolute Git
 executable, a directly invoked helper executable, or a replaced PATH or
 <code>GIT_EXEC_PATH</code> can bypass the wrapper; the after-stage
@@ -5106,7 +5110,8 @@ the normal stored CLI login but does not isolate credentials. An agent
 can override <code>GH_CONFIG_DIR</code>, read accessible credentials or
 call an API directly. PR and ref snapshots detect some persistent
 effects only after completion; transient effects between observations
-can escape detection. Protected paths and filesystem write scope remain
+can escape detection. Protected-path enforcement gates subsequent Bureau
+publication and automatic merge; filesystem write containment remains
 outside this boundary. Server-side permissions that separate
 agent-accessible credentials from merge authority, together with
 base-branch protection denying direct pushes by the automation identity,
@@ -5120,53 +5125,63 @@ read broker. No GitHub logout, operator credential migration, remote URL
 change or Git configuration mutation is needed.</p>
 <h3 id="protected-publication-validation">Protected publication
 validation</h3>
-<p>The publication boundary protects root <code>LESSONS.md</code>, root
-and nested <code>CLAUDE.md</code>, <code>CLAUDE.local.md</code>,
-<code>AGENTS.md</code> and <code>AGENTS.override.md</code>, the
-<code>.claude</code>, <code>.codex</code> and <code>.agents</code>
-directories, <code>.mcp.json</code>, <code>.bureau.json</code>,
+<p>The publication boundary protects root <code>LESSONS.md</code> and
+<code>.env</code>, root and nested <code>CLAUDE.md</code>,
+<code>CLAUDE.local.md</code>, <code>AGENTS.md</code> and
+<code>AGENTS.override.md</code>, the <code>.claude</code>,
+<code>.codex</code> and <code>.agents</code> directories,
+<code>.mcp.json</code>, <code>.bureau.json</code>,
 <code>.bureau-install.json</code>,
-<code>.specify/memory/constitution.md</code>, every top-level file in
-the installed <code>scripts/</code> directory regardless of name or
-extension, and the executable helpers under
-<code>.specify/scripts/</code>. The directory entries themselves are
-protected against replacement. In Bureau's source repository,
-<code>templates/scripts/</code> is reviewed product code rather than a
-running installation and is deliberately outside this runtime rule.
-Review and publication share
+<code>.specify/memory/constitution.md</code>, every path in the
+installed <code>scripts/</code> directory at any depth regardless of
+name or extension, and the helpers under <code>.specify/scripts/</code>.
+This includes committed, staged and tracked generated caches under these
+directories. The directory entries themselves are protected against
+replacement. In Bureau's source repository,
+<code>templates/scripts/</code> is reviewed product code and is outside
+this runtime rule. Review and publication share
 <code>bureau-review-config.py::sensitive()</code>. Names, directory
-components, fixed paths and import membership are compared with Unicode
-casefold for case-insensitive checkouts. Recursive instruction and
-stage-prompt imports come only from <code>imported_paths()</code> at the
-pinned trusted base, including missing imported paths and their
-ancestors; imports resolve using exact Git paths before casefold
-matching. Symlinked instruction files remain protected and their
-in-repository targets join the import set, recursively. Home-relative,
-absolute, URL-like and colon-bearing targets such as
-<code>@~/preferences.md</code> and <code>@org/pkg:latest</code> cannot
-name repository paths and are skipped. Existing in-repository imports
-that cannot be read, unsafe traversal and incomplete trusted reads fail
-closed with 24. Candidate instructions cannot narrow this set. Built-in
-runtime paths come from Bureau's code, including files absent at the
-base.</p>
-<p>Before each agent pass, the existing boundary pins the authority and
-freezes protected worktree content, file types, modes and index entries.
-Its pending validation record exists in the Git common directory before
+components, fixed paths and import membership use Unicode casefold for
+case-insensitive checkouts. Recursive instruction and stage-prompt
+imports come only from <code>imported_paths()</code> at the pinned
+trusted base, including missing imported paths and their ancestors.
+Imports resolve using exact Git paths before casefold matching.
+Symlinked instruction files remain protected and their in-repository
+targets join the import set recursively. Import resolution normalizes
+targets and checks for an exact tree entry before skipping
+external-looking text. Absolute paths inside the checkout map lexically
+to Git paths, including when blobs are read in private history;
+colon-bearing and tilde-prefixed filenames are imports when present in
+that tree. External or absent home-relative, absolute, URL-like and
+colon-bearing targets are skipped, as are <code>.</code> and
+<code>..</code> targets. Unreadable in-repository imports, unsafe
+traversal and incomplete trusted reads fail closed with 24. Candidate
+instructions cannot narrow this set. Built-in runtime paths come from
+Bureau's code, including files absent at the base.</p>
+<p>Before each agent pass, the boundary pins authority and freezes
+protected worktree content, file types, modes and index entries. Its
+pending validation record exists in the Git common directory before
 launch and survives command substitutions, failures and crashes. The
 validator and shared policy modules are copied outside the checkout
-before launch, so changing an installed module cannot replace that
-session's validator. Preparation validates the current unpublished
-commit walk against the frozen trusted set and checks local protected
-layers before replacing the baseline and re-anchoring <code>start</code>
-to the current HEAD. This permits a clean branch checkout after research
-and a clean new base before a rebase resolver without absorbing
-protected edits from unbracketed steps. The resolver explicitly prepares
-again after the rebase changes HEAD. An ordinary agent begin also checks
-the previous baseline before launch; it never silently re-captures
-protected worktree changes. A trusted merge may carry or combine
-existing base lessons; it grants no authority to rewrite them.
-Independent base advancement invalidates preparation with 20 rather than
-classifying it as hostile.</p>
+before launch, so editing an installed module cannot replace that
+session's validator. Preparation validates unpublished history and local
+protected layers before replacing the baseline and re-anchoring
+<code>start</code> to current HEAD. This permits a clean branch checkout
+after research and a clean new base before a rebase resolver without
+absorbing protected edits from unbracketed steps. During an in-progress
+merge or rebase identified by MERGE_HEAD, REBASE_HEAD, rebase-merge or
+rebase-apply, preparation accepts a protected index or worktree entry
+only when its mode and blob match one operation side or a clean
+three-way merge computed by Bureau from private-history blobs. A merge
+uses the unique merge base; a replay uses the original commit's parent.
+The sides still undergo unpublished protected-history checks, and a
+merge target must be pinned. Unmerged protected entries and all other
+content hold. These operation markers grant no provenance themselves.
+The resolver prepares again after a rebase moves HEAD. An ordinary agent
+begin checks the resulting baseline without silently re-capturing edits.
+A trusted merge may carry existing base lessons; it grants no authority
+to rewrite them. Independent base advancement invalidates preparation
+with 20.</p>
 <p>After the provider and its children stop, deterministic validation
 inspects every newly publishable commit, the final tree, staged entries,
 unstaged content and stageable untracked files. The untracked listing
@@ -5218,19 +5233,33 @@ grants no permission. These checks do not claim protection against
 shared-account tampering with private state.</p>
 <p>The session reuses one private own-object history store beside its
 boundary state across checkpoints and helper processes. Validated remote
-tips are retained as negotiation refs, so unchanged tips cause no fetch
-and later fetches transfer only missing history from the last validated
-tips. Raw hash-checked unpublished objects remain separate from remote
-provenance. The store never uses checkout objects, alternates, grafts,
-replace refs, shallow history, filters or commit graphs; unsafe metadata
-refuses the boundary. Each initial history fetch has a 600-second
-deadline and later fetches have 120 seconds, with 25 seconds for remote
-ref reads; local history operations have 120 seconds. These limits come
-from the frozen trusted validator code, not candidate configuration. A
-first validation still needs complete history and sufficient private
-disk space; this change does not claim a large-repository performance
-benchmark. Session stores follow boundary-state retention and are never
-copied into the checkout.</p>
+tips remain negotiation refs, so unchanged tips need no fetch and later
+fetches transfer missing history. Raw hash-checked unpublished objects
+remain separate from remote provenance. The store never uses checkout
+objects, alternates, ancestry grafts, replace refs, shallow history,
+filters or commit graphs. Holds remove the store, and pipeline EXIT
+cleanup removes all stores owned by the session after joining its
+writers. EXIT preservation calls also clean up at completion, including
+failed calls; helper shells retain the parent's owner and do not end its
+session. Small boundary state, checksums and events remain for
+inspection. At every preparation, stores older than 24 hours whose
+owning process is gone are pruned under a nonblocking state lock; live
+owners, locked stores and symlink directories are retained. Abnormal
+termination can therefore retain history until a later preparation, and
+an owner PID reused by a live process conservatively delays pruning.
+Stores are never copied into the checkout.</p>
+<p><code>repo.boundary_history</code> supplies trusted session
+deadlines: <code>initial_fetch_seconds</code> defaults to 600 and
+accepts integers from 30 to 7200; <code>incremental_fetch_seconds</code>
+defaults to 120 and accepts 10 to 1800; <code>read_seconds</code>
+defaults to 120 and accepts 10 to 1800 for local history operations.
+Invalid types, unknown keys and out-of-range values refuse preparation.
+These settings are read once from the same initial trusted configuration
+as the remote hook policy and frozen in the boundary pin; later calls
+never reload candidate checkout configuration for these settings. Remote
+ref reads retain their 25-second deadline. A first validation still
+needs complete history and sufficient private disk space;
+large-repository performance has not been measured.</p>
 <p>Only a successful validated publication writes a versioned record
 under <code>&lt;git common dir&gt;/bureau/publications/</code>, bound to
 the exact head, ticket ref, pinned base and destination digest. A

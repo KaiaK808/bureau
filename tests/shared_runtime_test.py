@@ -1364,6 +1364,7 @@ with open(sys.argv[1],'a') as lock:
         source='''set -euo pipefail
 bureau_without_secrets() { "$@"; }
 _review_stop_specialists() { :; }
+bureau_boundary_session_ending() { :; }
 ''' + helpers + '\ntrap _review_cleanup EXIT\nexit "$STAGE_EXIT"'
         with self.evidence_lock_holder(evidence):
             for code in (0,14,25,124):

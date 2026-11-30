@@ -620,6 +620,7 @@ IMPLEMENT_GATE_CONTEXT="$IMPLEMENT_GATE_TMP/context"; TOTAL_TIMEOUT=60
 STATUS=COMPLETE; COMMITS_TOTAL=1; THIS_TIMEOUT=1; PROMPT=fixture
 ''' + definitions + '\n' + trap + '''
 trap _push_on_exit EXIT
+bureau_boundary_session_ending() { :; }
 push_branch_loud() { echo publication >> events; }
 bureau_outcome_signal() { echo "$1" >> causes; }
 bureau_ticket_checkpoint() { :; }

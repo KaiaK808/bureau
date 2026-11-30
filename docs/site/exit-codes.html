@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="63b7dfe6fbe30d9204a1c3075010a8372d89b5711f8cad8b36461b2013764f38">
+<meta name="bureau-source-sha256" content="52629209706e4aa7c6dde77e3a47f9aef2a4b968d3aedbdf59d5b3608c31db06">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -826,7 +826,16 @@ preparation with 20. Every automatic merge requires a clean
 protected-path scan and a matching trusted publication record for its
 exact PR head, independently of charter enrollment; protected changes or
 missing/stale proof route to human inspection and merge with 25. No
-numeric exit code was added.</p></main>
+numeric exit code was added.</p>
+<p>A protected-path hold discovered during preparation uses the same 25
+reporting path as publication: needs-human, a bounded comment and alert,
+and the human_hold signal. Spec recovery keeps that ticket held instead
+of returning it to Triage. Unsafe private-history metadata, including
+shallow history, returns 24; remote read or fetch failures retain 18.
+Invalid trusted history-deadline settings also return 24. Store cleanup
+never replaces an already selected outcome. Cancellation remains 130,
+provider timeout remains 124 unless a protected-path finding establishes
+25, and a reconciliation base race retains 20.</p></main>
 </div>
 </body>
 </html>

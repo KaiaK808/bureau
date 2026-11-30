@@ -11,9 +11,9 @@ INSTRUCTIONS = {'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'AGENTS.override.md
 DIRECTORIES = {'.claude', '.codex', '.agents'}
 STAGE = 'scripts/bureau-stage.md'
 CONSTITUTION = '.specify/memory/constitution.md'
-# Every installed top-level runtime file is authority, including data files.
+# Every installed runtime path is authority, including nested caches and data.
 # templates/scripts in Bureau's source tree remains reviewed product code.
-FIXED = {'.mcp.json', '.bureau.json', '.bureau-install.json', 'lessons.md',
+FIXED = {'.env', '.mcp.json', '.bureau.json', '.bureau-install.json', 'lessons.md',
          '.specify/memory/constitution.md'}
 MAX_BYTES = 256 * 1024
 MAX_DEPTH = 5
@@ -31,7 +31,7 @@ def sensitive(path, imports=()):
     return (PurePosixPath(path).name in {name.casefold() for name in INSTRUCTIONS}
             or bool(DIRECTORIES.intersection(parts)) or path in FIXED
             or any(name.startswith(path + '/') for name in FIXED)
-            or path == 'scripts' or (len(parts) == 2 and parts[0] == 'scripts')
+            or bool(parts and parts[0] == 'scripts')
             or path == '.specify/scripts' or path.startswith('.specify/scripts/')
             or any(name.startswith(path + '/') for name in imports) or path in imports)
 
@@ -67,28 +67,40 @@ def without_code(text):
                   ' ', ''.join(lines), flags=re.DOTALL)
 
 
-def import_path(path, target):
-    if target.startswith(('/', '~')) or '\\' in target or ':' in target:
-        return None  # Prose, home paths and external targets cannot name a Git path.
+def import_path(path, target, entries=(), repo=None):
+    if posixpath.normpath(target) in ('.', '..'): return None
     name = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-    if (name in ('.', '..') or name.startswith('../') or '.git' in name.casefold().split('/')
+    if name in ('.', '..'): return None
+    if target.startswith('/') and repo is not None:
+        # Resolve only the repository root alias, never the imported path or
+        # checkout symlinks below that root. Blob reads still use exact Git names.
+        for root in (str(repo), os.path.realpath(repo)):
+            try: relative = str(PurePosixPath(name).relative_to(PurePosixPath(root)))
+            except ValueError: continue
+            name = relative
+            break
+        else: return None
+    if name not in entries and (target.startswith(('/', '~')) or '\\' in target or ':' in target):
+        return None
+    if (name.startswith('../') or '.git' in name.casefold().split('/')
             or any(ord(c) < 32 for c in name)):
         raise ValueError('instruction import escapes the repository')
     return name
 
 
-def imported_from(path, text):
+def imported_from(path, text, entries=(), repo=None):
     for match in IMPORT.finditer(without_code(text)):
         target = next(group for group in match.groups() if group is not None)
-        name = import_path(path, target)
+        name = import_path(path, target, entries, repo)
         if name is not None: yield name
 
 
 class Blobs:
-    def __init__(self, commit, repo):
+    def __init__(self, commit, repo, import_root=None):
         if not isinstance(commit, str) or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', commit):
             raise ValueError('a pinned base commit is required')
         self.repo = repo
+        self.import_root = import_root or repo
         self.entries = {}
         for row in self.git('ls-tree', '-rz', commit).split(b'\0'):
             if row:
@@ -124,7 +136,7 @@ class Blobs:
                     if depth > MAX_DEPTH: raise ValueError('instruction imports exceed depth 5')
                     target = self.git('cat-file', 'blob', entry[2]).decode('utf-8')
                     if len(target.encode('utf-8')) > MAX_BYTES: raise ValueError('instruction link too large')
-                    name = import_path(path, target)
+                    name = import_path(path, target, self.entries, self.import_root)
                     if name is not None:
                         if name not in self.entries: raise ValueError('instruction link target unavailable')
                         visit(name, depth + 1)
@@ -136,7 +148,7 @@ class Blobs:
                 if remaining < 0: raise ValueError('trusted instructions exceed 256 KiB')
                 contents[path] = text
                 if imports:
-                    for name in imported_from(path, text): visit(name, depth + 1)
+                    for name in imported_from(path, text, self.entries, self.import_root): visit(name, depth + 1)
             except (ValueError, UnicodeError) as exc:
                 if strict:
                     if isinstance(exc, InstructionError): raise
@@ -170,10 +182,10 @@ def trusted_instructions(base, runner, repo):
         raise PermissionError('trusted PR-base instructions unavailable: ' + str(exc)) from exc
 
 
-def imported_paths(commit, repo, strict=False):
+def imported_paths(commit, repo, strict=False, import_root=None):
     # Head instructions are proposals, never authority. Invalid/outside imports
     # cannot name a repo diff path; unreadable proposals are still sensitive.
-    blobs = Blobs(commit, repo)
+    blobs = Blobs(commit, repo, import_root)
     paths = {p for p in blobs.entries if PurePosixPath(p).name.casefold() in {name.casefold() for name in INSTRUCTIONS}
              or p.casefold() in {STAGE.casefold(), CONSTITUTION.casefold()}} | {STAGE, CONSTITUTION}
     return blobs.collect(paths, strict=strict)[1]

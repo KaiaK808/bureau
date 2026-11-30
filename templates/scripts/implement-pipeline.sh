@@ -1035,6 +1035,7 @@ IMPLEMENT_GATE_CONTEXT="$IMPLEMENT_GATE_TMP/context.json"
 _push_on_exit() {
   local rc=$?
   _stop_post_implement_runner "$rc"
+  bureau_boundary_session_ending
   rm -rf "$IMPLEMENT_GATE_TMP"
   [ "$EXIT_PUSH_ARMED" = 1 ] || return "$rc"
   _implement_process_checkpoint "$rc"

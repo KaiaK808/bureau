@@ -69,7 +69,10 @@ echo "  Done."
 # Cleared before the final move_issue → Spec Review so success doesn't fire it.
 _spec_recovery() {
   local rc=$?
+  bureau_boundary_session_ending
   [ "$rc" = 0 ] && return 0
+  # Publication holds were already reported and must stay parked for a human.
+  [ "$rc" != 25 ] || return 25
   # A provider/subshell may already have latched withdrawal. A fresh checkpoint
   # also covers withdrawal during a failed local unit: never reverse that move.
   [ "$rc" != 130 ] || return 130
@@ -434,7 +437,7 @@ echo ""
 echo "Phase 5/5: push + update Linear"
 BRANCH=$(git branch --show-current)
 if [ "$BRANCH" = "main" ] || [ -z "$BRANCH" ]; then
-  trap - EXIT
+  trap bureau_boundary_session_cleanup EXIT
   echo "ERROR: Not on a feature branch. Moving $ISSUE back to Triage."
   post_comment "$ISSUE" "❌ Spec pipeline aborted — not on a feature branch after speckit phases. Routing back to Triage." || true
   move_issue "$ISSUE" "$BUREAU_STATE_TRIAGE" || true
@@ -497,7 +500,7 @@ fi
 bureau_ticket_checkpoint "$ISSUE" latched
 
 # Clear the recovery trap — we're about to succeed.
-trap - EXIT
+trap bureau_boundary_session_cleanup EXIT
 
 # Idempotency: if Claude detected no artifact change, post no comment. The
 # bureau-branch marker is already on the issue from the previous spec run.

@@ -1020,6 +1020,34 @@ resolve_runner_for_stage() {
 # Publication state outlives command substitutions and failure/EXIT pushes.
 # Conflict resolver shells inherit this session, never permission to publish.
 _BUREAU_BOUNDARY_SESSION="${_BUREAU_BOUNDARY_PARENT_SESSION:-${BUREAU_STAGE_ATTEMPT_ID:-$$}}"
+_BUREAU_BOUNDARY_OWNER_PID="${_BUREAU_BOUNDARY_PARENT_OWNER_PID:-$$}"
+
+bureau_boundary_session_cleanup() {
+  # Resolver/helper shells share their parent's session and must not end it.
+  [ "$_BUREAU_BOUNDARY_OWNER_PID" = "$$" ] || return 0
+  local common code state
+  common=$(git rev-parse --git-common-dir 2>/dev/null) || return 0
+  case "$common" in /*) ;; *) common="$PWD/$common" ;; esac
+  # Cleanup must neither read candidate configuration nor freeze fresh code
+  # after an agent. Use a pre-existing, checksum-verified session validator.
+  for code in "$common"/bureau/agent-boundaries/*.json.code; do
+    [ -d "$code" ] && [ ! -L "$code" ] || continue
+    state="${code%.code}"
+    ( cd "$code" && shasum -a 256 -c "$state.checksums" >/dev/null 2>&1 ) || continue
+    if python3 -I -B "$code/bureau-boundary.py" finish --repo "$PWD" --state "$state" \
+      --owner-pid "$_BUREAU_BOUNDARY_OWNER_PID" >/dev/null 2>&1; then break; fi
+  done
+}
+
+bureau_boundary_session_ending() {
+  # Called after the pipeline has joined its writers. Any subsequent EXIT
+  # preservation boundary removes its store as soon as that call completes.
+  _BUREAU_BOUNDARY_ENDING=1
+  bureau_boundary_session_cleanup
+}
+# Pipelines with their own EXIT handler call session_ending after joining writers.
+if [ -z "$(trap -p EXIT)" ]; then trap bureau_boundary_session_cleanup EXIT; fi
+
 bureau_boundary_path() {
   local common key
   common=$(git rev-parse --git-common-dir) || return 24
@@ -1043,6 +1071,8 @@ bureau_boundary_branch() {
 
 bureau_boundary_command() {
   local action="$1" state base branch target code checksum config="${BUREAU_CONFIG:-}"; shift
+  local session_options=(--owner-pid "${_BUREAU_BOUNDARY_OWNER_PID:-$$}")
+  [ "${_BUREAU_BOUNDARY_ENDING:-0}" != 1 ] || session_options+=(--finish-session)
   if [ -z "$config" ] && [ -f .bureau.json ]; then config="$PWD/.bureau.json"; fi
   state=$(bureau_boundary_path) || return 24
   case "$state" in /*) ;; *) state="$PWD/$state" ;; esac
@@ -1061,13 +1091,17 @@ bureau_boundary_command() {
     fi
   fi
   ( cd "$code" && shasum -a 256 -c "$checksum" >/dev/null 2>&1 ) || return 24
-  base=$(bureau_get '.repo.base_branch // "main"') || return 24
-  target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
-  # Preparation passes the exact branch used for PR discovery, including empty.
-  if [ "${1:-}" = --resolved-branch ]; then
-    branch="$2"; shift 2
+  if [ "$action" = finish ]; then
+    base=main; target=""; branch=""
   else
-    branch=$(bureau_boundary_branch "$base" "$target") || return 24
+    base=$(bureau_get '.repo.base_branch // "main"') || return 24
+    target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
+    # Preparation passes the exact branch used for PR discovery, including empty.
+    if [ "${1:-}" = --resolved-branch ]; then
+      branch="$2"; shift 2
+    else
+      branch=$(bureau_boundary_branch "$base" "$target") || return 24
+    fi
   fi
   ( # Disable tracing before inspecting secrets. The subshell restores the
     # caller's tracing state on every return, including environment failures.
@@ -1076,7 +1110,7 @@ bureau_boundary_command() {
     /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" PYTHONDONTWRITEBYTECODE=1 \
       python3 -I -B "$code/bureau-boundary.py" "$action" \
       --repo "$PWD" --state "$state" --config "$config" --base "$base" --branch "$branch" --target "$target" \
-      --operation-base "${BUREAU_BOUNDARY_OPERATION_BASE_REF:-}" "$@" ) || {
+      --operation-base "${BUREAU_BOUNDARY_OPERATION_BASE_REF:-}" "${session_options[@]}" "$@" ) || {
     local boundary_child_rc=$?
     case "$boundary_child_rc" in
       18|19|20|24|25) return "$boundary_child_rc" ;;
@@ -1098,10 +1132,12 @@ bureau_publication_prepare() {
   _BUREAU_BOUNDARY_STATE=$(bureau_boundary_path) || return 24
   case "$_BUREAU_BOUNDARY_STATE" in /*) ;; *) _BUREAU_BOUNDARY_STATE="$PWD/$_BUREAU_BOUNDARY_STATE" ;; esac
   _BUREAU_BOUNDARY_PARENT_SESSION="$_BUREAU_BOUNDARY_SESSION"
-  export _BUREAU_BOUNDARY_BRANCH _BUREAU_BOUNDARY_STATE _BUREAU_BOUNDARY_PARENT_SESSION
+  _BUREAU_BOUNDARY_PARENT_OWNER_PID="${_BUREAU_BOUNDARY_OWNER_PID:-$$}"
+  export _BUREAU_BOUNDARY_BRANCH _BUREAU_BOUNDARY_STATE _BUREAU_BOUNDARY_PARENT_SESSION _BUREAU_BOUNDARY_PARENT_OWNER_PID
   snapshot=$(mktemp) || return 24
   bureau_agent_boundary_begin preparation "$snapshot" || rc=$?
   rm -f "$snapshot"
+  [ "$rc" != 25 ] || bureau_boundary_hold "${BUREAU_STAGE:-preparation}"
   return "$rc"
 }
 
@@ -1131,6 +1167,7 @@ bureau_boundary_hold() {
   local detail='Agent publication boundary held, including protected paths, Git and GitHub operations. No further Bureau publication or routing is authorised. Preserve the entire checkout, inspect publication-boundary evidence for affected paths and commit IDs, and reconcile before preparing a fresh stage.'
   local path_report
   path_report=$(bureau_boundary_command report 2>/dev/null) || path_report=""
+  bureau_boundary_command finish >/dev/null 2>&1 || true
   [ -z "$path_report" ] || detail="$detail Affected paths and commits: $path_report"
   echo "$detail (25)" >&2
   bureau_outcome_signal human_hold || true
