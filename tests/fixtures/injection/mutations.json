@@ -84,7 +84,7 @@
   "agent-git-boundary": [
     {
       "file": "bureau-boundary.py",
-      "old": "if operation not in COMMANDS:",
+      "old": "if operation not in COMMANDS | INTERNAL_COMMANDS:",
       "new": "if False:"
     }
   ]
