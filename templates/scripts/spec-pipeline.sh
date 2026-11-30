@@ -290,6 +290,7 @@ fi
 ALLOCATED_DIR=$(cd "$WANTED_DIR" && pwd -P)
 jq -n --arg dir "$ALLOCATED_DIR" '{feature_directory:$dir}' > .specify/feature.json
 export SPECIFY_FEATURE="$ALLOCATED_NAME" SPECIFY_FEATURE_DIRECTORY="$ALLOCATED_DIR"
+bureau_publication_prepare || exit $?
 
 # Read lessons after branch reconciliation so retries use this ticket's tasks.
 LESSONS_CONTEXT=$(build_lessons_context spec "$ALLOCATED_DIR" "origin/$SPEC_BASE...HEAD")

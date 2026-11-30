@@ -1042,9 +1042,23 @@ bureau_boundary_branch() {
 }
 
 bureau_boundary_command() {
-  local action="$1" state base branch target config="${BUREAU_CONFIG:-}"; shift
+  local action="$1" state base branch target code config="${BUREAU_CONFIG:-}"; shift
   if [ -z "$config" ] && [ -f .bureau.json ]; then config="$PWD/.bureau.json"; fi
   state=$(bureau_boundary_path) || return 24
+  code="$state.code"
+  # Freeze the two enforcement modules before any agent starts. Editing the
+  # installed runtime cannot replace the validator used by this session.
+  if [ ! -d "$code" ]; then
+    [ ! -e "$state" ] || return 24
+    mkdir -p "$(dirname "$code")" || return 24
+    if mkdir "$code" 2>/dev/null; then
+      cp "$(dirname "$BUREAU_RUNTIME")/bureau-boundary.py" "$code/bureau-boundary.py" || return 24
+      cp "$(dirname "$BUREAU_RUNTIME")/bureau-review-config.py" "$code/bureau-review-config.py" || return 24
+      ( cd "$code" && shasum -a 256 bureau-boundary.py bureau-review-config.py > checksums.tmp \
+        && mv checksums.tmp checksums ) || return 24
+    fi
+  fi
+  ( cd "$code" && shasum -a 256 -c checksums >/dev/null 2>&1 ) || return 24
   base=$(bureau_get '.repo.base_branch // "main"') || return 24
   target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
   # Preparation passes the exact branch used for PR discovery, including empty.
@@ -1058,9 +1072,15 @@ bureau_boundary_command() {
     case $- in (*x*) set +x ;; esac
     _bureau_env_build default "LINEAR_API_KEY TELEGRAM_BOT_TOKEN TELEGRAM_ALERT_CHAT_ID" 1
     /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" PYTHONDONTWRITEBYTECODE=1 \
-      python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-boundary.py" "$action" \
+      python3 -I -B "$code/bureau-boundary.py" "$action" \
       --repo "$PWD" --state "$state" --config "$config" --base "$base" --branch "$branch" --target "$target" \
-      --operation-base "${BUREAU_BOUNDARY_OPERATION_BASE_REF:-}" "$@" )
+      --operation-base "${BUREAU_BOUNDARY_OPERATION_BASE_REF:-}" "$@" ) || {
+    local boundary_child_rc=$?
+    case "$boundary_child_rc" in
+      18|19|20|24|25) return "$boundary_child_rc" ;;
+      *) return 24 ;;
+    esac
+  }
 }
 
 bureau_boundary_refresh() {
@@ -1106,7 +1126,10 @@ bureau_agent_boundary_end() {
 
 bureau_boundary_hold() {
   local issue="${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}" stage="$1" rc=0
-  local detail='Agent Git publication boundary or GitHub boundary held. No further Bureau publication or routing is authorised. Preserve local work, inspect publication-boundary evidence and reconcile the remote refs and PR before preparing a fresh stage.'
+  local detail='Agent publication boundary held, including protected paths, Git and GitHub operations. No further Bureau publication or routing is authorised. Preserve the entire checkout, inspect publication-boundary evidence for affected paths and commit IDs, and reconcile before preparing a fresh stage.'
+  local path_report
+  path_report=$(bureau_boundary_command report 2>/dev/null) || path_report=""
+  [ -z "$path_report" ] || detail="$detail Affected paths and commits: $path_report"
   echo "$detail (25)" >&2
   bureau_outcome_signal human_hold || true
   local state
@@ -1128,6 +1151,22 @@ bureau_confirm_publication() {
   [ "$rc" != 25 ] || bureau_boundary_hold "${BUREAU_STAGE:-publication}"
   [ "$rc" != 20 ] || bureau_boundary_refresh
   return "$rc"
+}
+
+bureau_validate_protected_paths() {
+  local rc=0
+  bureau_boundary_command validate || rc=$?
+  [ "$rc" != 25 ] || bureau_boundary_hold "${BUREAU_STAGE:-publication}"
+  return "$rc"
+}
+
+bureau_merge_protected_paths() {
+  local rc=0
+  BUREAU_BOUNDARY_BASE_REF="$2" bureau_boundary_command merge-check --sha "$1" || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo 'protected-paths: protected changes or missing/stale trusted publication proof; human inspection and merge required'
+    return 25
+  fi
 }
 
 # Exact commits only; fixed destination and explicit ticket ref are enforced
@@ -1216,14 +1255,16 @@ run_stage_for() {
   bureau_agent_boundary_end "$temp/snapshot" "$temp/attempts" || boundary_rc=$?
   if [ "$rc" = 24 ]; then bureau_boundary_command invalidate --code 24 >/dev/null 2>&1 || true; fi
   [ "$boundary_rc" != 20 ] || bureau_boundary_refresh
-  local boundary_held=0
+  local boundary_held=0 protected_held=0
+  if [ "$boundary_rc" = 25 ] && [ ! -s "$temp/attempts" ]; then protected_held=1; fi
   if [ -s "$temp/attempts" ] || [ "$boundary_rc" = 25 ]; then
     boundary_held=1
     bureau_boundary_hold "$stage"
   fi
   rm -rf "$temp"
   case "$rc" in
-    124|130) ;; # Preserve timeout/cancellation while retaining the hold.
+    124) if [ "$protected_held" = 1 ]; then rc=25; fi ;;
+    130) ;; # Preserve cancellation while retaining the hold.
     *) if [ "$boundary_held" = 1 ]; then rc=25
        elif [ "$boundary_rc" != 0 ]; then rc="$boundary_rc"; fi ;;
   esac
@@ -1267,6 +1308,7 @@ commit_codex_changes() {
 # Optional arguments after stage/issue: gate context, subject, --allow-empty.
 # Installed helper caches stay local even before an adopter resyncs its ignore.
 commit_stage_changes() {
+  bureau_validate_protected_paths || return $?
   [ "${5:-}" = --allow-empty ] || [ -n "$(git status --porcelain)" ] || return 0
   # Disposable checkouts can omit scripts/; load beside the active runtime.
   local cache_rule
@@ -3240,6 +3282,7 @@ merge_origin_main_or_abort() {
     git fetch origin --quiet || return 18
   fi
   bureau_ticket_checkpoint "$issue"
+  bureau_publication_prepare || return $?
   if git merge-base --is-ancestor "$base_ref" HEAD 2>/dev/null; then
     echo "  Branch is up to date with $base_ref."
     return 0
@@ -3249,8 +3292,8 @@ merge_origin_main_or_abort() {
   # Configured repair restores dependencies from the merged manifests before
   # generators/checks, using restore_worktree_deps from this runtime copy.
   # This executor transaction grants neither review approval nor a reusable gate.
-  bureau_publication_prepare || return $?
-  local merge_rc=0 result_file
+  local merge_rc=0 result_file reconciliation_before
+  reconciliation_before=$(git rev-parse HEAD) || return 24
   result_file=$(mktemp) || return 24
   ( bureau_exec_runtime python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-conflicts.py" \
       --repo "$PWD" --config "$BUREAU_CONFIG" --base "$base_ref" --issue "$issue" --result-file "$result_file" ) || merge_rc=$?
@@ -3263,6 +3306,10 @@ merge_origin_main_or_abort() {
   fi
   bureau_conflict_failure_signal "$transaction_rc" "$result_file"
   rm -f "$result_file"
+  if [ "$merge_rc" = 0 ]; then
+    bureau_boundary_command reconciled --from-head "$reconciliation_before" || merge_rc=$?
+    [ "$merge_rc" != 25 ] || bureau_boundary_hold "${BUREAU_STAGE:-reconciliation}"
+  fi
   bureau_ticket_checkpoint "$issue"
   case "$merge_rc" in
     0) return 0 ;;

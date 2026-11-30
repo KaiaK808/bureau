@@ -174,7 +174,7 @@ get_issue_comments() {
 }
 
 free_branch_from_other_worktrees() { _record "free_branch_from_other_worktrees" "$1" "$2"; return 0; }
-merge_origin_main_or_abort() { _record "merge_origin_main_or_abort" "$1" "$2"; return 0; }
+merge_origin_main_or_abort() { _record "merge_origin_main_or_abort" "$1" "$2"; bureau_publication_prepare; }
 
 add_issue_label() {
   _record "add_issue_label" "$1" "$2"
@@ -248,6 +248,7 @@ post_implementation_hold() {
 }
 
 run_stage_for() {
+  local stage="$1" snapshot rc=0 boundary_rc=0
   shift
   local args=()
   while [ "$#" -gt 0 ]; do
@@ -257,7 +258,13 @@ run_stage_for() {
       *) args+=("$1"); shift ;;
     esac
   done
-  "$FAKE_CLAUDE_BIN" "${args[@]}"
+  snapshot=$(mktemp) || return 24
+  bureau_agent_boundary_begin "$stage" "$snapshot" || { rc=$?; rm -f "$snapshot"; return "$rc"; }
+  "$FAKE_CLAUDE_BIN" "${args[@]}" || rc=$?
+  bureau_agent_boundary_end "$snapshot" "$snapshot.attempts" || boundary_rc=$?
+  rm -f "$snapshot" "$snapshot.attempts"
+  [ "$boundary_rc" = 0 ] || return "$boundary_rc"
+  return "$rc"
 }
 precondition_runner() { _record precondition_runner "$1"; }
 resolve_runner_for_stage() { echo "${BUREAU_STUB_RUNNER:-claude}"; }

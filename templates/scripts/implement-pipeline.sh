@@ -494,7 +494,7 @@ _post_implement_changed_dirty() {
   done < <(_post_implement_hash_paths "${blamed[@]}")
 }
 run_post_implement_command() {
-  local cmd limit before before_status after_status new_dirty changed_dirty dirty_snapshot rc log status_file why reason hook_commits common
+  local cmd limit before before_status after_status new_dirty changed_dirty dirty_snapshot rc log status_file why reason hook_commits common boundary_snapshot boundary_rc=0
   cmd=$(bureau_get '.repo.post_implement_command // empty')
   [ -n "$cmd" ] || return 0
   if [ "$STATUS" != COMPLETE ] && ! { [ "$STATUS" = PARTIAL ] && [ "$COMMITS_TOTAL" -gt 0 ]; }; then
@@ -525,6 +525,13 @@ command: ${cmd}"
   log=$(mktemp "${TMPDIR:-/tmp}/bureau-post-implement.XXXXXX")
   status_file="$log.why"
   common=$(git rev-parse --git-common-dir)
+  boundary_snapshot=$(mktemp) || return 24
+  bureau_agent_boundary_begin post_implement "$boundary_snapshot" || boundary_rc=$?
+  if [ "$boundary_rc" != 0 ]; then
+    rm -f "$boundary_snapshot" "$dirty_snapshot" "$log"
+    [ "$boundary_rc" != 25 ] || bureau_boundary_hold implement
+    exit "$boundary_rc"
+  fi
   echo "  Running repo.post_implement_command (limit ${limit}s): $cmd"
   # The durable record precedes the fork, environment setup and Python startup.
   # Unlock the creator's handle; the runner adopts this same record, never a
@@ -543,6 +550,14 @@ command: ${cmd}"
     echo "  ✗✗ repo.post_implement_command not run: process hold creation failed" >&2
     rm -f "$dirty_snapshot" "$log"
     _implement_process_checkpoint 14
+    # Nothing was launched. Complete the same validation before allowing
+    # preservation of the already validated pre-hook work.
+    bureau_agent_boundary_end "$boundary_snapshot" "$boundary_snapshot.attempts" || boundary_rc=$?
+    rm -f "$boundary_snapshot" "$boundary_snapshot.attempts"
+    if [ "$boundary_rc" != 0 ]; then
+      [ "$boundary_rc" != 25 ] || bureau_boundary_hold implement
+      exit "$boundary_rc"
+    fi
     return 0
   fi
   POST_IMPLEMENT_CANCEL_FILE="$status_file.cancel"
@@ -567,6 +582,12 @@ command: ${cmd}"
   rm -f "$POST_IMPLEMENT_CANCEL_FILE"
   POST_IMPLEMENT_CANCEL_FILE=""
   _implement_process_checkpoint "$rc"
+  bureau_agent_boundary_end "$boundary_snapshot" "$boundary_snapshot.attempts" || boundary_rc=$?
+  rm -f "$boundary_snapshot" "$boundary_snapshot.attempts"
+  if [ "$boundary_rc" != 0 ]; then
+    [ "$boundary_rc" != 25 ] || bureau_boundary_hold implement
+    exit "$boundary_rc"
+  fi
   why=$(cat "$status_file" 2>/dev/null || true)
   rm -f "$status_file"
   tail -20 "$log" | sed 's/^/    /'

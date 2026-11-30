@@ -495,6 +495,7 @@ if ! git checkout -b "$BRANCH" origin/main >/dev/null 2>&1; then
   git checkout -b "$BRANCH" origin/main >&2 || true
   on_failure "$EXIT_GH_FAILED" "git checkout -b"
 fi
+bureau_publication_prepare || exit $?
 
 # --------------------------------------------------------------------------
 # Step 8 — fetch upstream diff via gh api.

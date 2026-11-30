@@ -402,23 +402,15 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(saved['base_tips']['refs/heads/main'], f.base)
         self.fixture(check)
 
-    def test_unchanged_pass_skips_evidence_fetch_and_evidence_failure_is_optional(self):
+    def test_unchanged_pass_skips_optional_evidence_and_required_validation_still_runs(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
-            transport = f.b.transport
-            fetches = []
-            def refuse_fetch(pin, args, code, **kwargs):
-                if args[0] == 'fetch':
-                    fetches.append(args)
-                    raise boundary.BoundaryError(18, 'Evidence fetch unavailable')
-                return transport(pin, args, code, **kwargs)
-            with patch.object(f.b, 'transport', side_effect=refuse_fetch):
+            with patch.object(f.b, 'stage_commits', side_effect=boundary.BoundaryError(18, 'Evidence unavailable')) as evidence:
                 self.assertEqual(f.end(), 0)
-                self.assertEqual(fetches, [])
-                self.assertIsNone(json.loads(f.snapshot.read_text())['stage_commits'])
+                evidence.assert_not_called()
                 head = f.commit('stage evidence unavailable')
                 self.assertEqual(f.end(), 0)
-                self.assertEqual(len(fetches), 1)
+                evidence.assert_called_once()
             saved = json.loads(f.snapshot.read_text())
             self.assertEqual(saved['end_head'], head)
             self.assertIsNone(saved['stage_commits'])
@@ -663,6 +655,7 @@ class BoundaryTests(unittest.TestCase):
     def test_publication_confirmation_ignores_replacement_ancestry(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
+            self.assertEqual(f.end(), 0)
             unpublished = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: unpublished root')
             fake = f.git('commit-tree', f.base + '^{tree}', '-p', unpublished, '-m', 'test: fake publication')
             f.git('replace', f.base, fake)
@@ -687,6 +680,7 @@ class BoundaryTests(unittest.TestCase):
     def test_graft_cannot_confirm_unpublished_commit(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
+            self.assertEqual(f.end(), 0)
             unpublished = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: unpublished root')
             (f.repo / '.git/info/grafts').write_text(f.base + ' ' + unpublished + '\n')
             f.git('--no-replace-objects', 'merge-base', '--is-ancestor', unpublished, f.base)
@@ -1639,6 +1633,7 @@ bureau_agent_boundary_begin implement "$2"
             # the remote is readable again; no permanent configuration switch.
             fresh = boundary.Boundary(f.repo, f.root / 'fresh.json')
             self.assertEqual(fresh.begin('ticket', 'main', '', f.root / 'fresh.snapshot', 'implement'), 0)
+            self.assertEqual(fresh.end(f.root / 'fresh.snapshot', f.attempts), 0)
             self.assertEqual(fresh.publish('ticket', 'main', '', head, None), 0)
         self.fixture(check)
 
@@ -1661,6 +1656,7 @@ bureau_agent_boundary_begin implement "$2"
             self.assertEqual(f.tip('ticket'), f.base)
             fresh = boundary.Boundary(f.repo, f.root / 'fresh.json')
             self.assertEqual(fresh.begin('ticket', 'main', '', f.root / 'fresh.snapshot', 'implement'), 0)
+            self.assertEqual(fresh.end(f.root / 'fresh.snapshot', f.attempts), 0)
             self.assertEqual(fresh.publish('ticket', 'main', '', head, None), 0)
         self.fixture(check)
 
@@ -2335,6 +2331,7 @@ set +x
                     b = boundary.Boundary(f.repo, f.state, str(config))
                     self.assertEqual(b.begin('ticket', 'main', '', f.snapshot, 'implement'), 0)
                     head = f.commit('shell hook policy')
+                    self.assertEqual(b.end(f.snapshot, f.attempts), 0)
                     self.assertEqual(b.publish('ticket', 'main', '', head, None), 0)
                     self.assertEqual(marker.exists(), mode is not False)
                 self.fixture(check)

@@ -29,6 +29,9 @@
 # every other `date` call is the real one.
 
 pr2_gate_setup() {
+  # Synthetic GitHub snapshots isolate CI/review routing. The protected-path
+  # driver separately exercises real publication proof and automatic merge.
+  printf '\nbureau_merge_protected_paths() { :; }\n' >> "$SCRIPTS_DIR/bureau-config.sh"
   export MERGE_REVIEW_FAKE="$LIB_DIR/merge-review-fake.py"
   PR2_GH="$SANDBOX/.pr2-gh"
   export PR2_GH

@@ -12,15 +12,28 @@ DIRECTORIES = {'.claude', '.codex', '.agents'}
 STAGE = 'scripts/bureau-stage.md'
 STAGE_PROMPTS = {STAGE, *(f'scripts/{name}-pipeline.sh' for name in
                         ('spec', 'spec-review', 'ux', 'copy', 'implement', 'qa', 'code-review'))}
+# Installed enforcement and launch code is authority, even when absent at base.
+RUNTIME = {f'scripts/{name}' for name in (
+    'bureau-boundary.py', 'bureau-review-config.py', 'bureau-config.sh', 'bureau-env.sh',
+    'bureau-provider.py', 'bureau-runtime.py', 'bureau-process.py', 'bureau-conflicts.py',
+    'bureau-worker.sh', 'bureau-app.sh', 'bureau-paths.py', 'bureau-evidence.py', 'bureau-gates.py',
+    'bureau-activity.py', 'bureau-ticket.py', 'bureau-dispatch.py', 'bureau-supervision.py',
+    'bureau-claude-profile.py', 'bureau-test-wrapper.py', 'bureau-test-integrity.py',
+    'codex-stage-runner.sh', 'merge-pipeline.sh', 'rebase-pipeline.sh',
+    'queue-loop.sh', 'queue-loop-supervised.sh', 'shepherd.sh', 'upstream-port.sh',
+    'start-agents.sh', 'start-bureau-v2.sh', 'orchestrate.sh')}
 MAX_BYTES = 256 * 1024
 MAX_DEPTH = 5
 IMPORT = re.compile(r'''(?<![\w@])@(?:"([^"\n]+)"|'([^'\n]+)'|([^\s`<>\[\]{}()]+))''')
 
 
-def sensitive(path):
+def sensitive(path, imports=()):
     parts = PurePosixPath(path).parts
     return (PurePosixPath(path).name in INSTRUCTIONS or bool(DIRECTORIES.intersection(parts))
-            or path in {'.mcp.json', 'LESSONS.md'} or path in STAGE_PROMPTS)
+            or path in {'.mcp.json', '.bureau.json', '.bureau-install.json', 'LESSONS.md'}
+            or (len(parts) == 2 and parts[0] == 'scripts' and parts[1].startswith('bureau-'))
+            or any(name.startswith(path + '/') for name in imports)
+            or path in imports or path in RUNTIME or path in STAGE_PROMPTS)
 
 
 def without_code(text):
@@ -127,9 +140,9 @@ def trusted_instructions(base, runner, repo):
         raise PermissionError('trusted PR-base instructions unavailable: ' + str(exc)) from exc
 
 
-def imported_paths(commit, repo):
+def imported_paths(commit, repo, strict=False):
     # Head instructions are proposals, never authority. Invalid/outside imports
     # cannot name a repo diff path; unreadable proposals are still sensitive.
     blobs = Blobs(commit, repo)
     paths = {p for p in blobs.entries if PurePosixPath(p).name in INSTRUCTIONS} | {STAGE}
-    return blobs.collect(paths, strict=False)[1]
+    return blobs.collect(paths, strict=strict)[1]
