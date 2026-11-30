@@ -37,6 +37,29 @@ _process_spec.loader.exec_module(pg)
 signal_group = pg.signal_group
 
 
+def test_wrapper():
+    name = 'bureau_test_wrapper_routing_' + hashlib.sha256(str(Path(__file__).resolve()).encode()).hexdigest()[:16]
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().with_name('bureau-test-wrapper.py'))
+        value = importlib.util.module_from_spec(spec)
+        sys.modules[name] = value
+        spec.loader.exec_module(value)
+    return sys.modules[name]
+
+
+def test_routing(options, repo, trusted_base=None):
+    if '_test_routing' not in options:
+        try: options['_test_routing'] = test_wrapper().routing(repo, trusted_base=trusted_base)
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            raise UntrustedEnvError('test wrapper policy unavailable: ' + str(exc)) from exc
+    return options['_test_routing']
+
+
+def budget_now(options):
+    route = options.get('_test_routing')
+    return route.clock.charged() if route else time.monotonic()
+
+
 # The values the Claude CLI's --effort accepts.
 CLAUDE_EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 
@@ -161,7 +184,7 @@ UNTRUSTED_STARTUP = ('BASH_ENV', 'ENV')
 # Where the operator's .env and .bureau.json are: no secret, but the absolute
 # path to the file that holds them. Bureau's own scripts read both; nothing the
 # branch controls needs them (until v3.3.0 the default mode passed them on).
-UNTRUSTED_PATHS = ('BUREAU_ENV_FILE', 'BUREAU_CONFIG')
+UNTRUSTED_PATHS = ('BUREAU_ENV_FILE', 'BUREAU_CONFIG', 'BUREAU_TEST_WRAPPER_CONTEXT')
 # A headless child must not claim the operator's terminal-multiplexer pane.
 UNTRUSTED_HOST_PREFIXES = ('HERDR_',)
 # A secret this long counts wherever it appears inside another value; a shorter
@@ -778,8 +801,12 @@ def _run(options, prompt, system, repo, evidence, schema=None):
             owned = a.OwnedProcesses()
             child_env[a.OWNER_ENV] = owned.token
         child_env.pop('BUREAU_PROVIDER_CANCEL_FILE', None)
-        activity = a.Activity(runner, options.get('silence_timeout_seconds', 0), options.get('silence_child_timeout_seconds', 0))
+        activity_args = (dict(clock=lambda: budget_now(options), paused=options['_test_routing'].clock.waiting)
+                         if options.get('_test_routing') else {})
+        activity = a.Activity(runner, options.get('silence_timeout_seconds', 0), options.get('silence_child_timeout_seconds', 0),
+                              **activity_args)
         started = time.monotonic()
+        budget_started = budget_now(options) if options.get('_test_routing') else started
         with (evidence/'prompt.txt').open('w') as out: out.write(prompt)
         with (evidence/'stdout.log').open('wb') as stdout, (evidence/'stderr.log').open('wb') as stderr:
             observer = options.get('_gate_observer')
@@ -827,7 +854,7 @@ def _run(options, prompt, system, repo, evidence, schema=None):
                 input_bytes = prompt.encode()
                 while True:
                     try:
-                        child.communicate(input_bytes, timeout=min(.1, options['timeout']) if owned else options['timeout'])
+                        child.communicate(input_bytes, timeout=min(.1, options['timeout']) if owned or options.get('_test_routing') else options['timeout'])
                         break
                     except subprocess.TimeoutExpired:
                         input_bytes = None
@@ -838,7 +865,8 @@ def _run(options, prompt, system, repo, evidence, schema=None):
                                 e.observe(e.atomic, Path(options['cancel_file'] + '.' + options['phase']), dict(cancelled=True))
                             stop(signal.SIGTERM, None)
                         if interrupted: break
-                        if time.monotonic() - started >= options['timeout']:
+                        waiting = options.get('_test_routing') and options['_test_routing'].clock.waiting()
+                        if not waiting and budget_now(options) - budget_started >= options['timeout']:
                             timed_out = True; timeout_kind = 'wall-clock'; break
                         if owned:
                             owned.scan()
@@ -1158,6 +1186,21 @@ class GateExecutionError(OSError):
 
 def outside_gate(options, repo, command, log):
     """Run a canonical command once, bounded and without Bureau credentials."""
+    route = test_routing(options, repo)
+    if route:
+        env = untrusted_env(os.environ, options['untrusted_env'],
+                            git_credentials=options.get('untrusted_git_credentials', 'off'))
+        result = route.execute(command, repo=repo, stdout=log, timeout=options['timeout'], environ=env,
+                               on_cancel=options.get('_gate_on_cancel'))
+        if result.code == 130: options['_gate_cancelled'] = True
+        if result.kind != 'child-result':
+            note('Test wrapper: ' + result.reason)
+            failure = GateExecutionError(ValueError(result.reason),
+                                         (result.code, 'timeout' if result.code == 124 else 'kill' if result.code == 130 else result.reason),
+                                         uncertain=result.kind == 'cleanup-uncertain')
+            failure.reason = result.reason
+            raise failure
+        return result.code, 'kill' if result.code < 0 or result.code == 130 else None
     child = None; outcome = None; failure = None; previous = {}; hold = None; stopped = False
     def stop(signum, frame):
         nonlocal outcome
@@ -1300,7 +1343,8 @@ def gate_action(args, config, options, repo):
                                   command_id='qa.test', flaky=flaky)
                     code, abort, qa_result = g.qa_run_gate(
                         execute_qa, command, log,
-                        qa_options['timeout'], lambda: current_head(repo), record_qa)
+                        qa_options['timeout'], lambda: current_head(repo), record_qa,
+                        clock=lambda: budget_now(qa_options))
                     logs.extend(qa_result['logs'][1:])
                     if qa_result['flaky']: flakes.append(qa_result['flaky'])
                     log = Path(qa_result['logs'][-1])
@@ -1308,7 +1352,7 @@ def gate_action(args, config, options, repo):
                     code, abort = outside_gate(options, repo, command, log)
             except GateExecutionError as exc:
                 if exc.code == 130: options['_gate_cancelled'] = True
-                if exc.uncertain: options['_gate_exit'] = exc.code
+                if exc.uncertain or options.get('_test_routing'): options['_gate_exit'] = exc.code
                 return json.dumps(dict(eligible=False, green=False, logs=logs, reason=exc.reason,
                                        normalized_exit=exc.code, abort=exc.abort, failure_cause='human_hold' if exc.uncertain else 'provider_error'))
             except Exception:
@@ -1376,6 +1420,7 @@ def main():
         options['untrusted_env']=untrusted_env_mode(config)
         options['untrusted_git_credentials']=untrusted_git_credentials_mode(config)
         repo=Path(args.repo).resolve()
+        if not args.check: test_routing(options, repo)
         if args.gate_action:
             response = e.observe(gate_action, args, config, options, repo)
             print(response or json.dumps(dict(eligible=False, green=False, logs=[], reason='gate evidence unavailable')))

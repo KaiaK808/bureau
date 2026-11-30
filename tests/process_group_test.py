@@ -91,6 +91,7 @@ class ProcessGroupTests(unittest.TestCase):
         for sig, handler in self.previous.items(): self.assertEqual(signal.getsignal(sig), handler)
 
     def outside(self, options):
+        options.setdefault('_test_routing', None)
         with patch.object(p, 'evidence_store', return_value=p.e.Store(self.control)), \
                 patch.object(p.subprocess, 'Popen', return_value=self.child):
             return p.outside_gate(options, self.root, 'fixture', self.root / 'outside.log')

@@ -433,6 +433,7 @@ class Ledger:
         start = provider.current_head(repo)
         # Final QA has its own bound; other shell checks keep their test window.
         options = dict(timeout=None)
+        provider.test_routing(options, repo)
         retry_qa = stage == 'qa' and qa_final
         if retry_qa: options['timeout'] = provider.g.qa_timeout()
         try:
@@ -448,13 +449,18 @@ class Ledger:
             try:
                 code, abort, result = provider.g.qa_run_gate(
                     lambda actual, log: provider.outside_gate(options, repo, actual, log), command, Path(path),
-                    options['timeout'], lambda: provider.current_head(repo), record)
+                    options['timeout'], lambda: provider.current_head(repo), record,
+                    clock=lambda: provider.budget_now(options))
             except provider.GateExecutionError as exc:
                 diagnostic(exc.reason)
                 return exc.code
             atomic(Path(str(path) + '.result.json'), result)
         else:
-            code, abort = provider.outside_gate(options, repo, command, Path(path))
+            try: code, abort = provider.outside_gate(options, repo, command, Path(path))
+            except provider.GateExecutionError as exc:
+                if not options.get('_test_routing'): raise
+                diagnostic(exc.reason)
+                return exc.code
         end = provider.current_head(repo)
         if not abort:
             self._record_gate(run, turn, command_id, command, code, start, end,

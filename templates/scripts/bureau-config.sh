@@ -60,6 +60,31 @@ bureau_stop_requested() {
 }
 BUREAU_RUNTIME="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bureau-runtime.py"
 
+# Freeze trusted wrapper policy before a stage can run project/provider code.
+# Disabled routing exports nothing and each launch retains its original branch.
+bureau_test_wrapper_init() {
+  local context
+  [ -z "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ] || return 0
+  context=$(bureau_without_secrets python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-test-wrapper.py" freeze --repo "$PWD") || return 24
+  if [ -n "$context" ]; then export BUREAU_TEST_WRAPPER_CONTEXT="$context"; fi
+}
+
+bureau_test_clock() {
+  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+    python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-test-wrapper.py" clock --repo "$PWD" --context "$BUREAU_TEST_WRAPPER_CONTEXT"
+  else
+    date +%s
+  fi
+}
+
+# The caller supplies its original argv, cwd, redirections and optional bound.
+bureau_wrapped_test() {
+  local limit="$1"; shift
+  local args=(run --repo "$PWD" --context "$BUREAU_TEST_WRAPPER_CONTEXT")
+  if [ -n "$limit" ]; then args+=(--timeout "$limit"); fi
+  bureau_untrusted_env python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-test-wrapper.py" "${args[@]}" -- "$@"
+}
+
 # File overlap admission. Scopes and readiness are authoritative and
 # shared across worktrees; evidence is only an observational mirror.
 bureau_overlap() {

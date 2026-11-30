@@ -680,7 +680,7 @@ def test_wrapper_diagnostics(repo, operator_config=None, trusted_base=None, conf
         wrapper = module('test-wrapper')
     except FileNotFoundError:
         report = dict(enabled=None, reason='Test wrapper script is not installed; resync scripts.',
-                      routing_installed=False, routing='Stage routing is not installed yet.')
+                      routing_installed=False, routing='Routing requires the shared wrapper runtime.')
         visible = [config]
         authority = None
         for path in {primary / '.bureau.json', selected}:
@@ -708,7 +708,7 @@ def test_wrapper_diagnostics(repo, operator_config=None, trusted_base=None, conf
         if not any(wrapper_configured(value) for value in seen):
             # Nothing asks for a wrapper, so an unavailable trusted base is not a doctor finding.
             return dict(enabled=None, reason='No wrapper key is visible; trusted policy unavailable: ' + report['error'],
-                        routing_installed=False, routing=report['routing'])
+                        routing_installed=True, routing=report['routing'], launches=report['launches'])
     return report
 
 

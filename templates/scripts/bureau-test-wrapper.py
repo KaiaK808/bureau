@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dormant test wrapper primitive. No stage routes here until a separate upgrade.
+"""Shared test wrapper executor and trusted stage routing.
 
 A foreground prefix must wait for the private envelope. Only the envelope's
 successful native Popen proves start; prefix exit alone proves no child result.
@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import signal
+import shutil
 import stat
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import tempfile
 import time
 import uuid
 from dataclasses import dataclass
+from dataclasses import asdict
 from functools import lru_cache
 
 sys.dont_write_bytecode = True
@@ -29,6 +31,12 @@ SCRIPTS = Path(__file__).resolve().parent
 ENVELOPE_SOURCE = Path(__file__).read_bytes()
 INTERPRETER = str(Path(sys.executable).resolve())
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+CONTEXT_ENV = 'BUREAU_TEST_WRAPPER_CONTEXT'
+LAUNCH_KINDS = ('qa.initial', 'qa.whole-suite-retry', 'qa.final', 'qa.assertion-rerun',
+                'review.build', 'review.build-fallback', 'provider.outside-gate',
+                'implement.completion-test', 'app.test', 'changed-tests.head',
+                'changed-tests.base', 'conflict.validation', 'conflict.generator',
+                'implement.post-hook', 'upstream.build', 'upstream.test')
 
 
 @lru_cache(None)
@@ -180,8 +188,9 @@ def resolve_policy(repo, *, primary_config, trusted_base=None, operator_config=N
 
 def diagnose_policy(repo, *, primary_config, trusted_base=None, operator_config=None):
     """Read and resolve only; never run the prefix, including for --help."""
-    report = dict(source=None, enabled=None, executable=None, routing_installed=False,
-                  routing='Stage routing is not installed yet.')
+    report = dict(source=None, enabled=None, executable=None, routing_installed=True,
+                  routing='Configured project tests and gates use the shared executor.',
+                  launches={kind: dict(active=None, prefix=None) for kind in LAUNCH_KINDS})
     selected = Path(operator_config if operator_config is not None else primary_config).absolute()
     controlled = within(Path(os.path.abspath(selected)), Path(repo).resolve()) or within(selected.resolve(), Path(repo).resolve())
     report['source'] = ('pinned-base:' + str(trusted_base) + ':' + selected.name if controlled
@@ -190,7 +199,9 @@ def diagnose_policy(repo, *, primary_config, trusted_base=None, operator_config=
         policy = resolve_policy(repo, primary_config=primary_config, trusted_base=trusted_base,
                                 operator_config=operator_config)
         report.update(source=policy.source, enabled=policy.enabled, executable=policy.executable,
-                      start_timeout_seconds=policy.start_timeout, policy_digest=policy.identity)
+                      prefix=list(policy.argv), start_timeout_seconds=policy.start_timeout,
+                      policy_digest=policy.identity,
+                      launches={kind: dict(active=policy.enabled, prefix=list(policy.argv)) for kind in LAUNCH_KINDS})
     except PolicyUnavailable as exc:
         report.update(error=str(exc), authority_unavailable=True)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as exc:
@@ -206,18 +217,41 @@ class BudgetClock:
     they keep their own starting charged() readings, preserving earlier work.
     Failed proof revokes its interval rather than granting retrospective credit.
     """
-    def __init__(self, run_id, attempt_id, monotonic=time.monotonic):
+    def __init__(self, run_id, attempt_id, monotonic=time.monotonic, directory=None, origin=None):
         if not run_id or not attempt_id:
             raise ValueError('run and stage attempt identities are required')
         self.owner = (run_id, attempt_id)
         self.monotonic = monotonic
-        self.origin = monotonic()
+        self.origin = monotonic() if origin is None else origin
         self.intervals = {}
+        self.directory = Path(directory) if directory is not None else None
+
+    def save_interval(self, execution_id):
+        if self.directory is not None:
+            publish(self.directory / (execution_id + '.json'),
+                    dict(owner=list(self.owner), interval=self.intervals.get(execution_id)), replace=True)
+
+    def shared_intervals(self):
+        if self.directory is None: return self.intervals
+        if not self.directory.is_dir(): raise ValueError('budget clock directory unavailable')
+        intervals = {}
+        for path in self.directory.glob('*.json'):
+            record = read_record(path)
+            if record is None or record.get('owner') != list(self.owner):
+                raise ValueError('foreign budget interval')
+            interval = record.get('interval')
+            if interval is None: continue
+            if (not isinstance(interval, list) or len(interval) != 2 or not finite(interval[0])
+                    or interval[1] is not None and (not finite(interval[1]) or interval[1] < interval[0])):
+                raise ValueError('invalid budget interval')
+            intervals[path.stem] = interval
+        return intervals
 
     def queue(self, owner, execution_id):
         if tuple(owner) != self.owner or execution_id in self.intervals:
             raise ValueError('queue interval owner or execution mismatch')
         self.intervals[execution_id] = [self.monotonic(), None]
+        self.save_interval(execution_id)
         return self.intervals[execution_id][0]
 
     def started(self, execution_id, at):
@@ -225,20 +259,26 @@ class BudgetClock:
         if end is not None or not finite(at) or not start <= at <= self.monotonic():
             raise ValueError('invalid queue end')
         self.intervals[execution_id][1] = at
+        self.save_interval(execution_id)
 
     def revoke(self, execution_id):
         self.intervals.pop(execution_id, None)
+        self.save_interval(execution_id)
 
-    def charged(self):
-        now = self.monotonic()
+    def charged(self, at=None):
+        now = self.monotonic() if at is None else at
+        intervals = self.shared_intervals()
         merged = []
         for start, end in sorted((max(self.origin, a), min(now, b if b is not None else now))
-                                 for a, b in self.intervals.values()):
+                                 for a, b in intervals.values() if a <= now):
             if merged and start <= merged[-1][1]:
                 merged[-1][1] = max(end, merged[-1][1])
             else:
                 merged.append([start, end])
         return now - self.origin - sum(max(0, b - a) for a, b in merged)
+
+    def waiting(self):
+        return any(end is None for _, end in self.shared_intervals().values())
 
 
 @dataclass(frozen=True)
@@ -281,14 +321,15 @@ def publish(path, record, *, replace=False):
         temporary.unlink(missing_ok=True)
 
 
-def read_record(path):
+def read_record(path, max_bytes=16384):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
     with os.fdopen(fd) as source:
         info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 16384:
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
+                or max_bytes is not None and info.st_size > max_bytes):
             raise ValueError('unsafe protocol record')
         value = json.load(source)
     if not isinstance(value, dict):
@@ -382,12 +423,14 @@ def envelope(directory, command):
 
 def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=None,
             run_id, attempt_id, coordination_root=None, environ=None, sleep=time.sleep,
-            poll_seconds=.02, grace_seconds=5):
+            poll_seconds=.02, grace_seconds=5, filtered_environ=None, cancel_check=None,
+            on_cancel=None, hold_run_id=None):
     """Execute once with proven-start timeout; return a typed, fail-closed result.
 
     Resolve policy at the trusted boundary first. Output paths must be fresh and
     trusted. stderr=None combines canonical streams; prefix diagnostics remain in
-    the private launch directory. No existing caller invokes this entry point.
+    the private launch directory. A coordinator may supply its existing filtered
+    environment explicitly; otherwise the primitive applies the policy filter.
     Signal handlers require the coordinator's main thread, as in outside_gate.
     """
     execution = uuid.uuid4().hex
@@ -396,6 +439,7 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
     child = hold = None
     previous = {}
     cancelled = None
+    cancellation_notified = False
     stopped = False
     start = end = None
     result = Result(24, 'launch-error', 'launch-error', state, execution)
@@ -406,13 +450,20 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
         nonlocal cancelled
         # No signalling in the handler: latch even during Popen/hold publication.
         if cancelled is None: cancelled = signum
+    def notify_cancel():
+        nonlocal cancellation_notified
+        if not cancellation_notified and on_cancel is not None:
+            cancellation_notified = True
+            on_cancel()
     try:
         if not isinstance(policy, Policy): raise ValueError('resolved policy required')
         argv = command_argv(command)
         if timeout is not None and (not finite(timeout) or timeout <= 0):
             raise ValueError('execution timeout must be positive or None')
-        env = provider.untrusted_env(os.environ if environ is None else environ, policy.env_mode,
-                                     git_credentials=policy.git_credentials)
+        env = (dict(filtered_environ) if filtered_environ is not None else
+               provider.untrusted_env(os.environ if environ is None else environ, policy.env_mode,
+                                      git_credentials=policy.git_credentials))
+        env.pop(CONTEXT_ENV, None)
         root = Path(coordination_root) if coordination_root is not None else pg.hold_root(repo, provider.process_env(['git']))
         root = root.resolve()
         checkout = Path(repo).resolve()
@@ -431,7 +482,7 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
             with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb'): pass
         for sig in SIGNALS:
             previous[sig] = signal.signal(sig, stop)
-        hold = pg.ProcessHold(root, 'test-wrapper', repo, run_id=run_id)
+        hold = pg.ProcessHold(root, 'test-wrapper', repo, run_id=run_id if hold_run_id is None else hold_run_id)
         queued = clock.queue((run_id, attempt_id), execution)
         request = dict(version=1, execution_id=execution, run_id=run_id, attempt_id=attempt_id,
                        command_digest=digest(argv), policy_digest=policy.identity, queued_at=queued,
@@ -447,7 +498,9 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
                 request['pgid'] = child.pid
                 teardown_at = None
                 while True:
+                    if cancel_check is not None and cancel_check(): cancelled = signal.SIGTERM
                     if cancelled is not None:
+                        notify_cancel()
                         result = Result(130, 'cancelled', 'cancelled', state, execution)
                         break
                     candidate = read_record(directory / 'start.json') if start is None else None
@@ -475,7 +528,8 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
                         result = Result(124, 'timeout', 'wrapper-start-timeout', state, execution)
                         break
                     execution_end = end['ended_at'] if end is not None else now
-                    if start is not None and timeout is not None and execution_end - start['started_at'] > timeout:
+                    if (start is not None and timeout is not None
+                            and clock.charged(execution_end) - clock.charged(start['started_at']) > timeout):
                         result = Result(124, 'timeout', 'execution-timeout', state, execution)
                         break
                     rc = child.poll()
@@ -504,7 +558,15 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
         result = Result(24, 'protocol-error' if child else 'launch-error', str(exc), state, execution)
     finally:
-        if start is None: clock.revoke(execution)
+        if cancelled is not None:
+            try: notify_cancel()
+            except Exception: pass  # Cancellation cleanup must still run if deregistration fails.
+        if start is None:
+            try: clock.revoke(execution)
+            except OSError:
+                # Clock persistence must never bypass process teardown.
+                code = result.code if result.code in (124, 130) else 24
+                result = Result(code, 'protocol-error', result.reason if code in (124, 130) else 'budget-clock-unavailable', state, execution)
         try:
             if child is not None:
                 if cancelled is not None:
@@ -530,7 +592,149 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
                   result.wrapper_status if result.wrapper_status is not None else child.returncode if child else None)
 
 
+@dataclass
+class Routing:
+    policy: Policy
+    clock: BudgetClock
+    root: Path
+    context: Path
+    hold_run_id: str | None = None
+
+    def execute(self, command, *, repo, stdout, stderr=None, timeout=None, environ=None, **kwargs):
+        return execute(self.policy, command, repo=repo, stdout=stdout, stderr=stderr,
+                       timeout=timeout, clock=self.clock, run_id=self.clock.owner[0],
+                       attempt_id=self.clock.owner[1], coordination_root=self.root,
+                       filtered_environ=environ, hold_run_id=self.hold_run_id, **kwargs)
+
+    def stream(self, command, *, repo, timeout=None, environ=None, **kwargs):
+        """Keep inherited output destinations, with prefix diagnostics private."""
+        temporary = tempfile.mkdtemp(prefix='wrapper-output-', dir=self.root)
+        result = None
+        try:
+            out, err = Path(temporary) / 'stdout', Path(temporary) / 'stderr'
+            out_info, err_info = os.fstat(sys.stdout.fileno()), os.fstat(sys.stderr.fileno())
+            combined = (out_info.st_dev, out_info.st_ino) == (err_info.st_dev, err_info.st_ino)
+            if combined: err = out
+            streams = ((out, sys.stdout.buffer),) if combined else ((out, sys.stdout.buffer), (err, sys.stderr.buffer))
+            positions = [0, 0]
+            def drain(delay=0):
+                for index, (path, target) in enumerate(streams):
+                    if path.exists():
+                        with path.open('rb') as source:
+                            source.seek(positions[index]); data = source.read()
+                            positions[index] += len(data)
+                        if data: target.write(data); target.flush()
+                if delay: time.sleep(delay)
+            try:
+                result = self.execute(command, repo=repo, stdout=out, stderr=err, timeout=timeout,
+                                      environ=environ, sleep=drain, **kwargs)
+                return result
+            finally: drain()
+        finally:
+            # Retain output alongside the mandatory hold if writers may survive.
+            if result is not None and result.kind != 'cleanup-uncertain': shutil.rmtree(temporary)
+
+
+def load_context(path, repo):
+    path = Path(path).resolve()
+    checkout = Path(repo).resolve()
+    if within(path, checkout):
+        metadata = git_metadata_dir(checkout, module('provider').process_env(['git']))
+        if metadata is None or not within(path, metadata):
+            raise ValueError('wrapper context is inside tested content')
+    # Prefix arguments have no extra size limit beyond the existing policy.
+    record = read_record(path, max_bytes=None)
+    if record is None: raise ValueError('wrapper context unavailable')
+    policy = Policy(**dict(record['policy'], argv=tuple(record['policy']['argv'])))
+    return Routing(policy, BudgetClock(*record['owner'], directory=path.parent / 'clock',
+                                      origin=record['origin']), Path(record['root']), path,
+                   record.get('hold_run_id', record['owner'][0]))
+
+
+def routing(repo, *, trusted_base=None, inherit=True):
+    """Freeze once before project/provider execution; never select BUREAU_CONFIG.
+
+    The inherited handle is coordinator state, stripped from project children.
+    Disabled policy creates no state and leaves legacy launches untouched.
+    """
+    repo = Path(repo).resolve()
+    if inherit and os.environ.get(CONTEXT_ENV):
+        return load_context(os.environ[CONTEXT_ENV], repo)
+    provider = module('provider')
+    command = ['git', '-C', str(repo), 'rev-parse', '--show-toplevel', '--git-common-dir']
+    try:
+        checkout, common = subprocess.check_output(command, env=provider.process_env(command), timeout=15,
+                                                   stderr=subprocess.DEVNULL).decode().splitlines()
+        checkout = Path(checkout).resolve()
+    except (OSError, subprocess.SubprocessError) as exc:
+        # No authoritative repository and no visible opt-in retains legacy API use.
+        path = repo / '.bureau.json'
+        visible = json.loads(path.read_text()) if path.exists() else {}
+        if any(key in visible.get('repo', {}) for key in ('test_wrapper', 'test_wrapper_start_timeout_seconds')):
+            raise PolicyUnavailable('wrapper authority unavailable') from exc
+        return None
+    primary = (repo / common).resolve().parent
+    config_path = primary / '.bureau.json'
+    if trusted_base is None:
+        command = ['git', '-C', str(repo), 'rev-parse', '--verify', 'refs/remotes/origin/main^{commit}']
+        found = subprocess.run(command, capture_output=True, text=True, env=provider.process_env(command), timeout=15)
+        if found.returncode == 0: trusted_base = found.stdout.strip()
+    try:
+        policy = resolve_policy(checkout, primary_config=config_path, trusted_base=trusted_base)
+    except PolicyUnavailable:
+        # Match doctor's narrow legacy fallback; malformed visible policy is not absence.
+        visible = []
+        for path in (config_path, checkout / '.bureau.json'):
+            if path.exists(): visible.append(json.loads(path.read_text()))
+        if any(any(k in value.get('repo', {}) for k in ('test_wrapper', 'test_wrapper_start_timeout_seconds'))
+               for value in visible): raise
+        return None
+    if not policy.enabled: return None
+    root = provider.pg.hold_root(repo, provider.process_env(['git'])).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix='wrapper-stage-', dir=root))
+    os.chmod(directory, 0o700)
+    (directory / 'clock').mkdir(mode=0o700)
+    owner = [os.environ.get('BUREAU_RUN_ID') or uuid.uuid4().hex,
+             os.environ.get('BUREAU_STAGE_ATTEMPT_ID') or uuid.uuid4().hex]
+    context = directory / 'context.json'
+    publish(context, dict(policy=asdict(policy), owner=owner, origin=time.monotonic(), root=str(root),
+                          hold_run_id=os.environ.get('BUREAU_RUN_ID') or ''))
+    return load_context(context, repo)
+
+
+def coordinator_cli(arguments):
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('action', choices=('freeze', 'clock', 'run'))
+    parser.add_argument('--repo', default=os.getcwd())
+    parser.add_argument('--timeout', type=float)
+    parser.add_argument('--context')
+    boundary = arguments.index('--') if '--' in arguments else len(arguments)
+    args = parser.parse_args(arguments[:boundary])
+    command = arguments[boundary + 1:]
+    try:
+        route = load_context(args.context, args.repo) if args.context else routing(args.repo)
+        if args.action == 'freeze':
+            if route: print(route.context)
+            return 0
+        if args.action == 'clock':
+            if route: print(int(route.clock.charged()))
+            else: print(int(time.time()))
+            return 0
+        if route is None: raise ValueError('routed run requires an enabled frozen policy')
+        # Shell callers already applied their existing environment reduction.
+        result = route.stream(command, repo=args.repo, timeout=args.timeout, environ=os.environ)
+        if result.kind != 'child-result': print('Test wrapper: ' + result.reason, file=sys.stderr)
+        return status(result.code)
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        print('Test wrapper: ' + str(exc), file=sys.stderr)
+        return 24
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] in (['freeze'], ['clock'], ['run']):
+        sys.exit(coordinator_cli(sys.argv[1:]))
     if sys.argv[1:] in (['--help'], ['-h']):
         print('usage: bureau-test-wrapper.py --envelope DIRECTORY -- COMMAND [ARG ...]')
         sys.exit(0)

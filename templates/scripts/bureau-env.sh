@@ -428,7 +428,7 @@ bureau_secret_copy() {
 # to the options /usr/bin/env needs: mode default|clean, names "seven",
 # "dotenv" or a list of names, startup 1 to remove BASH_ENV and ENV. An optional
 # fourth argument "off" also fills _BUREAU_GIT_ENV_ARGV for branch code. Silent.
-_BUREAU_UNTRUSTED_PATHS='BUREAU_ENV_FILE BUREAU_CONFIG'
+_BUREAU_UNTRUSTED_PATHS='BUREAU_ENV_FILE BUREAU_CONFIG BUREAU_TEST_WRAPPER_CONTEXT'
 _BUREAU_UNTRUSTED_HOST_PREFIXES='HERDR_'
 
 # These names are private to this library. Remove them from child environments

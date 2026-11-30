@@ -15,6 +15,7 @@ unset CLAUDECODE 2>/dev/null || true
 REPO_DIR="$(pwd)"
 SCRIPT_REPO="$(cd "$(dirname "$0")/.." && pwd)"
 source "$(dirname "$0")/bureau-config.sh"
+bureau_test_wrapper_init || exit 24
 source "$(dirname "$0")/bureau-impeccable.sh"
 
 BUREAU_ENV_FILE="${BUREAU_ENV_FILE:-$SCRIPT_REPO/.env}"
@@ -26,7 +27,7 @@ CLAUDE=(run_stage_for implement)
 bureau_secret_copy API_KEY LINEAR_API_KEY
 
 # Retry-loop bounds. MAX_ITER caps the number of Claude passes per tick.
-# ITER_TIMEOUT caps wall-time per pass; TOTAL_TIMEOUT caps cumulative wall-time
+# ITER_TIMEOUT caps charged time per pass; TOTAL_TIMEOUT caps cumulative charged time
 # so a single tick can't burn unbounded compute even if every iteration is
 # productive. Defaults give ≤90 min worst case before the issue is parked for
 # human review. A pass that times out is one of the MAX_ITER passes (v3.2), so
@@ -362,6 +363,26 @@ try:
     if Path(status_file + ".cancel").exists():
         outcome = 143
         sys.exit(outcome)
+    if len(sys.argv) > 6 and sys.argv[6]:
+        try:
+            spec = importlib.util.spec_from_file_location("hook_wrapper", Path(sys.argv[4]) / "bureau-test-wrapper.py")
+            wrapper = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = wrapper
+            spec.loader.exec_module(wrapper)
+            route = wrapper.load_context(sys.argv[6], Path.cwd())
+            result = route.stream(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd],
+                                  repo=Path.cwd(), timeout=limit, environ=os.environ,
+                                  cancel_check=lambda: Path(status_file + ".cancel").exists())
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            print("Test wrapper: " + str(exc), file=sys.stderr)
+            outcome = 24
+            sys.exit(outcome)
+        outcome = wrapper.status(result.code)
+        if result.kind != "child-result":
+            print("Test wrapper: " + result.reason, file=sys.stderr)
+            Path(status_file).write_text(result.reason)
+        if result.kind == "cleanup-uncertain": hold.uncertain = True
+        sys.exit(outcome)
     child = subprocess.Popen(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd], stdin=subprocess.DEVNULL, start_new_session=True)
     for sig, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
         signal.signal(sig, lambda *_, c=code: stop(c, "signal"))
@@ -550,7 +571,7 @@ command: ${cmd}"
     trap ':' HUP INT TERM
     [ ! -e "$POST_IMPLEMENT_CANCEL_FILE" ] || exit 143
     # The runner checks again after the environment wrapper finishes setup.
-    bureau_untrusted_env BUREAU_ISSUE="$ISSUE" BUREAU_BRANCH="$BRANCH" python3 -I -B -c "$_POST_IMPLEMENT_RUNNER" "$limit" "$cmd" "$status_file" "$_BUREAU_SCRIPTS_DIR" "$POST_IMPLEMENT_HOLD_FILE"
+    bureau_untrusted_env BUREAU_ISSUE="$ISSUE" BUREAU_BRANCH="$BRANCH" python3 -I -B -c "$_POST_IMPLEMENT_RUNNER" "$limit" "$cmd" "$status_file" "$_BUREAU_SCRIPTS_DIR" "$POST_IMPLEMENT_HOLD_FILE" "${BUREAU_TEST_WRAPPER_CONTEXT:-}"
   ) >"$log" 2>&1 &
   POST_IMPLEMENT_RUNNER_PID=$!
   POST_IMPLEMENT_LAUNCH_MARKER=""
@@ -564,6 +585,7 @@ command: ${cmd}"
   rm -f "$POST_IMPLEMENT_CANCEL_FILE"
   POST_IMPLEMENT_CANCEL_FILE=""
   _implement_process_checkpoint "$rc"
+  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then case "$rc" in 24|25|124|130) tail -20 "$log" >&2; exit "$rc" ;; esac; fi
   why=$(cat "$status_file" 2>/dev/null || true)
   rm -f "$status_file"
   tail -20 "$log" | sed 's/^/    /'
@@ -921,7 +943,8 @@ fi
 echo "  Found tasks: $TASKS_FILE"
 
 # ─── retry loop ───────────────────────────────────────────────────────────
-START_TS=$(bureau_number clock.epoch "$(date +%s)" 0 0 9999999999)
+START_CLOCK=$(bureau_test_clock) || exit 24
+START_TS=$(bureau_number clock.epoch "$START_CLOCK" 0 0 9999999999)
 RESULT=""
 STATUS=""
 IMPLEMENT_EXPECTED=""
@@ -1179,7 +1202,8 @@ end_timed_out() {
 
 if ! use_goal_loop_enabled || [ "$IMPECCABLE_UI_ACTIVE" = 1 ]; then
 for (( i=1; i<=MAX_ITER; i++ )); do
-  NOW_TS=$(bureau_number clock.epoch "$(date +%s)" 0 0 9999999999)
+  NOW_CLOCK=$(bureau_test_clock) || exit 24
+  NOW_TS=$(bureau_number clock.epoch "$NOW_CLOCK" 0 0 9999999999)
   ELAPSED=$(( NOW_TS - START_TS ))
   REMAINING=$(( TOTAL_TIMEOUT - ELAPSED ))
   if [ "$REMAINING" -le 60 ]; then
@@ -1366,6 +1390,7 @@ At the end of your work, emit a single fenced json block so the shell can summar
   if [ "$CLAUDE_EXIT" = 0 ] && codex_gate_outside_enabled implement; then
     OUTSIDE_RC=0
     OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT") || OUTSIDE_RC=$?
+    if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ] && [ "$OUTSIDE_RC" = 24 ]; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit 24; fi
     case "$OUTSIDE_RC" in
       25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
     esac
@@ -1655,6 +1680,7 @@ if [ "$SANDBOX_GATE_PENDING" = 1 ] && [ "$STATUS" = "COMPLETE" ]; then
   echo "  running repo.test_command outside the Codex sandbox (verified gate-only blockers)"
   OUTSIDE_RC=0
   OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_run implement "$IMPLEMENT_GATE_PLAN") || OUTSIDE_RC=$?
+  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ] && [ "$OUTSIDE_RC" = 24 ]; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit 24; fi
   case "$OUTSIDE_RC" in
     25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
   esac
@@ -1681,12 +1707,20 @@ if [ "$STATUS" = "COMPLETE" ] && [ "$SANDBOX_GATE_PENDING" != 1 ] && [ "$(resolv
     # Hook commits get a new reservation and execution over the final state.
     OUTSIDE_RC=0
     OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT" "$HEAD_BEFORE_HOOK") || OUTSIDE_RC=$?
+    if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ] && [ "$OUTSIDE_RC" = 24 ]; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit 24; fi
     case "$OUTSIDE_RC" in
       25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
     esac
     [ "$OUTSIDE_RC" = 0 ] && [ "$(printf '%s' "$OUTSIDE_GATE" | jq -r '.green // false')" = true ] || exit 14
   else
-    bureau_untrusted_env bash --noprofile --norc -c "$TEST_COMMAND" || exit 14
+    if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+      COMPLETION_RC=0
+      bureau_wrapped_test "" bash --noprofile --norc -c "$TEST_COMMAND" || COMPLETION_RC=$?
+      case "$COMPLETION_RC" in 24|25|124|130) exit "$COMPLETION_RC" ;; esac
+      [ "$COMPLETION_RC" = 0 ] || exit 14
+    else
+      bureau_untrusted_env bash --noprofile --norc -c "$TEST_COMMAND" || exit 14
+    fi
   fi
 fi
 

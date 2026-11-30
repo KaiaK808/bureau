@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b04965a88a1d6dd5c1dd616d57ff8710ab5c737bdd428c49a8eb14c43909e96f">
+<meta name="bureau-source-sha256" content="db427a381fac6af39323829513cb2b569acb1b0b78502726f35074ff87838fef">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -787,7 +787,21 @@ conflict diagnostics and the inline blocked-merge notice cannot replace
 their selected state or exit when withheld. Publication scopes suspend
 xtrace before text or credential expansion and restore the previous
 trace state and callback status on return; terminal exits and errexit
-retain their original behavior.</p></main>
+retain their original behavior.</p>
+<p>Configured test-wrapper launches preserve these codes. Waiting for a
+slot is not a test failure and does not trigger rework. The independent
+start watchdog returns <code>124</code> with reason
+<code>wrapper-start-timeout</code>; the execution deadline returns
+<code>124</code> with <code>execution-timeout</code>. Refusal, invalid
+or missing start/result proof returns <code>24</code>; cancellation
+returns <code>130</code>. Uncertain process cleanup retains the durable
+process hold and returns <code>25</code>, preserving a previously
+determined <code>124</code> or <code>130</code>. QA retries, review
+build folding, implementation completion, conflict validation and
+upstream-port failure routing propagate these executor stops before
+treating a command as a failed project check. Queue time is excluded
+from command, outer provider, silence, QA and implementation budgets;
+the start watchdog is the only bound on slot waiting.</p></main>
 </div>
 </body>
 </html>
