@@ -28,6 +28,9 @@ def validate_ref(ref):
 
 def tracked_tree():
     records=subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '-s', '-z'], timeout=10)
+    # Against the empty tree, every real index entry is an addition; Git hides intent-to-add entries by their flag, including those with the same blob as staged empty files.
+    empty_tree=subprocess.check_output(['git', '-C', str(ROOT), 'hash-object', '-t', 'tree', '--stdin'], input=b'', timeout=10).strip()
+    publishable=set(subprocess.check_output(['git', '-C', str(ROOT), 'diff', '--cached', '--name-only', '-z', '--diff-filter=A', '--ita-invisible-in-index', empty_tree.decode('ascii')], timeout=10).split(b'\0'))
     tree={'.':'tree'}
     for record in records.split(b'\0'):
         if record:
@@ -35,6 +38,8 @@ def tracked_tree():
             mode, _, stage=metadata.split()
             if stage!=b'0':
                 raise ValueError('Unmerged Git index entry: '+os.fsdecode(path))
+            if path not in publishable:
+                continue
             path=Path(os.fsdecode(path))
             tree[path.as_posix()]='commit' if mode==b'160000' else 'blob'
             for parent in path.parents:

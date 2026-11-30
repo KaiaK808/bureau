@@ -15,12 +15,16 @@ for source,target in pages.items():
 
 # Read exact index paths, including staged additions and their parent directories.
 def index_tree(repository):
+    # Comparing with the empty tree keeps all real entries, while Git reads the intent-to-add flag rather than guessing from an empty blob or HEAD membership.
+    empty_tree=subprocess.check_output(['git','-C',str(repository),'hash-object','-t','tree','--stdin'],input=b'',timeout=10).strip()
+    publishable=set(subprocess.check_output(['git','-C',str(repository),'diff','--cached','--name-only','-z','--diff-filter=A','--ita-invisible-in-index',empty_tree.decode('ascii')],timeout=10).split(b'\0'))
     tracked={'.':'tree'}
     for record in subprocess.check_output(['git','-C',str(repository),'ls-files','-s','-z'],timeout=10).split(b'\0'):
         if record:
             metadata,path=record.split(b'\t',1)
             mode,_,stage=metadata.split()
             assert stage==b'0','Unmerged Git index entry'
+            if path not in publishable:continue
             path=pathlib.Path(os.fsdecode(path))
             tracked[path.as_posix()]='commit' if mode==b'160000' else 'blob'
             for parent in path.parents:
@@ -148,8 +152,11 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     guide=clone/'docs/new-guide.md';guide.write_text('# New guide\n')
     unstaged=clone/'docs/unstaged-guide.md';unstaged.write_text('# Unstaged guide\n')
     asset=clone/'docs/new-assets/note.txt';asset.parent.mkdir();asset.write_text('Staged asset\n')
+    empty=clone/'docs/new-assets/empty.txt';empty.touch()
+    pending=clone/'docs/pending-assets/note.txt';pending.parent.mkdir();pending.write_text('Pending asset\n')
     source.write_text(source.read_text()+'\n[New guide](docs/new-guide.md)\n[New assets](docs/new-assets/)\n')
-    subprocess.run(['git','-C',str(clone),'add','README.md','docs/new-guide.md','docs/new-assets/note.txt'],check=True,capture_output=True,timeout=10)
+    subprocess.run(['git','-C',str(clone),'add','README.md','docs/new-guide.md','docs/new-assets/note.txt','docs/new-assets/empty.txt'],check=True,capture_output=True,timeout=10)
+    subprocess.run(['git','-C',str(clone),'add','-N','docs/pending-assets/note.txt'],check=True,capture_output=True,timeout=10)
     tracked=index_tree(clone)
     assert renderer.tracked_tree()==tracked,'Renderer must include staged additions and implied directories'
     mapped=renderer.sources()
@@ -158,11 +165,16 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
         return renderer.rewrite_link(link,source,target,mapped,'main')
     assert render_index_link('docs/new-guide.md')=='new-guide.html','A staged new page must render before commit'
     assert render_index_link('docs/new-assets/note.txt')==renderer.REPOSITORY+'/blob/main/docs/new-assets/note.txt'
+    assert render_index_link('docs/new-assets/empty.txt')==renderer.REPOSITORY+'/blob/main/docs/new-assets/empty.txt','A staged empty file must remain publishable'
     assert render_index_link('docs/new-assets/')==renderer.REPOSITORY+'/tree/main/docs/new-assets'
     target.write_text(original_page+'<a href="'+render_index_link('docs/new-guide.md')+'">New guide</a><a href="'+render_index_link('docs/new-assets/')+'">New assets</a>')
     check_site(renderer.SITE)
     for link in ('docs/unstaged-guide.md','docs/New-guide.md','docs/New-assets/'):
         rejects('invalid index target '+link,lambda link=link:render_index_link(link))
+    for kind,path in (('blob','docs/pending-assets/note.txt'),('tree','docs/pending-assets')):
+        rejects('intent-to-add renderer target '+path,lambda path=path:render_index_link(path))
+        target.write_text(original_page+'<a href="'+renderer.REPOSITORY+'/'+kind+'/main/'+path+'">Pending asset</a>')
+        rejects('intent-to-add site target '+path,lambda:check_site(renderer.SITE))
     target.write_text(original_page+'<a href="'+renderer.REPOSITORY+'/blob/main/docs/new-assets/note.txt">Staged asset</a>')
     check_site(renderer.SITE)
     target.write_text(original_page+'<a href="'+renderer.REPOSITORY+'/blob/main/docs/unstaged-guide.md">Unstaged guide</a>')
@@ -174,10 +186,16 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
         assert result.returncode==0,result.stderr
         assert 'href="new-guide.html"' in target.read_text(),'CLI must render a link to a staged new page'
         check_site(renderer.SITE)
+        staged_source=source.read_text()
+        for path in ('docs/pending-assets/note.txt','docs/pending-assets/'):
+            source.write_text(staged_source+'\n[Pending asset]('+path+')\n')
+            result=subprocess.run([sys.executable,'-B',str(cli)],capture_output=True,text=True,timeout=20)
+            assert result.returncode!=0 and 'Invalid repository link in README.md: '+path in result.stderr,'CLI must reject an intent-to-add file and its absent parent directory'
+        source.write_text(staged_source)
         source.write_text(source.read_text()+'\n[Unstaged guide](docs/unstaged-guide.md)\n')
         result=subprocess.run([sys.executable,'-B',str(cli)],capture_output=True,text=True,timeout=20)
         assert result.returncode!=0 and 'Invalid repository link in README.md: docs/unstaged-guide.md' in result.stderr,'CLI must reject an unstaged target'
-        print('PASS real renderer CLI: staged new page renders; unstaged target rejected')
+        print('PASS real renderer CLI: staged new page renders; unstaged and intent-to-add targets rejected')
     else:
         print('NOTE Pandoc unavailable; staged-addition regression checked link rendering without the CLI')
 
