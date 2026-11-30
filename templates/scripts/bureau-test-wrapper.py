@@ -42,6 +42,7 @@ KEY_FD_ENV = 'BUREAU_TEST_WRAPPER_KEY_FD'
 STOP_ENV = 'BUREAU_TEST_WRAPPER_STOP'
 LAUNCH_RETENTION_SECONDS = 7 * 86400
 WAITING_CLOCKS = {}
+STOP_HANDOFF = None
 LAUNCH_KINDS = ('qa.initial', 'qa.whole-suite-retry', 'qa.final', 'qa.assertion-rerun',
                 'review.build', 'review.build-fallback', 'provider.outside-gate',
                 'implement.completion-test', 'app.test', 'changed-tests.head',
@@ -226,11 +227,23 @@ def signature(key, record):
 
 @lru_cache(None)
 def read_clock_key(descriptor=None):
-    """Consume a coordinator-only pipe before starting any project process."""
+    """Consume the key and optional stop capability before any project spawn."""
+    global STOP_HANDOFF
     if descriptor is None:
         descriptor = os.environ.pop(KEY_FD_ENV, None)
     if descriptor is not None:
-        with os.fdopen(int(descriptor)) as source: return source.read(128).strip()
+        with os.fdopen(int(descriptor)) as source: lines = source.read(512).splitlines()
+        key = lines[0] if lines else ''
+        if len(lines) >= 3 and lines[1] and lines[2]:
+            nonce, fd = lines[1], int(lines[2])
+            if len(nonce) != 64 or any(c not in '0123456789abcdef' for c in nonce):
+                raise ValueError('invalid stop report nonce')
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 0:
+                raise ValueError('stop report must be an unlinked regular file')
+            os.set_inheritable(fd, False)
+            STOP_HANDOFF = (key, nonce, fd)
+        return key
     return os.environ.get(KEY_ENV, '')
 
 
@@ -766,14 +779,47 @@ def load_context(path, repo, expected_digest, clock_key):
             or any(within(target, root) for root in roots)
             or not target.is_file() or not os.access(target, os.X_OK)):
         raise ValueError('frozen wrapper executable is no longer valid')
+    if executable_digest(target) != record['executable_digest']:
+        raise ValueError('frozen wrapper executable content changed')
     return Routing(policy, BudgetClock(*record['owner'], directory=path.parent / 'clock',
                                       origin=record['origin'], key=clock_key), Path(record['root']), path,
                    record.get('hold_run_id', record['owner'][0]), expected_digest, clock_key)
 
 
-def write_stop_marker(code, reason, path=None):
-    path = path or os.environ.get(STOP_ENV)
-    if path: publish(Path(path), dict(code=code, reason=reason), replace=True)
+def executable_digest(path):
+    value = hashlib.sha256()
+    with Path(path).open('rb') as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b''): value.update(chunk)
+    return value.hexdigest()
+
+
+def write_stop_marker(code, reason):
+    """Only the trusted coordinator holds the unlinked report descriptor."""
+    if STOP_HANDOFF is None: return
+    key, nonce, fd = STOP_HANDOFF
+    try:
+        record = dict(version=1, nonce=nonce, code=status(code), reason=str(reason)[:2048])
+        record['mac'] = signature(key, record)
+        data = json.dumps(record, sort_keys=True).encode()
+        if os.pwrite(fd, data, 0) != len(data): raise OSError('short stop report write')
+        os.ftruncate(fd, len(data))
+    except (OSError, ValueError, TypeError):
+        # Keep the established stop code, including timeout and cancellation.
+        print('Test wrapper: stop report write failed (' + str(status(code)) + ')', file=sys.stderr)
+
+
+def stopped(*, code=False):
+    if STOP_HANDOFF is None: return False
+    key, nonce, fd = STOP_HANDOFF
+    try:
+        record = json.loads(os.pread(fd, 16384, 0))
+        mac = record.pop('mac')
+        valid = (record.get('version') == 1 and record.get('nonce') == nonce
+                and type(record.get('code')) is int and record['code'] in (24, 25, 124, 130)
+                and isinstance(record.get('reason'), str)
+                and isinstance(mac, str) and hmac.compare_digest(mac, signature(key, record)))
+        return record['code'] if valid and code else valid
+    except (OSError, ValueError, TypeError, KeyError, AttributeError): return False
 
 
 def sweep_launches(root, now=None):
@@ -867,7 +913,8 @@ def routing(repo, *, trusted_base=None, inherit=True, cleanup=True):
     clock_key = os.urandom(32).hex()
     record = dict(policy=asdict(policy), owner=owner, origin=time.monotonic(), root=str(root),
                   tested_checkouts=[str(checkout)], clock_key_digest=digest(clock_key),
-                  hold_run_id=os.environ.get('BUREAU_RUN_ID') or '')
+                  hold_run_id=os.environ.get('BUREAU_RUN_ID') or '',
+                  executable_digest=executable_digest(policy.executable))
     publish(context, record)
     route = load_context(context, repo, digest(record), clock_key)
     if cleanup: atexit.register(cleanup_owned_context, context, repo)
@@ -877,21 +924,25 @@ def routing(repo, *, trusted_base=None, inherit=True, cleanup=True):
 def coordinator_cli(arguments):
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('freeze', 'clock', 'run', 'cleanup'))
+    parser.add_argument('action', choices=('freeze', 'clock', 'run', 'cleanup', 'stopped'))
     parser.add_argument('--repo', default=os.getcwd())
     parser.add_argument('--timeout', type=float)
     parser.add_argument('--context')
     parser.add_argument('--context-digest')
     parser.add_argument('--clock-key-fd', type=int)
-    parser.add_argument('--stop-marker')
     boundary = arguments.index('--') if '--' in arguments else len(arguments)
     args = parser.parse_args(arguments[:boundary])
     command = arguments[boundary + 1:]
     try:
+        key = read_clock_key(args.clock_key_fd) if args.action != 'freeze' else ''
+        if args.action == 'stopped':
+            code = stopped(code=True)
+            if code: print(code)
+            return 0 if code else 1
         if args.action == 'cleanup':
             if args.context: cleanup_context(args.context, args.repo)
             return 0
-        route = (load_context(args.context, args.repo, args.context_digest, read_clock_key(args.clock_key_fd))
+        route = (load_context(args.context, args.repo, args.context_digest, key)
                  if args.context else routing(args.repo, cleanup=args.action != 'freeze'))
         if args.action == 'freeze':
             if route: print(str(route.context) + '\t' + route.context_digest + '\t' + route.clock_key)
@@ -904,17 +955,17 @@ def coordinator_cli(arguments):
         # Shell callers already applied their existing environment reduction.
         result = route.stream(command, repo=args.repo, timeout=args.timeout, environ=os.environ)
         if result.kind != 'child-result':
-            write_stop_marker(status(result.code), result.reason, args.stop_marker)
+            write_stop_marker(status(result.code), result.reason)
             print('Test wrapper: ' + result.reason, file=sys.stderr)
         return status(result.code)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, module('provider').UntrustedEnvError) as exc:
-        if args.action == 'run': write_stop_marker(24, str(exc), args.stop_marker)
+        if args.action == 'run': write_stop_marker(24, str(exc))
         print('Test wrapper: ' + str(exc), file=sys.stderr)
         return 24
 
 
 if __name__ == '__main__':
-    if sys.argv[1:2] in (['freeze'], ['clock'], ['run'], ['cleanup']):
+    if sys.argv[1:2] in (['freeze'], ['clock'], ['run'], ['cleanup'], ['stopped']):
         sys.exit(coordinator_cli(sys.argv[1:]))
     if sys.argv[1:] in (['--help'], ['-h']):
         print('usage: bureau-test-wrapper.py --envelope DIRECTORY -- COMMAND [ARG ...]')

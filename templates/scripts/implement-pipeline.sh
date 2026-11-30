@@ -370,20 +370,20 @@ try:
             wrapper = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = wrapper
             spec.loader.exec_module(wrapper)
-            route = wrapper.load_context(sys.argv[6], Path.cwd(), sys.argv[7], wrapper.read_clock_key(int(sys.argv[9])))
+            route = wrapper.load_context(sys.argv[6], Path.cwd(), sys.argv[7], wrapper.read_clock_key(int(sys.argv[8])))
             result = route.stream(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd],
                                   repo=Path.cwd(), timeout=limit, environ=os.environ,
                                   cancel_check=lambda: Path(status_file + ".cancel").exists())
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
             print("Test wrapper: " + str(exc), file=sys.stderr)
             outcome = 24
-            Path(sys.argv[8]).write_text(str(outcome))
+            wrapper.write_stop_marker(outcome, str(exc))
             sys.exit(outcome)
         outcome = wrapper.status(result.code)
         if result.kind != "child-result":
             print("Test wrapper: " + result.reason, file=sys.stderr)
             Path(status_file).write_text(result.reason)
-            wrapper.write_stop_marker(outcome, result.reason, sys.argv[8])
+            wrapper.write_stop_marker(outcome, result.reason)
         if result.kind == "cleanup-uncertain": hold.uncertain = True
         sys.exit(outcome)
     child = subprocess.Popen(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd], stdin=subprocess.DEVNULL, start_new_session=True)
@@ -515,7 +515,7 @@ _post_implement_changed_dirty() {
   done < <(_post_implement_hash_paths "${blamed[@]}")
 }
 run_post_implement_command() {
-  local cmd limit before before_status after_status new_dirty changed_dirty dirty_snapshot rc log status_file why reason hook_commits common wrapper_stop
+  local cmd limit before before_status after_status new_dirty changed_dirty dirty_snapshot rc log status_file why reason hook_commits common
   local routing_args=("${BUREAU_TEST_WRAPPER_CONTEXT:-}")
   if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
     routing_args+=("$BUREAU_TEST_WRAPPER_DIGEST")
@@ -549,8 +549,15 @@ command: ${cmd}"
   _post_implement_dirty_snapshot "$dirty_snapshot"
   log=$(mktemp "${TMPDIR:-/tmp}/bureau-post-implement.XXXXXX")
   status_file="$log.why"
-  wrapper_stop="$log.wrapper-stop"
-  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then routing_args+=("$wrapper_stop" 9); fi
+  if ! bureau_wrapper_begin; then
+    POST_IMPLEMENT_FAILED=1
+    POST_IMPLEMENT_EXIT_CODE=24
+    POST_IMPLEMENT_REPORT="repo.post_implement_command was not run: wrapper stop report setup failed.
+command: ${cmd}"
+    rm -f "$dirty_snapshot" "$log"
+    return 0
+  fi
+  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then routing_args+=(9); fi
   common=$(git rev-parse --git-common-dir)
   echo "  Running repo.post_implement_command (limit ${limit}s): $cmd"
   # The durable record precedes the fork, environment setup and Python startup.
@@ -594,8 +601,7 @@ command: ${cmd}"
   rm -f "$POST_IMPLEMENT_CANCEL_FILE"
   POST_IMPLEMENT_CANCEL_FILE=""
   _implement_process_checkpoint "$rc"
-  if [ -s "$wrapper_stop" ]; then POST_IMPLEMENT_EXIT_CODE="$rc"; fi
-  rm -f "$wrapper_stop"
+  if bureau_wrapper_stopped; then POST_IMPLEMENT_EXIT_CODE="$rc"; fi
   why=$(cat "$status_file" 2>/dev/null || true)
   rm -f "$status_file"
   tail -20 "$log" | sed 's/^/    /'
@@ -1142,10 +1148,11 @@ Do NOT emit COMPLETE without commits to back it — the bash post-check (and the
 
   printf '%s' "$IMPL_SYSTEM" > "$IMPLEMENT_GATE_TMP/system.txt"
   set +e
-  RESULT=$(BUREAU_STAGE_TIMEOUT="$TOTAL_TIMEOUT" "${CLAUDE[@]}" --append-system-prompt-file "$IMPLEMENT_GATE_TMP/system.txt" "/goal $GOAL_CONDITION")
+  BUREAU_STAGE_TIMEOUT="$TOTAL_TIMEOUT" bureau_wrapper_capture RESULT "${CLAUDE[@]}" --append-system-prompt-file "$IMPLEMENT_GATE_TMP/system.txt" "/goal $GOAL_CONDITION"
   CLAUDE_EXIT=$?
   set -e
   _implement_process_checkpoint "$CLAUDE_EXIT"
+  if bureau_wrapper_stopped; then exit "$CLAUDE_EXIT"; fi
   [ "$CLAUDE_EXIT" != 130 ] || exit 130
   bureau_ticket_checkpoint "$ISSUE" latched
   [ "$CLAUDE_EXIT" = 0 ] || exit "$CLAUDE_EXIT"
@@ -1340,10 +1347,11 @@ At the end of your work, emit a single fenced json block so the shell can summar
   : > "$IMPLEMENT_GATE_CONTEXT"
   printf '%s' "$PROMPT" > "$IMPLEMENT_GATE_TMP/prompt.txt"
   set +e
-  RESULT=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" "${CLAUDE[@]}" --schema "$SCRIPT_REPO/scripts/bureau-implement.schema.json" --gate-context "$IMPLEMENT_GATE_CONTEXT" --prompt-file "$IMPLEMENT_GATE_TMP/prompt.txt")
+  BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" bureau_wrapper_capture RESULT "${CLAUDE[@]}" --schema "$SCRIPT_REPO/scripts/bureau-implement.schema.json" --gate-context "$IMPLEMENT_GATE_CONTEXT" --prompt-file "$IMPLEMENT_GATE_TMP/prompt.txt"
   CLAUDE_EXIT=$?
   set -e
   _implement_process_checkpoint "$CLAUDE_EXIT"
+  if bureau_wrapper_stopped; then exit "$CLAUDE_EXIT"; fi
   if [ "$CLAUDE_EXIT" = 130 ]; then
     push_if_ahead "provider exit 130"
     exit 130
@@ -1400,7 +1408,7 @@ At the end of your work, emit a single fenced json block so the shell can summar
 
   if [ "$CLAUDE_EXIT" = 0 ] && codex_gate_outside_enabled implement; then
     OUTSIDE_RC=0
-    OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT") || OUTSIDE_RC=$?
+    BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" bureau_wrapper_capture OUTSIDE_GATE codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT" || OUTSIDE_RC=$?
     if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
     case "$OUTSIDE_RC" in
       25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
@@ -1691,7 +1699,7 @@ fi
 if [ "$SANDBOX_GATE_PENDING" = 1 ] && [ "$STATUS" = "COMPLETE" ]; then
   echo "  running repo.test_command outside the Codex sandbox (verified gate-only blockers)"
   OUTSIDE_RC=0
-  OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_run implement "$IMPLEMENT_GATE_PLAN") || OUTSIDE_RC=$?
+  BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" bureau_wrapper_capture OUTSIDE_GATE codex_gate_run implement "$IMPLEMENT_GATE_PLAN" || OUTSIDE_RC=$?
   if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
   case "$OUTSIDE_RC" in
     25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
@@ -1718,7 +1726,7 @@ if [ "$STATUS" = "COMPLETE" ] && [ "$SANDBOX_GATE_PENDING" != 1 ] && [ "$(resolv
     # Authenticate the pre-hook pass; reuse its gate only at an unchanged HEAD.
     # Hook commits get a new reservation and execution over the final state.
     OUTSIDE_RC=0
-    OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT" "$HEAD_BEFORE_HOOK") || OUTSIDE_RC=$?
+    BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" bureau_wrapper_capture OUTSIDE_GATE codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT" "$HEAD_BEFORE_HOOK" || OUTSIDE_RC=$?
     if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
     case "$OUTSIDE_RC" in
       25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;

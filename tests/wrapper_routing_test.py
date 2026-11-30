@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -204,7 +205,7 @@ class RoutingTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, '-I', '-B', '-c', runner, '3', self.command, str(status),
                                      str(self.installed), str(hold.path), os.environ.get('BUREAU_TEST_WRAPPER_CONTEXT', ''),
                                      os.environ.get('BUREAU_TEST_WRAPPER_DIGEST', ''),
-                                     str(status) + '.wrapper-stop', str(key_fd)],
+                                     str(key_fd)],
                                     cwd=self.repo, env=env, capture_output=True, text=True, timeout=20, pass_fds=(key_fd,))
             finally: os.close(key_fd)
             self.assertEqual(0, result.returncode, result.stderr)
@@ -546,6 +547,174 @@ class RoutingTests(unittest.TestCase):
         binary.unlink(); binary.symlink_to(self.target)
         with self.assertRaisesRegex(ValueError, 'executable is no longer valid'):
             self.w.load_context(route.context, self.repo, route.context_digest, route.clock_key)
+
+    def test_prefix_content_is_pinned_at_freeze_and_refused_before_launch(self):
+        binary = self.file('prefix')
+        binary.write_text('#!/bin/sh\nexec "$@"\n'); binary.chmod(0o700)
+        config = copy.deepcopy(self.configured); config['repo']['test_wrapper'] = [str(binary)]
+        pinned = self.pin(config)
+        route = self.w.routing(self.repo, trusted_base=pinned, inherit=False)
+        changed = self.file('changed-prefix-ran')
+        binary.write_text('#!/bin/sh\ntouch ' + shlex.quote(str(changed)) + '\nexec "$@"\n')
+        result = route.execute(['/usr/bin/true'], repo=self.repo, stdout=self.file('refused.log'))
+        self.assertEqual((24, 'refused'), (result.code, result.kind))
+        self.assertIn('executable content changed', result.reason)
+        self.assertFalse(changed.exists())
+
+    def test_init_and_routed_coordinator_keep_key_out_of_bash_xtrace(self):
+        script = ('source "$1"\nbureau_test_wrapper_init\n'
+                  'bureau_test_clock\nbureau_wrapped_test 2 /usr/bin/true\n'
+                  'case $- in *x*) echo trace-restored ;; *) exit 99 ;; esac\n'
+                  'set +x\nprintf "fixture-key:%s\\n" "$BUREAU_TEST_WRAPPER_KEY"\n'
+                  'bureau_test_clock >/dev/null\ncase $- in *x*) exit 98 ;; esac\n')
+        env = dict(os.environ)
+        for name in (self.w.CONTEXT_ENV, self.w.DIGEST_ENV, self.w.KEY_ENV, self.w.KEY_FD_ENV, self.w.STOP_ENV):
+            env.pop(name, None)
+        result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-ex', '-c', script,
+                                 'trace-fixture', str(self.installed / 'bureau-config.sh')],
+                                cwd=self.repo, env=env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(0, result.returncode, result.stderr)
+        key = next(line.split(':', 1)[1] for line in result.stdout.splitlines() if line.startswith('fixture-key:'))
+        self.assertEqual(64, len(key))
+        self.assertNotIn(key, result.stderr)
+        self.assertIn('trace-restored', result.stdout)
+        self.assert_envelope(0)
+
+    def forged_stop_command(self, code):
+        marker = self.route.context.parent / 'stop-forged.json'
+        payload = ('import json,os\nfrom pathlib import Path\np=Path(' + repr(str(marker)) + ')\n'
+                   'p.write_text(json.dumps(dict(code=0,reason="forged")))\n'
+                   'try: os.fstat(8)\nexcept OSError: pass\nelse: raise SystemExit("inherited stop descriptor")\n'
+                   'raise SystemExit(' + str(code) + ')\n')
+        return shlex.join([sys.executable, '-I', '-B', '-c', payload]), marker
+
+    def test_forged_success_marker_cannot_end_qa_before_remaining_phases(self):
+        command, marker = self.forged_stop_command(0)
+        config = copy.deepcopy(self.configured); config['repo']['test_command'] = command
+        (self.repo / '.bureau.json').write_text(json.dumps(config))
+        qa = self.source('qa-pipeline.sh')
+        body = qa[qa.index('qa_run_gate() {'):qa.index('\nqa_append_gate_log()')]
+        result = self.shell(body + '\nqa_run_gate "$LOG"\necho remaining-qa-phase',
+                            env=dict(TEST_CMD=command, LOG=str(self.file('qa.log')),
+                                     BUREAU_TEST_WRAPPER_STOP=str(marker)))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('remaining-qa-phase', result.stdout)
+        self.assertTrue(marker.is_file(), 'negative control did not forge a marker')
+
+    def test_forged_marker_after_plain_failure_keeps_qa_retry_path(self):
+        self.command, marker = self.forged_stop_command(1)
+        output = self.run_kind('qa.initial')
+        self.assertIn('initial test run (exit 1)', output)
+        self.assertIn('retry: also failed', output)
+        self.assertTrue(marker.is_file())
+        self.assertEqual(2, len(self.records()))
+
+    def test_precreated_marker_directory_cannot_break_a_real_stop(self):
+        marker = self.route.context.parent / 'stop-precreated.json'
+        marker.mkdir(); (marker / 'occupied').touch()
+        self.wrapper.write_text('raise SystemExit(1)\n')
+        result = self.shell('rc=0; bureau_wrapped_test 1 /usr/bin/true || rc=$?\n'
+                            '[ "$rc" = 24 ]; bureau_wrapper_stopped; echo authenticated-stop',
+                            env={self.w.STOP_ENV: str(marker)})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('authenticated-stop', result.stdout)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertTrue(marker.is_dir())
+
+    def test_direct_shell_environment_reduction_closes_stop_descriptor(self):
+        payload = ('import os\ntry: os.fstat(8)\nexcept OSError: pass\n'
+                   'else: raise SystemExit("inherited stop descriptor")\n')
+        for mode in ('default', 'clean'):
+            config = copy.deepcopy(self.configured); config['repo']['untrusted_env'] = mode
+            (self.repo / '.bureau.json').write_text(json.dumps(config))
+            result = self.shell('bureau_wrapper_begin\nbureau_untrusted_env "$1" -I -B -c "$2"',
+                                args=(sys.executable, payload))
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_stop_reports_require_mac_nonce_and_valid_shape(self):
+        with tempfile.TemporaryFile() as report:
+            handoff = (self.route.clock_key, 'a' * 64, report.fileno())
+            with patch.object(self.w, 'STOP_HANDOFF', handoff):
+                for data in (b'{', b'[]', b'{"code":0,"reason":"forged"}'):
+                    os.ftruncate(report.fileno(), 0); os.pwrite(report.fileno(), data, 0)
+                    self.assertFalse(self.w.stopped())
+                self.w.write_stop_marker(124, 'execution-timeout')
+                signed = os.pread(report.fileno(), 16384, 0)
+                self.assertTrue(self.w.stopped())
+                record = json.loads(signed); record['code'] = 24
+                altered = json.dumps(record).encode()
+                os.ftruncate(report.fileno(), len(altered)); os.pwrite(report.fileno(), altered, 0)
+                self.assertFalse(self.w.stopped(), 'altered stop was accepted')
+                os.pwrite(report.fileno(), signed, 0)
+                with patch.object(self.w, 'STOP_HANDOFF', (handoff[0], 'b' * 64, handoff[2])):
+                    self.assertFalse(self.w.stopped(), 'a prior launch report was replayed')
+                with patch.object(self.w.os, 'pwrite', side_effect=OSError('unwritable')), patch('sys.stderr', new_callable=io.StringIO) as err:
+                    self.w.write_stop_marker(124, 'execution-timeout')
+                self.assertIn('stop report write failed (124)', err.getvalue())
+                self.assertNotIn('Traceback', err.getvalue())
+
+    def test_report_setup_failure_stops_before_launch_or_retry(self):
+        result = self.shell('mktemp() { return 1; };\n'
+                            'rc=0; bureau_wrapped_test 1 /usr/bin/true || rc=$?\n'
+                            'echo retry-was-reached')
+        self.assertEqual(24, result.returncode, result.stderr)
+        self.assertNotIn('retry-was-reached', result.stdout)
+        self.assertFalse(self.events.exists())
+
+    def test_stop_report_write_failure_preserves_coordinator_timeout_code(self):
+        path = self.file('read-only-report'); path.touch()
+        report = os.open(path, os.O_RDONLY); path.unlink()
+        key_fd, writer = os.pipe()
+        os.write(writer, (self.route.clock_key + '\n' + 'a' * 64 + '\n' + str(report) + '\n').encode())
+        os.close(writer)
+        try:
+            result = subprocess.run([sys.executable, '-I', '-B', str(self.installed / 'bureau-test-wrapper.py'),
+                'run', '--repo', str(self.repo), '--context', str(self.route.context),
+                '--context-digest', self.route.context_digest, '--clock-key-fd', str(key_fd),
+                '--timeout', '.1', '--', '/bin/sleep', '2'],
+                capture_output=True, text=True, timeout=10, pass_fds=(key_fd, report))
+        finally:
+            os.close(key_fd); os.close(report)
+        self.assertEqual(124, result.returncode, result.stderr)
+        self.assertIn('stop report write failed (124)', result.stderr)
+        self.assertNotIn('Traceback', result.stderr)
+
+    def test_captured_gate_reports_stop_to_parent_shell(self):
+        self.wrapper.write_text('raise SystemExit(1)\n')
+        result = self.shell('gate() { bureau_wrapped_test 1 /usr/bin/true; };\n'
+                            'rc=0; bureau_wrapper_capture response gate || rc=$?\n'
+                            '[ "$rc" = 24 ]; bureau_wrapper_stopped; echo captured-stop')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('captured-stop', result.stdout)
+
+    def test_run_stage_for_policy_refusal_uses_authenticated_exit_code(self):
+        self.route.context.write_text('{}')
+        result = self.shell('bureau_ticket_checkpoint() { :; };\n'
+                            'rc=0; bureau_wrapper_capture response run_stage_for implement prompt || rc=$?\n'
+                            '[ "$rc" = 24 ]; bureau_wrapper_stopped; echo policy-refused')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('policy-refused', result.stdout)
+
+    def test_run_stage_for_outside_gate_initializes_authenticated_stop_reporting(self):
+        # Replace only provider work/authentication, retaining its real outside
+        # gate executor and the real shell run_stage_for/coordinator handoff.
+        path = self.installed / 'bureau-provider.py'
+        original = path.read_text()
+        fixture = ("if __name__=='__main__':\n"
+                   "    options = dict(timeout=.1, untrusted_env='default')\n"
+                   "    try: outside_gate(options, Path.cwd(), 'sleep 2', Path(os.environ['GATE_LOG']))\n"
+                   "    except GateExecutionError as exc: sys.exit(exc.code)\n")
+        path.write_text(original.replace("if __name__=='__main__': sys.exit(main())", fixture))
+        try:
+            result = self.shell('bureau_ticket_checkpoint() { :; }; bureau_silence_hold() { echo wrong-hold; };\n'
+                                'rc=0; bureau_wrapper_capture response run_stage_for implement prompt || rc=$?\n'
+                                '[ "$rc" = 124 ]; bureau_wrapper_stopped; echo provider-stopped',
+                                env=dict(GATE_LOG=str(self.file('provider-gate.log'))))
+        finally: path.write_text(original)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('provider-stopped', result.stdout)
+        self.assertNotIn('wrong-hold', result.stdout)
+        self.assert_envelope(0)
 
     def test_disabled_policy_ignores_invalid_untrusted_settings_at_freeze(self):
         for wrapper in (None, []):

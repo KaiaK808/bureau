@@ -412,10 +412,10 @@ if [ "$(resolve_runner_for_stage qa)" = codex ] \
    && QA_GATE_PLAN=$(codex_gate_plan qa "$QA_RESULT" "$QA_GATE_CONTEXT") \
    && [ "$(printf '%s' "$QA_GATE_PLAN" | jq -r '.eligible')" = true ]; then
   OUTSIDE_RC=0
-  OUTSIDE_GATE=$(codex_gate_run qa "$QA_GATE_PLAN") || OUTSIDE_RC=$?
+  bureau_wrapper_capture OUTSIDE_GATE codex_gate_run qa "$QA_GATE_PLAN" || OUTSIDE_RC=$?
   QA_OUTSIDE_MODE=reconcile
 elif codex_gate_outside_enabled qa && [ "$QA_PROVIDER_RAN" = true ]; then
-  OUTSIDE_GATE=$(codex_gate_check qa "$QA_RESULT" "$QA_GATE_CONTEXT") || OUTSIDE_RC=$?
+  bureau_wrapper_capture OUTSIDE_GATE codex_gate_check qa "$QA_RESULT" "$QA_GATE_CONTEXT" || OUTSIDE_RC=$?
   QA_OUTSIDE_MODE=delegated
 fi
 if [ -n "$QA_OUTSIDE_MODE" ]; then

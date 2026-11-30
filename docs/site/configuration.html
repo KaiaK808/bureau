@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="87968167b80c0084c58d09f266811630bde29b093b84d49cf10b550c95c0e8e3">
+<meta name="bureau-source-sha256" content="4eae8d385cfa2ba0a4c3671c0177080d68ff8e822e7ac22ce99b42ca7b4c7d27">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2514,17 +2514,22 @@ and outside tested checkouts. The trusted shell retains the frozen
 context digest in memory and passes it to each wrapper coordinator;
 Python coordinators inherit the same trusted digest. A changed context
 is refused with 24 before launch, and every load revalidates executable
-resolution and permissions. The clock signing key stays in coordinator
-memory and travels to shell-launched coordinators through a consumed
-pipe, outside project argv and environments. These checks protect policy
-selection and queue accounting from writable coordination files; they do
-not contain arbitrary same-user code or prevent process inspection and
-interference. Doctor reports source, enabled state, executable
-resolution and routing status with the literal prefix for every launch
-kind without invoking the wrapper or acquiring a slot. Its
-<code>--wrapper-config</code> explicitly selects an external policy for
-diagnostics; <code>--wrapper-base</code> accepts a pinned trusted commit
-for checkout-owned policy. Without that argument, doctor uses the local
+resolution, permissions and the SHA-256 digest of its frozen content. A
+changed prefix executable is refused with 24 before launch. The clock
+signing key stays in coordinator memory and travels to shell-launched
+coordinators through a consumed one-use descriptor carrying a
+here-string, outside project argv and environments. On system Bash this
+is an unlinked temporary file; other Bash versions may use a pipe.
+Xtrace is disabled during key parsing, tests and handoff, then restored
+to the caller's state. These checks protect policy selection and queue
+accounting from writable coordination files; they do not contain
+arbitrary same-user code or prevent process inspection and interference.
+Doctor reports source, enabled state, executable resolution and routing
+status with the literal prefix for every launch kind without invoking
+the wrapper or acquiring a slot. Its <code>--wrapper-config</code>
+explicitly selects an external policy for diagnostics;
+<code>--wrapper-base</code> accepts a pinned trusted commit for
+checkout-owned policy. Without that argument, doctor uses the local
 <code>origin/main</code> commit when needed and reports unavailable
 trust if it cannot resolve one; it never trusts HEAD as a fallback. Only
 unavailable authoritative configuration with no visible wrapper key
@@ -2579,8 +2584,19 @@ The start watchdog is the only queue bound: expiry exits 124 with
 cancellation exits 130, and uncertain teardown exits 25 with the durable
 process hold, preserving an already determined 124 or 130. Coordinators
 report these stops out of band to the calling shell, before failure,
-retry or rework decisions. A project command returning 24, 25, 124 or
-130 remains a project result and follows the same failure handling as
+retry or rework decisions, including provider outside gates launched by
+<code>run_stage_for</code>. The shell allocates a fresh unlinked report
+file and launch nonce before each routed gate, hook or provider call.
+The existing one-use descriptor hands the nonce and report capability to
+the coordinator with the signing key. Stop reports authenticate their
+code, reason and nonce with that key; every shell reader verifies them,
+ignoring malformed, unauthenticated or replayed reports. Project
+children inherit neither the report descriptor nor the key handoff, so
+they cannot create, alter or suppress the report through a marker
+pathname. A pre-created marker file or directory has no effect. A report
+write failure emits a wrapper diagnostic and preserves the established
+stop code without a traceback. A project command returning 24, 25, 124
+or 130 remains a project result and follows the same failure handling as
 without routing. Wrapper stops do not become observational gate
 exit-code records. A post-implement wrapper stop follows the existing
 failed-hook halt and commit-preservation path with its stop code
