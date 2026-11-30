@@ -51,6 +51,7 @@ def test_routing(options, repo, trusted_base=None):
     if '_test_routing' not in options:
         try: options['_test_routing'] = test_wrapper().routing(repo, trusted_base=trusted_base)
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            test_wrapper().write_stop_marker(24, str(exc))
             raise UntrustedEnvError('test wrapper policy unavailable: ' + str(exc)) from exc
     return options['_test_routing']
 
@@ -184,7 +185,8 @@ UNTRUSTED_STARTUP = ('BASH_ENV', 'ENV')
 # Where the operator's .env and .bureau.json are: no secret, but the absolute
 # path to the file that holds them. Bureau's own scripts read both; nothing the
 # branch controls needs them (until v3.3.0 the default mode passed them on).
-UNTRUSTED_PATHS = ('BUREAU_ENV_FILE', 'BUREAU_CONFIG', 'BUREAU_TEST_WRAPPER_CONTEXT')
+UNTRUSTED_PATHS = ('BUREAU_ENV_FILE', 'BUREAU_CONFIG', 'BUREAU_TEST_WRAPPER_CONTEXT',
+                   'BUREAU_TEST_WRAPPER_DIGEST', 'BUREAU_TEST_WRAPPER_KEY', 'BUREAU_TEST_WRAPPER_KEY_FD', 'BUREAU_TEST_WRAPPER_STOP')
 # A headless child must not claim the operator's terminal-multiplexer pane.
 UNTRUSTED_HOST_PREFIXES = ('HERDR_',)
 # A secret this long counts wherever it appears inside another value; a shorter
@@ -1194,6 +1196,7 @@ def outside_gate(options, repo, command, log):
                                on_cancel=options.get('_gate_on_cancel'))
         if result.code == 130: options['_gate_cancelled'] = True
         if result.kind != 'child-result':
+            test_wrapper().write_stop_marker(result.code, result.reason)
             note('Test wrapper: ' + result.reason)
             failure = GateExecutionError(ValueError(result.reason),
                                          (result.code, 'timeout' if result.code == 124 else 'kill' if result.code == 130 else result.reason),

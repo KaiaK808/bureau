@@ -9,6 +9,10 @@ not evidence-v1 receipts, and are not an isolation boundary against the same UID
 from __future__ import annotations
 
 import hashlib
+import atexit
+import hmac
+import ctypes
+import fcntl
 import importlib.util
 import json
 import math
@@ -32,6 +36,12 @@ ENVELOPE_SOURCE = Path(__file__).read_bytes()
 INTERPRETER = str(Path(sys.executable).resolve())
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 CONTEXT_ENV = 'BUREAU_TEST_WRAPPER_CONTEXT'
+DIGEST_ENV = 'BUREAU_TEST_WRAPPER_DIGEST'
+KEY_ENV = 'BUREAU_TEST_WRAPPER_KEY'
+KEY_FD_ENV = 'BUREAU_TEST_WRAPPER_KEY_FD'
+STOP_ENV = 'BUREAU_TEST_WRAPPER_STOP'
+LAUNCH_RETENTION_SECONDS = 7 * 86400
+WAITING_CLOCKS = {}
 LAUNCH_KINDS = ('qa.initial', 'qa.whole-suite-retry', 'qa.final', 'qa.assertion-rerun',
                 'review.build', 'review.build-fallback', 'provider.outside-gate',
                 'implement.completion-test', 'app.test', 'changed-tests.head',
@@ -180,8 +190,8 @@ def resolve_policy(repo, *, primary_config, trusted_base=None, operator_config=N
         executable = str(target)
         argv = (executable, *argv[1:])
     provider = module('provider')
-    mode = provider.untrusted_env_mode(config)
-    credentials = provider.untrusted_git_credentials_mode(config)
+    mode = provider.untrusted_env_mode(config) if argv else 'default'
+    credentials = provider.untrusted_git_credentials_mode(config) if argv else 'off'
     return Policy(argv, timeout, source, executable,
                   digest([argv, timeout, source, config]), mode, credentials)
 
@@ -209,15 +219,52 @@ def diagnose_policy(repo, *, primary_config, trusted_base=None, operator_config=
     return report
 
 
+def signature(key, record):
+    return hmac.new(bytes.fromhex(key), json.dumps(record, sort_keys=True, separators=(',', ':')).encode(),
+                    hashlib.sha256).hexdigest()
+
+
+@lru_cache(None)
+def read_clock_key(descriptor=None):
+    """Consume a coordinator-only pipe before starting any project process."""
+    if descriptor is None:
+        descriptor = os.environ.pop(KEY_FD_ENV, None)
+    if descriptor is not None:
+        with os.fdopen(int(descriptor)) as source: return source.read(128).strip()
+    return os.environ.get(KEY_ENV, '')
+
+
+def lock_offset(execution_id):
+    # A launch-specific byte prevents a replay from borrowing a later launch's
+    # lock in the same long-lived coordinator, even after an inode is recycled.
+    return int(execution_id[-15:], 16)
+
+
+def lock_owner(handle, execution_id):
+    """Ask the kernel who owns the waiting lock, never trust a recorded PID alone."""
+    class Flock(ctypes.Structure):
+        _fields_ = ([('start', ctypes.c_longlong), ('length', ctypes.c_longlong),
+                     ('pid', ctypes.c_int), ('type', ctypes.c_short), ('whence', ctypes.c_short)]
+                    if sys.platform == 'darwin' else
+                    [('type', ctypes.c_short), ('whence', ctypes.c_short),
+                     ('start', ctypes.c_longlong), ('length', ctypes.c_longlong), ('pid', ctypes.c_int)])
+    query = Flock()
+    query.type, query.whence = fcntl.F_WRLCK, os.SEEK_SET
+    query.start, query.length = lock_offset(execution_id), 1
+    found = Flock.from_buffer_copy(fcntl.fcntl(handle.fileno(), fcntl.F_GETLK, bytes(query)))
+    return found.pid if found.type != fcntl.F_UNLCK else None
+
+
 class BudgetClock:
     """Monotonic elapsed minus the union of owned, validated queue intervals.
 
-    Open intervals are registered by the trusted executor before prefix spawn.
+    Open intervals are authenticated launch records with a live coordinator
+    lock on a launch-specific byte; closed signed bounds preserve history.
     Consumers share this clock for command, stage/provider and silence budgets;
     they keep their own starting charged() readings, preserving earlier work.
     Failed proof revokes its interval rather than granting retrospective credit.
     """
-    def __init__(self, run_id, attempt_id, monotonic=time.monotonic, directory=None, origin=None):
+    def __init__(self, run_id, attempt_id, monotonic=time.monotonic, directory=None, origin=None, key=None):
         if not run_id or not attempt_id:
             raise ValueError('run and stage attempt identities are required')
         self.owner = (run_id, attempt_id)
@@ -225,26 +272,72 @@ class BudgetClock:
         self.origin = monotonic() if origin is None else origin
         self.intervals = {}
         self.directory = Path(directory) if directory is not None else None
+        self.key = key
+        self.launches = {}
 
     def save_interval(self, execution_id):
-        if self.directory is not None:
-            publish(self.directory / (execution_id + '.json'),
-                    dict(owner=list(self.owner), interval=self.intervals.get(execution_id)), replace=True)
+        if execution_id in self.launches:
+            directory, handle = self.launches[execution_id]
+            info = os.fstat(handle.fileno())
+            record = dict(owner=list(self.owner), execution_id=execution_id, directory=directory.name,
+                          coordinator=os.getpid(), lock_identity=[info.st_dev, info.st_ino],
+                          interval=self.intervals.get(execution_id))
+            publish(directory / 'queue.json', dict(record=record, mac=signature(self.key, record)), replace=True)
+            interval = record['interval']
+            if interval is None or interval[1] is not None:
+                self.close_wait(execution_id)
+
+    def close_wait(self, execution_id):
+        entry = self.launches.pop(execution_id, None)
+        if entry is not None: entry[1].close()
+        WAITING_CLOCKS.pop((self.key, self.owner, execution_id), None)
+
+    def register(self, execution_id, directory):
+        if self.directory is None: return
+        handle = (directory / 'waiting.lock').open('xb')
+        os.fchmod(handle.fileno(), 0o600)
+        try: fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, lock_offset(execution_id), os.SEEK_SET)
+        except OSError:
+            handle.close()
+            raise
+        self.launches[execution_id] = (directory, handle)
+        WAITING_CLOCKS[(self.key, self.owner, execution_id)] = self
 
     def shared_intervals(self):
         if self.directory is None: return self.intervals
-        if not self.directory.is_dir(): raise ValueError('budget clock directory unavailable')
-        intervals = {}
-        for path in self.directory.glob('*.json'):
-            record = read_record(path)
-            if record is None or record.get('owner') != list(self.owner):
-                raise ValueError('foreign budget interval')
-            interval = record.get('interval')
-            if interval is None: continue
-            if (not isinstance(interval, list) or len(interval) != 2 or not finite(interval[0])
-                    or interval[1] is not None and (not finite(interval[1]) or interval[1] < interval[0])):
-                raise ValueError('invalid budget interval')
-            intervals[path.stem] = interval
+        intervals = dict(self.intervals)
+        for (key, owner, execution), clock in tuple(WAITING_CLOCKS.items()):
+            if key == self.key and owner == self.owner and execution in clock.intervals:
+                intervals[execution] = clock.intervals[execution]
+        # Only executor launch records participate. Arbitrary clock/*.json files
+        # have no authority. A MAC binds the stage, launch, PID, lock inode and exact bounds.
+        for directory in self.directory.parent.parent.glob('test-wrapper-*'):
+            try:
+                signed = read_record(directory / 'queue.json')
+                if signed is None: continue
+                record = signed['record']
+                if not hmac.compare_digest(signed['mac'], signature(self.key, record)): continue
+                execution = record['execution_id']
+                if (record['owner'] != list(self.owner) or record['directory'] != directory.name
+                        or execution in intervals): continue
+                interval = record['interval']
+                if interval is None: continue
+                if (not isinstance(interval, list) or len(interval) != 2 or not finite(interval[0])
+                        or interval[1] is not None and (not finite(interval[1]) or interval[1] < interval[0])):
+                    continue
+                if interval[1] is None:
+                    # F_GETLK returns the actual owning process, which must be
+                    # this authenticated coordinator, still waiting for start.
+                    fd = os.open(directory / 'waiting.lock', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                    with os.fdopen(fd, 'rb') as handle:
+                        info = os.fstat(handle.fileno())
+                        if (not stat.S_ISREG(info.st_mode)
+                                or [info.st_dev, info.st_ino] != record['lock_identity']): continue
+                        if lock_owner(handle, execution) != record['coordinator']: continue
+                    os.kill(record['coordinator'], 0)
+                intervals[execution] = interval
+            except (OSError, ValueError, TypeError, KeyError):
+                continue  # Untrusted files cannot grant time or disable later clocks.
         return intervals
 
     def queue(self, owner, execution_id):
@@ -464,6 +557,7 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
                provider.untrusted_env(os.environ if environ is None else environ, policy.env_mode,
                                       git_credentials=policy.git_credentials))
         env.pop(CONTEXT_ENV, None)
+        for name in (DIGEST_ENV, KEY_ENV, KEY_FD_ENV, STOP_ENV): env.pop(name, None)
         root = Path(coordination_root) if coordination_root is not None else pg.hold_root(repo, provider.process_env(['git']))
         root = root.resolve()
         checkout = Path(repo).resolve()
@@ -474,6 +568,9 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
         root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix='test-wrapper-', dir=root))
         os.chmod(directory, 0o700)
+        coordinator = dict(pid=os.getpid(), hold=None,
+                           stage=str(clock.directory.parent) if clock.directory is not None else None)
+        publish(directory / 'coordinator.json', coordinator)
         with os.fdopen(os.open(directory / 'envelope.py', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as out:
             out.write(ENVELOPE_SOURCE)
         out_path = Path(stdout).absolute()
@@ -483,6 +580,8 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
         for sig in SIGNALS:
             previous[sig] = signal.signal(sig, stop)
         hold = pg.ProcessHold(root, 'test-wrapper', repo, run_id=run_id if hold_run_id is None else hold_run_id)
+        publish(directory / 'coordinator.json', dict(coordinator, hold=str(hold.path)), replace=True)
+        clock.register(execution, directory)
         queued = clock.queue((run_id, attempt_id), execution)
         request = dict(version=1, execution_id=execution, run_id=run_id, attempt_id=attempt_id,
                        command_digest=digest(argv), policy_digest=policy.identity, queued_at=queued,
@@ -584,6 +683,10 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
                 try: hold.close(stopped=stopped)
                 except OSError:
                     result = Result(pg.uncertain_exit(result.code), 'cleanup-uncertain', result.reason, state, execution)
+            try: clock.close_wait(execution)
+            except OSError:
+                result = Result(result.code if result.code in (124, 130) else 24,
+                                'protocol-error', 'budget-lock-unavailable', state, execution)
             for sig, handler in previous.items(): signal.signal(sig, handler)
     if cancelled is not None:
         result = Result(130, 'cleanup-uncertain' if result.kind == 'cleanup-uncertain' else 'cancelled', 'cancelled', state, execution)
@@ -599,8 +702,13 @@ class Routing:
     root: Path
     context: Path
     hold_run_id: str | None = None
+    context_digest: str = ''
+    clock_key: str = ''
 
     def execute(self, command, *, repo, stdout, stderr=None, timeout=None, environ=None, **kwargs):
+        try: load_context(self.context, repo, self.context_digest, self.clock_key)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            return Result(24, 'refused', str(exc), 'QUEUED', uuid.uuid4().hex)
         return execute(self.policy, command, repo=repo, stdout=stdout, stderr=stderr,
                        timeout=timeout, clock=self.clock, run_id=self.clock.owner[0],
                        attempt_id=self.clock.owner[1], coordination_root=self.root,
@@ -635,7 +743,7 @@ class Routing:
             if result is not None and result.kind != 'cleanup-uncertain': shutil.rmtree(temporary)
 
 
-def load_context(path, repo):
+def load_context(path, repo, expected_digest, clock_key):
     path = Path(path).resolve()
     checkout = Path(repo).resolve()
     if within(path, checkout):
@@ -645,13 +753,70 @@ def load_context(path, repo):
     # Prefix arguments have no extra size limit beyond the existing policy.
     record = read_record(path, max_bytes=None)
     if record is None: raise ValueError('wrapper context unavailable')
+    if not expected_digest or not hmac.compare_digest(digest(record), expected_digest):
+        raise ValueError('frozen wrapper context digest mismatch')
+    if digest(clock_key) != record['clock_key_digest']:
+        raise ValueError('frozen wrapper clock key mismatch')
     policy = Policy(**dict(record['policy'], argv=tuple(record['policy']['argv'])))
+    argv, timeout = validate_policy(dict(repo=dict(test_wrapper=list(policy.argv),
+                                                 test_wrapper_start_timeout_seconds=policy.start_timeout)))
+    roots = tuple(Path(root).resolve() for root in record['tested_checkouts']) + (checkout,)
+    target = Path(argv[0]).resolve(strict=True)
+    if (str(target) != policy.executable or str(target) != argv[0]
+            or any(within(target, root) for root in roots)
+            or not target.is_file() or not os.access(target, os.X_OK)):
+        raise ValueError('frozen wrapper executable is no longer valid')
     return Routing(policy, BudgetClock(*record['owner'], directory=path.parent / 'clock',
-                                      origin=record['origin']), Path(record['root']), path,
-                   record.get('hold_run_id', record['owner'][0]))
+                                      origin=record['origin'], key=clock_key), Path(record['root']), path,
+                   record.get('hold_run_id', record['owner'][0]), expected_digest, clock_key)
 
 
-def routing(repo, *, trusted_base=None, inherit=True):
+def write_stop_marker(code, reason, path=None):
+    path = path or os.environ.get(STOP_ENV)
+    if path: publish(Path(path), dict(code=code, reason=reason), replace=True)
+
+
+def sweep_launches(root, now=None):
+    """Bound retained diagnostics; never delete records associated with a hold."""
+    now = time.time() if now is None else now
+    for directory in root.glob('test-wrapper-*'):
+        try:
+            if directory.is_symlink() or now - directory.stat().st_mtime <= LAUNCH_RETENTION_SECONDS: continue
+            record = read_record(directory / 'coordinator.json')
+            if record is None:
+                if module('process').process_holds(root): continue
+            elif record.get('hold') and Path(record['hold']).exists(): continue
+            shutil.rmtree(directory)
+        except (OSError, ValueError, TypeError, KeyError): continue
+
+
+def cleanup_context(path, repo):
+    # The path is the shell's original handle, even if context.json was removed
+    # or rewritten. Do not derive cleanup authority from that file's contents.
+    path = Path(path).absolute()
+    root = module('process').hold_root(repo, module('provider').process_env(['git']))
+    if (path.name != 'context.json' or not path.parent.name.startswith('wrapper-stage-')
+            or path.parent.parent != root or path.parent.is_symlink()):
+        raise ValueError('invalid wrapper cleanup directory')
+    if module('process').process_holds(root, os.environ.get('BUREAU_RUN_ID') or None, inactive_only=True): return
+    for directory in root.glob('test-wrapper-*'):
+        try:
+            record = read_record(directory / 'coordinator.json')
+            if (record and record.get('stage') == str(path.parent) and record.get('hold')
+                    and Path(record['hold']).exists()): return
+        except (OSError, ValueError, KeyError, TypeError):
+            if module('process').process_holds(root): return
+    if path.parent.exists(): shutil.rmtree(path.parent)
+
+
+def cleanup_owned_context(path, repo):
+    if not path.parent.exists(): return
+    try: cleanup_context(path, repo)
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        print('Test wrapper: stage context cleanup unavailable', file=sys.stderr)
+
+
+def routing(repo, *, trusted_base=None, inherit=True, cleanup=True):
     """Freeze once before project/provider execution; never select BUREAU_CONFIG.
 
     The inherited handle is coordinator state, stripped from project children.
@@ -659,7 +824,7 @@ def routing(repo, *, trusted_base=None, inherit=True):
     """
     repo = Path(repo).resolve()
     if inherit and os.environ.get(CONTEXT_ENV):
-        return load_context(os.environ[CONTEXT_ENV], repo)
+        return load_context(os.environ[CONTEXT_ENV], repo, os.environ.get(DIGEST_ENV, ''), read_clock_key())
     provider = module('provider')
     command = ['git', '-C', str(repo), 'rev-parse', '--show-toplevel', '--git-common-dir']
     try:
@@ -692,31 +857,44 @@ def routing(repo, *, trusted_base=None, inherit=True):
     if not policy.enabled: return None
     root = provider.pg.hold_root(repo, provider.process_env(['git'])).resolve()
     root.mkdir(parents=True, exist_ok=True)
+    sweep_launches(root)
     directory = Path(tempfile.mkdtemp(prefix='wrapper-stage-', dir=root))
     os.chmod(directory, 0o700)
     (directory / 'clock').mkdir(mode=0o700)
     owner = [os.environ.get('BUREAU_RUN_ID') or uuid.uuid4().hex,
              os.environ.get('BUREAU_STAGE_ATTEMPT_ID') or uuid.uuid4().hex]
     context = directory / 'context.json'
-    publish(context, dict(policy=asdict(policy), owner=owner, origin=time.monotonic(), root=str(root),
-                          hold_run_id=os.environ.get('BUREAU_RUN_ID') or ''))
-    return load_context(context, repo)
+    clock_key = os.urandom(32).hex()
+    record = dict(policy=asdict(policy), owner=owner, origin=time.monotonic(), root=str(root),
+                  tested_checkouts=[str(checkout)], clock_key_digest=digest(clock_key),
+                  hold_run_id=os.environ.get('BUREAU_RUN_ID') or '')
+    publish(context, record)
+    route = load_context(context, repo, digest(record), clock_key)
+    if cleanup: atexit.register(cleanup_owned_context, context, repo)
+    return route
 
 
 def coordinator_cli(arguments):
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('freeze', 'clock', 'run'))
+    parser.add_argument('action', choices=('freeze', 'clock', 'run', 'cleanup'))
     parser.add_argument('--repo', default=os.getcwd())
     parser.add_argument('--timeout', type=float)
     parser.add_argument('--context')
+    parser.add_argument('--context-digest')
+    parser.add_argument('--clock-key-fd', type=int)
+    parser.add_argument('--stop-marker')
     boundary = arguments.index('--') if '--' in arguments else len(arguments)
     args = parser.parse_args(arguments[:boundary])
     command = arguments[boundary + 1:]
     try:
-        route = load_context(args.context, args.repo) if args.context else routing(args.repo)
+        if args.action == 'cleanup':
+            if args.context: cleanup_context(args.context, args.repo)
+            return 0
+        route = (load_context(args.context, args.repo, args.context_digest, read_clock_key(args.clock_key_fd))
+                 if args.context else routing(args.repo, cleanup=args.action != 'freeze'))
         if args.action == 'freeze':
-            if route: print(route.context)
+            if route: print(str(route.context) + '\t' + route.context_digest + '\t' + route.clock_key)
             return 0
         if args.action == 'clock':
             if route: print(int(route.clock.charged()))
@@ -725,15 +903,18 @@ def coordinator_cli(arguments):
         if route is None: raise ValueError('routed run requires an enabled frozen policy')
         # Shell callers already applied their existing environment reduction.
         result = route.stream(command, repo=args.repo, timeout=args.timeout, environ=os.environ)
-        if result.kind != 'child-result': print('Test wrapper: ' + result.reason, file=sys.stderr)
+        if result.kind != 'child-result':
+            write_stop_marker(status(result.code), result.reason, args.stop_marker)
+            print('Test wrapper: ' + result.reason, file=sys.stderr)
         return status(result.code)
-    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, module('provider').UntrustedEnvError) as exc:
+        if args.action == 'run': write_stop_marker(24, str(exc), args.stop_marker)
         print('Test wrapper: ' + str(exc), file=sys.stderr)
         return 24
 
 
 if __name__ == '__main__':
-    if sys.argv[1:2] in (['freeze'], ['clock'], ['run']):
+    if sys.argv[1:2] in (['freeze'], ['clock'], ['run'], ['cleanup']):
         sys.exit(coordinator_cli(sys.argv[1:]))
     if sys.argv[1:] in (['--help'], ['-h']):
         print('usage: bureau-test-wrapper.py --envelope DIRECTORY -- COMMAND [ARG ...]')

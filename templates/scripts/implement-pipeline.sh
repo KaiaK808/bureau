@@ -253,6 +253,7 @@ push_if_ahead() {
 # Uncertain cleanup instead keeps a durable hold and stops before publication,
 # retaining a determined timeout/cancellation exit (124/130), otherwise 25.
 POST_IMPLEMENT_FAILED=0
+POST_IMPLEMENT_EXIT_CODE=14
 POST_IMPLEMENT_HEAD_REWRITTEN=0
 POST_IMPLEMENT_REPORT=""
 POST_IMPLEMENT_RUNNER_PID=""
@@ -369,18 +370,20 @@ try:
             wrapper = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = wrapper
             spec.loader.exec_module(wrapper)
-            route = wrapper.load_context(sys.argv[6], Path.cwd())
+            route = wrapper.load_context(sys.argv[6], Path.cwd(), sys.argv[7], wrapper.read_clock_key(int(sys.argv[9])))
             result = route.stream(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd],
                                   repo=Path.cwd(), timeout=limit, environ=os.environ,
                                   cancel_check=lambda: Path(status_file + ".cancel").exists())
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
             print("Test wrapper: " + str(exc), file=sys.stderr)
             outcome = 24
+            Path(sys.argv[8]).write_text(str(outcome))
             sys.exit(outcome)
         outcome = wrapper.status(result.code)
         if result.kind != "child-result":
             print("Test wrapper: " + result.reason, file=sys.stderr)
             Path(status_file).write_text(result.reason)
+            wrapper.write_stop_marker(outcome, result.reason, sys.argv[8])
         if result.kind == "cleanup-uncertain": hold.uncertain = True
         sys.exit(outcome)
     child = subprocess.Popen(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd], stdin=subprocess.DEVNULL, start_new_session=True)
@@ -512,7 +515,11 @@ _post_implement_changed_dirty() {
   done < <(_post_implement_hash_paths "${blamed[@]}")
 }
 run_post_implement_command() {
-  local cmd limit before before_status after_status new_dirty changed_dirty dirty_snapshot rc log status_file why reason hook_commits common
+  local cmd limit before before_status after_status new_dirty changed_dirty dirty_snapshot rc log status_file why reason hook_commits common wrapper_stop
+  local routing_args=("${BUREAU_TEST_WRAPPER_CONTEXT:-}")
+  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+    routing_args+=("$BUREAU_TEST_WRAPPER_DIGEST")
+  fi
   cmd=$(bureau_get '.repo.post_implement_command // empty')
   [ -n "$cmd" ] || return 0
   if [ "$STATUS" != COMPLETE ] && ! { [ "$STATUS" = PARTIAL ] && [ "$COMMITS_TOTAL" -gt 0 ]; }; then
@@ -542,6 +549,8 @@ command: ${cmd}"
   _post_implement_dirty_snapshot "$dirty_snapshot"
   log=$(mktemp "${TMPDIR:-/tmp}/bureau-post-implement.XXXXXX")
   status_file="$log.why"
+  wrapper_stop="$log.wrapper-stop"
+  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then routing_args+=("$wrapper_stop" 9); fi
   common=$(git rev-parse --git-common-dir)
   echo "  Running repo.post_implement_command (limit ${limit}s): $cmd"
   # The durable record precedes the fork, environment setup and Python startup.
@@ -571,7 +580,7 @@ command: ${cmd}"
     trap ':' HUP INT TERM
     [ ! -e "$POST_IMPLEMENT_CANCEL_FILE" ] || exit 143
     # The runner checks again after the environment wrapper finishes setup.
-    bureau_untrusted_env BUREAU_ISSUE="$ISSUE" BUREAU_BRANCH="$BRANCH" python3 -I -B -c "$_POST_IMPLEMENT_RUNNER" "$limit" "$cmd" "$status_file" "$_BUREAU_SCRIPTS_DIR" "$POST_IMPLEMENT_HOLD_FILE" "${BUREAU_TEST_WRAPPER_CONTEXT:-}"
+    bureau_wrapper_coordinator bureau_untrusted_env BUREAU_ISSUE="$ISSUE" BUREAU_BRANCH="$BRANCH" python3 -I -B -c "$_POST_IMPLEMENT_RUNNER" "$limit" "$cmd" "$status_file" "$_BUREAU_SCRIPTS_DIR" "$POST_IMPLEMENT_HOLD_FILE" "${routing_args[@]}"
   ) >"$log" 2>&1 &
   POST_IMPLEMENT_RUNNER_PID=$!
   POST_IMPLEMENT_LAUNCH_MARKER=""
@@ -585,7 +594,8 @@ command: ${cmd}"
   rm -f "$POST_IMPLEMENT_CANCEL_FILE"
   POST_IMPLEMENT_CANCEL_FILE=""
   _implement_process_checkpoint "$rc"
-  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then case "$rc" in 24|25|124|130) tail -20 "$log" >&2; exit "$rc" ;; esac; fi
+  if [ -s "$wrapper_stop" ]; then POST_IMPLEMENT_EXIT_CODE="$rc"; fi
+  rm -f "$wrapper_stop"
   why=$(cat "$status_file" 2>/dev/null || true)
   rm -f "$status_file"
   tail -20 "$log" | sed 's/^/    /'
@@ -1035,6 +1045,7 @@ _push_on_exit() {
   local rc=$?
   _stop_post_implement_runner "$rc"
   rm -rf "$IMPLEMENT_GATE_TMP"
+  bureau_test_wrapper_cleanup
   [ "$EXIT_PUSH_ARMED" = 1 ] || return "$rc"
   _implement_process_checkpoint "$rc"
   # Preserve commits already made, including on withdrawal or a signal. This
@@ -1390,7 +1401,7 @@ At the end of your work, emit a single fenced json block so the shell can summar
   if [ "$CLAUDE_EXIT" = 0 ] && codex_gate_outside_enabled implement; then
     OUTSIDE_RC=0
     OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT") || OUTSIDE_RC=$?
-    if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ] && [ "$OUTSIDE_RC" = 24 ]; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit 24; fi
+    if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
     case "$OUTSIDE_RC" in
       25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
     esac
@@ -1659,6 +1670,7 @@ ${POST_IMPLEMENT_REPORT}
 \`\`\`"
         fi
         post_comment "$ISSUE" "$PUSH_FAIL_COMMENT" || true
+        if [ "$POST_IMPLEMENT_FAILED" = 1 ] && [ "$POST_IMPLEMENT_EXIT_CODE" != 14 ]; then exit "$POST_IMPLEMENT_EXIT_CODE"; fi
         exit 18
       fi
     else
@@ -1680,7 +1692,7 @@ if [ "$SANDBOX_GATE_PENDING" = 1 ] && [ "$STATUS" = "COMPLETE" ]; then
   echo "  running repo.test_command outside the Codex sandbox (verified gate-only blockers)"
   OUTSIDE_RC=0
   OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_run implement "$IMPLEMENT_GATE_PLAN") || OUTSIDE_RC=$?
-  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ] && [ "$OUTSIDE_RC" = 24 ]; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit 24; fi
+  if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
   case "$OUTSIDE_RC" in
     25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
   esac
@@ -1707,7 +1719,7 @@ if [ "$STATUS" = "COMPLETE" ] && [ "$SANDBOX_GATE_PENDING" != 1 ] && [ "$(resolv
     # Hook commits get a new reservation and execution over the final state.
     OUTSIDE_RC=0
     OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT" "$HEAD_BEFORE_HOOK") || OUTSIDE_RC=$?
-    if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ] && [ "$OUTSIDE_RC" = 24 ]; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit 24; fi
+    if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
     case "$OUTSIDE_RC" in
       25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
     esac
@@ -1716,7 +1728,7 @@ if [ "$STATUS" = "COMPLETE" ] && [ "$SANDBOX_GATE_PENDING" != 1 ] && [ "$(resolv
     if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
       COMPLETION_RC=0
       bureau_wrapped_test "" bash --noprofile --norc -c "$TEST_COMMAND" || COMPLETION_RC=$?
-      case "$COMPLETION_RC" in 24|25|124|130) exit "$COMPLETION_RC" ;; esac
+      if bureau_wrapper_stopped; then exit "$COMPLETION_RC"; fi
       [ "$COMPLETION_RC" = 0 ] || exit 14
     else
       bureau_untrusted_env bash --noprofile --norc -c "$TEST_COMMAND" || exit 14
@@ -1807,14 +1819,17 @@ echo "════════════════════════�
 # A needs-human escalation whose label could not be written must not read as
 # success to the driver: the local hold keeps the queue away, the
 # non-zero exit stops a shepherd.
+# An out-of-band hook stop keeps its protocol code after the halt work,
+# including when the needs-human label could not be written.
+if [ "$POST_IMPLEMENT_FAILED" = 1 ] && [ "$POST_IMPLEMENT_EXIT_CODE" != 14 ]; then exit "$POST_IMPLEMENT_EXIT_CODE"; fi
 if [ "$NEEDS_HUMAN_UNMARKED" = 1 ]; then exit 25; fi
 
 # A failed post-implement hook has been handled like every halt above (draft
 # PR, needs-human, escalation log, summary comment with its report); the stage
 # still ends non-zero so the shepherd halts and the queue alerts it as
-# build-failed (14) — the hook is the repo's own build step for derived files.
-# When its needs-human label could not be written either, the 25 above wins:
-# the hold is what keeps the queue away.
+# build-failed (14) for a project failure, or the preserved wrapper stop code.
+# For ordinary project failures, an unwritten needs-human label keeps exit 25.
+# Wrapper stops retain their determined code after the same halt work.
 if [ "$POST_IMPLEMENT_FAILED" = 1 ]; then
-  exit 14
+  exit "$POST_IMPLEMENT_EXIT_CODE"
 fi

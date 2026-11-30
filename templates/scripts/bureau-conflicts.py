@@ -364,8 +364,22 @@ class Transaction:
         outcome = None
         self.child = None
         try:
-            self.child = subprocess.Popen(command, cwd=self.repo, env=env, stdin=subprocess.DEVNULL,
-                                          stdout=subprocess.PIPE if trusted else None, start_new_session=True)
+            key_fd = None
+            spawn = {}
+            try:
+                if trusted and self.test_route:
+                    wrapper = provider.test_wrapper()
+                    key_fd, writer = os.pipe()
+                    try: os.write(writer, (self.test_route.clock_key + '\n').encode())
+                    finally: os.close(writer)
+                    env.update({wrapper.CONTEXT_ENV: str(self.test_route.context),
+                                wrapper.DIGEST_ENV: self.test_route.context_digest,
+                                wrapper.KEY_FD_ENV: str(key_fd)})
+                    spawn['pass_fds'] = (key_fd,)
+                self.child = subprocess.Popen(command, cwd=self.repo, env=env, stdin=subprocess.DEVNULL,
+                                              stdout=subprocess.PIPE if trusted else None, start_new_session=True, **spawn)
+            finally:
+                if key_fd is not None: os.close(key_fd)
             if owned: owned.attach(self.child.pid)
             timeout = provider.configuration('conflict_resolver', self.config, os.environ)['timeout'] + 30 if provider_call else 1800
             started = time.monotonic()

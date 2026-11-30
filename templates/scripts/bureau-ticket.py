@@ -433,7 +433,8 @@ class Ledger:
         start = provider.current_head(repo)
         # Final QA has its own bound; other shell checks keep their test window.
         options = dict(timeout=None)
-        provider.test_routing(options, repo)
+        try: provider.test_routing(options, repo)
+        except provider.UntrustedEnvError as exc: raise ValueError(str(exc)) from exc
         retry_qa = stage == 'qa' and qa_final
         if retry_qa: options['timeout'] = provider.g.qa_timeout()
         try:

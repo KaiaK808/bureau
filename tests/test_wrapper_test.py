@@ -473,7 +473,8 @@ class WrapperTests(unittest.TestCase):
 
     def test_static_scans_stay_unrouted(self):
         # Routing is installed, while provider sessions and static scans stay outside it.
-        for name in ('bureau-semgrep.py', 'bureau-trivy.py', 'bureau-impeccable.py'):
+        for name in ('bureau-semgrep.py', 'bureau-trivy.py', 'bureau-impeccable.py',
+                     'bureau-scan.py', 'bureau-worktree-deps.py'):
             source = (SCRIPTS / name).read_bytes()
             self.assertNotIn(b'test-wrapper', source)
             self.assertNotIn(b'test_wrapper', source)

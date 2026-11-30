@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="126dc5606fbbff58da4153d287a23c3a41b538aac5933a4c0a156cdc117aa4b4">
+<meta name="bureau-source-sha256" content="87968167b80c0084c58d09f266811630bde29b093b84d49cf10b550c95c0e8e3">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2504,18 +2504,27 @@ intercept an agent's tool calls.</p>
 coordinator boundary: an explicitly selected external operator config,
 otherwise the primary installation config. A config in the tested
 checkout is read only from a pinned trusted base using the existing
-regular-blob and symlink protections; a PR head never selects its own
-wrapper. Physical path traversal rejects checkout-owned symlinks before
-applying parent steps; ordinary relative external paths and symlinks
-outside tested checkouts remain allowed. An automatically exported
-<code>BUREAU_CONFIG</code> is not operator selection. The executable's
-resolved symlink target must be executable and outside tested checkouts.
-Doctor reports source, enabled state, executable resolution and routing
-status with the literal prefix for every launch kind without invoking
-the wrapper or acquiring a slot. Its <code>--wrapper-config</code>
-explicitly selects an external policy for diagnostics;
-<code>--wrapper-base</code> accepts a pinned trusted commit for
-checkout-owned policy. Without that argument, doctor uses the local
+regular-blob and symlink protections; PR-head configuration cannot
+select the wrapper for that stage. Physical path traversal rejects
+checkout-owned symlinks before applying parent steps; ordinary relative
+external paths and symlinks outside tested checkouts remain allowed. An
+automatically exported <code>BUREAU_CONFIG</code> is not operator
+selection. The executable's resolved symlink target must be executable
+and outside tested checkouts. The trusted shell retains the frozen
+context digest in memory and passes it to each wrapper coordinator;
+Python coordinators inherit the same trusted digest. A changed context
+is refused with 24 before launch, and every load revalidates executable
+resolution and permissions. The clock signing key stays in coordinator
+memory and travels to shell-launched coordinators through a consumed
+pipe, outside project argv and environments. These checks protect policy
+selection and queue accounting from writable coordination files; they do
+not contain arbitrary same-user code or prevent process inspection and
+interference. Doctor reports source, enabled state, executable
+resolution and routing status with the literal prefix for every launch
+kind without invoking the wrapper or acquiring a slot. Its
+<code>--wrapper-config</code> explicitly selects an external policy for
+diagnostics; <code>--wrapper-base</code> accepts a pinned trusted commit
+for checkout-owned policy. Without that argument, doctor uses the local
 <code>origin/main</code> commit when needed and reports unavailable
 trust if it cannot resolve one; it never trusts HEAD as a fallback. Only
 unavailable authoritative configuration with no visible wrapper key
@@ -2554,17 +2563,34 @@ QA final-gate retry eligibility measures charged time, and
 fail-before-pass keeps its setup and head/base executions on one charged
 measurement budget. The implementation total timer reads the same clock
 between passes; provider per-pass and outside-gate deadlines preserve
-their existing allowances. Queue intervals are published by the executor
-before prefix spawn, ended only by validated child-start proof, and
-revoked when proof fails; overlapping intervals count once. A busy slot
-waits without retry, RED, REQUEST_CHANGES or rework routing. The start
-watchdog is the only queue bound: expiry exits 124 with
+their existing allowances. Queue credit comes only from
+stage-authenticated records in executor launch directories. Open
+intervals additionally require a kernel record lock on the authenticated
+inode and launch-specific byte, owned by the recorded live coordinator
+while it waits for start. The coordinator closes and signs the interval
+at validated child start, releases the lock and revokes credit when
+proof fails. Completed signed bounds retain historical queue credit;
+copied open records cannot reopen a released lock, and arbitrary
+clock-directory files are ignored. Overlapping intervals count once. A
+busy slot waits without retry, RED, REQUEST_CHANGES or rework routing.
+The start watchdog is the only queue bound: expiry exits 124 with
 <code>wrapper-start-timeout</code>; an execution deadline exits 124 with
 <code>execution-timeout</code>. Refusal or missing proof exits 24,
 cancellation exits 130, and uncertain teardown exits 25 with the durable
-process hold, preserving an already determined 124 or 130. These stops
-propagate before stage failure/rework decisions. Prefix output remains
-private diagnostics and does not reset silence activity.</p>
+process hold, preserving an already determined 124 or 130. Coordinators
+report these stops out of band to the calling shell, before failure,
+retry or rework decisions. A project command returning 24, 25, 124 or
+130 remains a project result and follows the same failure handling as
+without routing. Wrapper stops do not become observational gate
+exit-code records. A post-implement wrapper stop follows the existing
+failed-hook halt and commit-preservation path with its stop code
+retained; uncertain cleanup still blocks publication. Prefix output
+remains private diagnostics and does not reset silence activity. The
+owning shell or Python coordinator removes its stage context on exit
+unless a process hold requires it; enabled freeze sweeps launch
+directories older than seven days while retaining those with cleanup
+holds. Disabled freeze does not validate unrelated untrusted-environment
+settings or create coordination state.</p>
 <p><code>repo.changed_test_command</code> optionally measures
 fail-before-pass after QA's final gate passes. For example,
 <code>"changed_test_command": "python3 -m pytest -q {file}"</code> runs

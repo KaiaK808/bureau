@@ -49,6 +49,7 @@ _review_cleanup() {
   else
     ( echo "code-review failed (exit $rc). Specialist outputs preserved at $REVIEW_TMP" >&2 ) || true
   fi
+  bureau_test_wrapper_cleanup
   return "$rc"
 }
 trap _review_cleanup EXIT
@@ -945,7 +946,7 @@ elif [ -n "$BUILD_CMD" ]; then
   # PR code: runs without the Bureau secrets (bureau_untrusted_env, bureau-env.sh).
   bureau_untrusted_env --check || exit 24
   bureau_run_gate "$REVIEW_TMP/build.log" "$BUILD_CMD" review.build || BUILD_RC=$?
-  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then case "$BUILD_RC" in 24|25|124|130) exit "$BUILD_RC" ;; esac; fi
+  if bureau_wrapper_stopped; then exit "$BUILD_RC"; fi
   BUILD_LOG_LINES=$(wc -l < "$REVIEW_TMP/build.log" | tr -d ' ')
   BUILD_LOG_LINES=$(bureau_number review.build_log_lines "$BUILD_LOG_LINES" 0 0 9999999999)
   [ "$BUILD_LOG_LINES" -le 20 ] || echo "  Build output: last 20 of $BUILD_LOG_LINES lines"

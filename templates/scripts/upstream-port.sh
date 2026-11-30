@@ -108,7 +108,7 @@ TMP_DIFF="$(mktemp -t upstream-port-diff.XXXXXX)"
 TMP_BUILD_LOG="$(mktemp -t upstream-port-build.XXXXXX)"
 TMP_TEST_LOG="$(mktemp -t upstream-port-test.XXXXXX)"
 readonly TMP_DIFF TMP_BUILD_LOG TMP_TEST_LOG
-trap 'rm -f "$TMP_DIFF" "$TMP_BUILD_LOG" "$TMP_TEST_LOG"' EXIT
+trap 'bureau_test_wrapper_cleanup; rm -f "$TMP_DIFF" "$TMP_BUILD_LOG" "$TMP_TEST_LOG"' EXIT
 
 log_step() {
   printf '==> %s\n' "$*" >&2
@@ -682,7 +682,7 @@ log_step "$PORT_BUILD_CMD"
 PORT_BUILD_RC=0
 if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
   (cd "$PORT_WORK_DIR" && bureau_wrapped_test "" bash --noprofile --norc -o pipefail -c "$PORT_BUILD_CMD") >"$TMP_BUILD_LOG" 2>&1 || PORT_BUILD_RC=$?
-  case "$PORT_BUILD_RC" in 24|25|124|130) cat "$TMP_BUILD_LOG" >&2; exit "$PORT_BUILD_RC" ;; esac
+  if bureau_wrapper_stopped; then cat "$TMP_BUILD_LOG" >&2; exit "$PORT_BUILD_RC"; fi
 else
   (cd "$PORT_WORK_DIR" && bureau_untrusted_env bash --noprofile --norc -o pipefail -c "$PORT_BUILD_CMD") >"$TMP_BUILD_LOG" 2>&1 || PORT_BUILD_RC=$?
 fi
@@ -700,7 +700,7 @@ log_step "$PORT_TEST_CMD"
 PORT_TEST_RC=0
 if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
   (cd "$PORT_WORK_DIR" && bureau_wrapped_test "" bash --noprofile --norc -o pipefail -c "$PORT_TEST_CMD") >"$TMP_TEST_LOG" 2>&1 || PORT_TEST_RC=$?
-  case "$PORT_TEST_RC" in 24|25|124|130) cat "$TMP_TEST_LOG" >&2; exit "$PORT_TEST_RC" ;; esac
+  if bureau_wrapper_stopped; then cat "$TMP_TEST_LOG" >&2; exit "$PORT_TEST_RC"; fi
 else
   (cd "$PORT_WORK_DIR" && bureau_untrusted_env bash --noprofile --norc -o pipefail -c "$PORT_TEST_CMD") >"$TMP_TEST_LOG" 2>&1 || PORT_TEST_RC=$?
 fi
