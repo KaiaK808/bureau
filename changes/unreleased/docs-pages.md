@@ -1,0 +1,3 @@
+section: Documentation
+
+- Publish the field manual on GitHub Pages from `docs/site`, keep site navigation relative and rewrite repository file/directory links to GitHub blob/tree URLs with a selectable ref (default `main`); embedded files add `raw=true` to serve file bytes. Missing relative targets remain render errors. **Upgrade:** none for adopters; maintainers enable Pages with source GitHub Actions in repository settings once. No runtime or installer compatibility change. **Validation:** `bash tests/test_docs.sh`, temporary renderer and link-checker probes, Bash/Python syntax, changelog and diff checks, and the offline release pre-flight with generic rules passed. The full suite was not run; live Pages deployment cannot be verified locally.
