@@ -427,6 +427,20 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual((25, 'cleanup-uncertain', 'FINISHED'), (result.code, result.kind, result.state))
         self.assertTrue(pg.process_holds(self.route.root, run='another-driver'))
 
+    def test_separate_git_directory_trailing_space_hold_is_discoverable(self):
+        self.git('init', '-q', '--separate-git-dir', str(self.base / 'git data '))
+        (self.base / '.bureau.json').write_text(json.dumps(self.configured))
+        route = self.w.routing(self.repo, trusted_base=self.pinned, inherit=False, cleanup=False)
+        pg = self.w.module('process')
+        with patch.object(pg.ProcessHold, 'cleanup', side_effect=PermissionError('injected cleanup uncertainty')):
+            result = route.execute([sys.executable, '-I', '-B', '-c', 'pass'], repo=self.repo,
+                                   stdout=self.file('trailing-space-held.log'), timeout=3)
+        self.assertEqual((25, 'cleanup-uncertain', 'FINISHED'), (result.code, result.kind, result.state))
+        written = list((route.root / 'process-holds').glob('*.json'))
+        self.assertEqual(1, len(written))
+        root = pg.hold_root(self.repo, self.p.process_env(['git']))
+        self.assertEqual(written, pg.process_holds(root))
+
     def test_policy_stays_frozen_after_head_replaces_config(self):
         (self.repo / '.bureau.json').write_text('{"repo":{"test_wrapper":["/bin/false"]}}')
         self.p.outside_gate(self.options(), self.repo, self.command, self.file('frozen.log'))

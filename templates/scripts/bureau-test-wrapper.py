@@ -930,7 +930,7 @@ def routing(repo, *, trusted_base=None, inherit=True, cleanup=True, deadline=Non
         return None
     if not policy.enabled: return None
     # The common directory was resolved above; do not make an unbudgeted second lookup.
-    root = ((repo / common).resolve() / 'bureau').resolve()
+    root = provider.pg.hold_root_from_common(repo, common).resolve()
     root.mkdir(parents=True, exist_ok=True)
     sweep_launches(root)
     directory = Path(tempfile.mkdtemp(prefix='wrapper-stage-', dir=root))
