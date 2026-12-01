@@ -1,0 +1,3 @@
+section: Fixed
+
+- Measure committed-secret scans in batches of at most 200 changed paths, up to a fixed total of 5,000 checked before any blob read. Larger ranges remain blocking `not_measured` with reason `changed files exceed the secret scan limit`; all other scan failures retain the generic reason. Per-file validated patches, 1 MiB per blob version, 15-second Git command timeouts, the global 20-finding cap, suppression counts and metadata masking remain enforced. **Upgrade:** compare installed drift and resync the complete scripts scope so the helper and review parser change together; no configuration migration or limit overrides.

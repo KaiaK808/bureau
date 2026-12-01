@@ -22,7 +22,7 @@ spec.loader.exec_module(scan)
 # with the pinned 0.76.1 binary. This check needs neither a binary nor a database.
 EXCEPTIONS = '.bureau/secret-exceptions.json'
 MASK = '[REDACTED]'
-MAX_FILES, MAX_BYTES, MAX_FINDINGS = 200, 1024 * 1024, 20
+BATCH_FILES, MAX_FILES, MAX_BYTES, MAX_FINDINGS = 200, 5000, 1024 * 1024, 20
 
 
 def token(pattern):
@@ -165,38 +165,45 @@ def measure(repo, base, head, *, now=None):
         head_tree = scan.tree(repo, head)
         merge_base = scan.git(repo, 'merge-base', base, head).decode('ascii').strip()
         old_tree = scan.tree(repo, merge_base)
-        policy = scan.module('trivy')
-        rows = policy.exceptions(scan.blob(repo, base_tree, EXCEPTIONS))
-        if any('package' in row or row.get('kind', 'finding') != 'finding' for row in rows):
-            raise ValueError('secret exceptions support finding IDs and files only')
-        ignores = policy.active_exceptions(rows, now or datetime.now(timezone.utc))
         flags = ('--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--text', '--ignore-submodules=none')
         # The complete pinned head tree proves deleted paths have no additions.
         # Exclude them before path budgets, content limits or old blob reads.
         # Every remaining changed blob must produce a fully validated patch.
         names = [name for name in head_tree if old_tree.get(name) != head_tree[name]]
-        if len(names) > MAX_FILES or any(not scan.relative(name) for name in names):
-            raise ValueError('unsupported diff paths or size')
+        if any(not scan.relative(name) for name in names):
+            raise ValueError('unsupported diff paths')
+        # Bound the complete range before reading even the exception-policy blob.
+        # These limits are fixed, never supplied by the branch's environment.
+        if len(names) > MAX_FILES:
+            result['reason'] = 'changed files exceed the secret scan limit'
+            return result
+        policy = scan.module('trivy')
+        rows = policy.exceptions(scan.blob(repo, base_tree, EXCEPTIONS))
+        if any('package' in row or row.get('kind', 'finding') != 'finding' for row in rows):
+            raise ValueError('secret exceptions support finding IDs and files only')
+        ignores = policy.active_exceptions(rows, now or datetime.now(timezone.utc))
         found, count, suppressed, values = [], 0, 0, set()
-        for name in sorted(names):
-            values.update(match.groupdict().get('value', match.group()) for _, match, _ in metadata_matches(name))
-            before = scan.blob(repo, old_tree, name, limit=MAX_BYTES) or b''
-            after = scan.blob(repo, head_tree, name, limit=MAX_BYTES) or b''
-            patch = scan.git(repo, 'diff', *flags, '--unified=0', '--inter-hunk-context=0',
-                             '--output-indicator-new=+', '--output-indicator-old=-', '--output-indicator-context= ',
-                             merge_base, head, '--', ':(literal)' + name)
-            for line, content in added_lines(patch, before, after):
-                for rule in rule_ids(content.decode('utf-8', errors='replace'), values=values):
-                    values.update(match.groupdict().get('value', match.group()) for _, match, _ in metadata_matches(rule))
-                    if any(all(row[key] == {'id': rule, 'file': name}[key] for key in ('id', 'file') if key in row)
-                           for row in ignores):
-                        suppressed += 1
-                    else:
-                        count += 1
-                        if len(found) < MAX_FINDINGS:
-                            found.append(dict(file=name, line=line, rule_id=rule, value=MASK,
-                                              locator=dict(blob=head_tree[name][2],
-                                                           path_sha256=hashlib.sha256(name.encode('utf-8')).hexdigest()[:16])))
+        names.sort()
+        for start in range(0, len(names), BATCH_FILES):
+            for name in names[start:start + BATCH_FILES]:
+                values.update(match.groupdict().get('value', match.group()) for _, match, _ in metadata_matches(name))
+                before = scan.blob(repo, old_tree, name, limit=MAX_BYTES) or b''
+                after = scan.blob(repo, head_tree, name, limit=MAX_BYTES) or b''
+                patch = scan.git(repo, 'diff', *flags, '--unified=0', '--inter-hunk-context=0',
+                                 '--output-indicator-new=+', '--output-indicator-old=-', '--output-indicator-context= ',
+                                 merge_base, head, '--', ':(literal)' + name)
+                for line, content in added_lines(patch, before, after):
+                    for rule in rule_ids(content.decode('utf-8', errors='replace'), values=values):
+                        values.update(match.groupdict().get('value', match.group()) for _, match, _ in metadata_matches(rule))
+                        if any(all(row[key] == {'id': rule, 'file': name}[key] for key in ('id', 'file') if key in row)
+                               for row in ignores):
+                            suppressed += 1
+                        else:
+                            count += 1
+                            if len(found) < MAX_FINDINGS:
+                                found.append(dict(file=name, line=line, rule_id=rule, value=MASK,
+                                                  locator=dict(blob=head_tree[name][2],
+                                                               path_sha256=hashlib.sha256(name.encode('utf-8')).hexdigest()[:16])))
         # Redact only after every addition has been validated and scanned. Later,
         # suppressed and omitted detections must protect earlier metadata too.
         values.update(mask_metadata(value) for value in tuple(values))

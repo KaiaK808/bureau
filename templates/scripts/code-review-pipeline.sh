@@ -485,7 +485,8 @@ if [ "$_secrets_rc" = 0 ] && jq -se --arg base "$REVIEW_BASE" --arg head "$REVIE
   and .findings_count == ((.findings | length) + .findings_omitted)
   and ((.status == "measured" and .reason == null and .blocking == (.findings_count > 0))
     or (.status == "not_measured" and .blocking == true and .findings_count == 0
-      and .reason == "secret scan inputs or result unavailable")))
+      and (.reason == "secret scan inputs or result unavailable"
+        or .reason == "changed files exceed the secret scan limit"))))
   ' "$REVIEW_TMP/secrets.json" >/dev/null 2>&1; then
   _secrets_flag=$(jq -r 'if .blocking then 1 else 0 end' "$REVIEW_TMP/secrets.json") || _secrets_flag=""
 fi
