@@ -128,7 +128,15 @@ def sweep(parent, deadline):
 
 @git_context()
 def measure(repo, pinned, config, template, started=None, head=None):
-    try: route = p.test_routing({}, repo, trusted_base=pinned)
+    started = time.monotonic() if started is None else started
+    allowance = g.qa_timeout()
+    try:
+        deadline = started + allowance
+        if deadline <= time.monotonic(): raise TimeoutError('budget exhausted')
+        route = p.test_routing({}, repo, trusted_base=pinned, deadline=deadline)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        record = measurement_record(head, template); record['reason'] = 'budget exhausted'
+        return record
     except p.UntrustedEnvError as exc:
         failure = p.GateExecutionError(exc, (24, 'wrapper-policy-unavailable'))
         failure.reason = 'wrapper-policy-unavailable'
@@ -136,8 +144,8 @@ def measure(repo, pinned, config, template, started=None, head=None):
         failure.record['reason'] = failure.reason
         raise failure from exc
     now = route.clock.charged if route else time.monotonic
-    budget_start = (now() if started is None else route.clock.charged(started) if route else started)
-    deadline = budget_start + g.qa_timeout()
+    budget_start = route.clock.charged(started) if route else started
+    deadline = budget_start + allowance
     if head is None:
         remaining = deadline - now()
         if remaining <= 0: raise TimeoutError('budget exhausted')

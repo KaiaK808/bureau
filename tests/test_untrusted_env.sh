@@ -440,7 +440,8 @@ app_run() {
 app_run "$REPO_ROOT/templates/scripts/bureau-app.sh"; rc=$?
 [ "$rc" = 7 ] || fail "6 app: the test command's exit 7 came back as $rc"
 pr1_check_env "$TMPD/app/app.env" "6 app test" default
-mkdir -p "$TMPD/app-old/scripts"; cp "$REPO_ROOT/templates/scripts/"*.sh "$TMPD/app-old/scripts/"
+mkdir -p "$TMPD/app-old/scripts"
+(SCRIPTS_DIR="$TMPD/app-old/scripts"; copy_runtime_scripts)
 pr1_passthrough "$TMPD/app-old/scripts"
 app_run "$TMPD/app-old/scripts/bureau-app.sh"
 grep -qF "GH_TOKEN=$PR1_GH" "$TMPD/app/app.env" 2>/dev/null || fail "6 control: with the v3.0.2 behaviour the app test should have seen GH_TOKEN"

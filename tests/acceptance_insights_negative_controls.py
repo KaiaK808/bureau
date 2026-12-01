@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-pr7-negative-') as temp:
     (root/'tests/fixtures').mkdir()
     shutil.copy(ROOT/'tests/fixtures/speckit-1.2.2.zip', root/'tests/fixtures')
     shutil.copy(ROOT/'tests/test_merge_mode.sh', root/'tests')
+    shutil.copy(ROOT/'tests/runtime_fixtures.py', root/'tests')
     review = root/'templates/scripts/code-review-pipeline.sh'
     hook = '      bureau_acceptance_brief "$ISSUE" "$BRANCH" --pr "$PR_NUMBER" --head "$REVIEW_HEAD" --url "$PR_URL" --base "$REVIEW_BASE" --verdict "$VERDICT" --review-head "$REVIEW_HEAD" || true\n'
     assert review.read_text().count(hook) == 2

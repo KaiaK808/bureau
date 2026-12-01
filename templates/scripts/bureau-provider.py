@@ -47,10 +47,11 @@ def test_wrapper():
     return sys.modules[name]
 
 
-def test_routing(options, repo, trusted_base=None):
+def test_routing(options, repo, trusted_base=None, deadline=None):
     if '_test_routing' not in options:
-        try: options['_test_routing'] = test_wrapper().routing(repo, trusted_base=trusted_base)
+        try: options['_test_routing'] = test_wrapper().routing(repo, trusted_base=trusted_base, deadline=deadline)
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            if deadline is not None and isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)): raise
             test_wrapper().write_stop_marker(24, str(exc))
             raise UntrustedEnvError('test wrapper policy unavailable: ' + str(exc)) from exc
     return options['_test_routing']

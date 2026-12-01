@@ -131,7 +131,14 @@ def physical_policy_path(selected, roots):
     return current
 
 
-def git_metadata_dir(checkout, env):
+def routing_timeout(fixed, deadline):
+    """Use a caller's shared budget, retaining fixed limits for other callers."""
+    remaining = fixed if deadline is None else deadline - time.monotonic()
+    if remaining <= 0: raise TimeoutError('budget exhausted')
+    return remaining
+
+
+def git_metadata_dir(checkout, env, *, deadline=None):
     """The checkout's genuine git directory; a symlink or look-alike directory is not one."""
     path = checkout / '.git'
     if path.is_symlink() or not path.is_dir():
@@ -140,15 +147,16 @@ def git_metadata_dir(checkout, env):
     env = {key: env[key] for key in ('PATH', 'HOME') if key in env}
     try:
         found = subprocess.run(['git', '-C', str(checkout), 'rev-parse', '--absolute-git-dir'],
-                               capture_output=True, text=True, timeout=15, env=env)
-    except (OSError, subprocess.SubprocessError):
+                               capture_output=True, text=True, timeout=routing_timeout(15, deadline), env=env)
+    except (OSError, subprocess.SubprocessError) as exc:
+        if deadline is not None and isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)): raise
         return None
     if found.returncode != 0 or Path(found.stdout.strip()).resolve() != path.resolve():
         return None
     return path.resolve()
 
 
-def read_policy_config(repo, *, primary_config, trusted_base=None, operator_config=None, tested_checkouts=()):
+def read_policy_config(repo, *, primary_config, trusted_base=None, operator_config=None, tested_checkouts=(), deadline=None):
     """Read trusted content. BUREAU_CONFIG is deliberately never consulted.
 
     operator_config is an explicit coordinator argument, never an auto-exported
@@ -168,8 +176,9 @@ def read_policy_config(repo, *, primary_config, trusted_base=None, operator_conf
         if trusted_base is None:
             raise PolicyUnavailable('a pinned base commit is required')
         try:
-            text = module('review-config').Blobs(trusted_base, controlled).read(selected.relative_to(controlled).as_posix())
+            text = module('review-config').Blobs(trusted_base, controlled, deadline=deadline).read(selected.relative_to(controlled).as_posix())
         except (OSError, subprocess.SubprocessError) as exc:
+            if deadline is not None and isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)): raise
             raise PolicyUnavailable(str(exc)) from exc
         config = json.loads(text) if text is not None else {}
         source = 'pinned-base:' + str(trusted_base) + ':' + selected.relative_to(controlled).as_posix()
@@ -769,11 +778,11 @@ class Routing:
             if result is not None and result.kind != 'cleanup-uncertain': shutil.rmtree(temporary)
 
 
-def load_context(path, repo, expected_digest, clock_key):
+def load_context(path, repo, expected_digest, clock_key, *, deadline=None):
     path = Path(path).resolve()
     checkout = Path(repo).resolve()
     if within(path, checkout):
-        metadata = git_metadata_dir(checkout, module('provider').process_env(['git']))
+        metadata = git_metadata_dir(checkout, module('provider').process_env(['git']), deadline=deadline)
         if metadata is None or not within(path, metadata):
             raise ValueError('wrapper context is inside tested content')
     # Prefix arguments have no extra size limit beyond the existing policy.
@@ -875,7 +884,7 @@ def cleanup_owned_context(path, repo):
         print('Test wrapper: stage context cleanup unavailable', file=sys.stderr)
 
 
-def routing(repo, *, trusted_base=None, inherit=True, cleanup=True):
+def routing(repo, *, trusted_base=None, inherit=True, cleanup=True, deadline=None):
     """Freeze once before project/provider execution; never select BUREAU_CONFIG.
 
     The inherited handle is coordinator state, stripped from project children.
@@ -883,14 +892,15 @@ def routing(repo, *, trusted_base=None, inherit=True, cleanup=True):
     """
     repo = Path(repo).resolve()
     if inherit and os.environ.get(CONTEXT_ENV):
-        return load_context(os.environ[CONTEXT_ENV], repo, os.environ.get(DIGEST_ENV, ''), read_clock_key())
+        return load_context(os.environ[CONTEXT_ENV], repo, os.environ.get(DIGEST_ENV, ''), read_clock_key(), deadline=deadline)
     provider = module('provider')
     command = ['git', '-C', str(repo), 'rev-parse', '--show-toplevel', '--git-common-dir']
     try:
-        checkout, common = subprocess.check_output(command, env=provider.process_env(command), timeout=15,
+        checkout, common = subprocess.check_output(command, env=provider.process_env(command), timeout=routing_timeout(15, deadline),
                                                    stderr=subprocess.DEVNULL).decode().splitlines()
         checkout = Path(checkout).resolve()
     except (OSError, subprocess.SubprocessError) as exc:
+        if deadline is not None and isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)): raise
         # No authoritative repository and no visible opt-in retains legacy API use.
         path = repo / '.bureau.json'
         visible = json.loads(path.read_text()) if path.exists() else {}
@@ -901,10 +911,11 @@ def routing(repo, *, trusted_base=None, inherit=True, cleanup=True):
     config_path = primary / '.bureau.json'
     if trusted_base is None:
         command = ['git', '-C', str(repo), 'rev-parse', '--verify', 'refs/remotes/origin/main^{commit}']
-        found = subprocess.run(command, capture_output=True, text=True, env=provider.process_env(command), timeout=15)
+        found = subprocess.run(command, capture_output=True, text=True, env=provider.process_env(command),
+                               timeout=routing_timeout(15, deadline))
         if found.returncode == 0: trusted_base = found.stdout.strip()
     try:
-        config, source = read_policy_config(checkout, primary_config=config_path, trusted_base=trusted_base)
+        config, source = read_policy_config(checkout, primary_config=config_path, trusted_base=trusted_base, deadline=deadline)
         # Determine absence from trusted content, never the caller's config or
         # the tested head. Disabled routing needs no resolved wrapper policy.
         if not validate_policy(config)[0]: return None
@@ -918,7 +929,8 @@ def routing(repo, *, trusted_base=None, inherit=True, cleanup=True):
                for value in visible): raise
         return None
     if not policy.enabled: return None
-    root = provider.pg.hold_root(repo, provider.process_env(['git'])).resolve()
+    # The common directory was resolved above; do not make an unbudgeted second lookup.
+    root = ((repo / common).resolve() / 'bureau').resolve()
     root.mkdir(parents=True, exist_ok=True)
     sweep_launches(root)
     directory = Path(tempfile.mkdtemp(prefix='wrapper-stage-', dir=root))
@@ -933,7 +945,11 @@ def routing(repo, *, trusted_base=None, inherit=True, cleanup=True):
                   hold_run_id=os.environ.get('BUREAU_RUN_ID') or '',
                   executable_digest=executable_digest(policy.executable))
     publish(context, record)
-    route = load_context(context, repo, digest(record), clock_key)
+    try: route = load_context(context, repo, digest(record), clock_key, deadline=deadline)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        # No command has launched yet; do not retain a half-created stage on budget expiry.
+        shutil.rmtree(directory)
+        raise
     if cleanup: atexit.register(cleanup_owned_context, context, repo)
     return route
 
