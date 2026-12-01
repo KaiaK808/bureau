@@ -1,4 +1,4 @@
-"""Expected assertion failures against the base and one regeneration mutation."""
+"""Expected assertion failures against the base and isolated runtime mutations."""
 import os
 from pathlib import Path
 import shutil
@@ -32,6 +32,23 @@ class NegativeControls(unittest.TestCase):
                 self.assertEqual(source.count(anchor), 1)
                 path.write_text(source.replace(anchor, replacement))
                 self.check_failure(scripts, [case], originals=originals, expected=expected)
+
+    def test_wrapper_caller_regression_mutations(self):
+        cases = (
+            ('merge-pipeline.sh', '10|16|18|21|24|25|26|27|130)', '10|16|18|21|25|26|27|130)',
+             'test_wrapper_environment_failure_reaches_merge_base_refresh_exit', 'merge'),
+            ('rebase-pipeline.sh', '10|16|21|24|25|26|27|124|130)', '10|16|21|25|26|27|124|130)',
+             'test_wrapper_environment_failure_reaches_direct_rebase_exit', 'rebase'),
+        )
+        for name, anchor, replacement, case, caller in cases:
+            with self.subTest(caller=caller), tempfile.TemporaryDirectory(prefix='bureau-conflict-caller-mutation-') as directory:
+                scripts = Path(directory).resolve() / 'scripts'; shutil.copytree(ROOT / 'templates/scripts', scripts)
+                originals = snapshot_files(scripts)
+                path = scripts / name; source = path.read_text()
+                self.assertEqual(source.count(anchor), 1)
+                path.write_text(source.replace(anchor, replacement))
+                self.check_failure(scripts, [case], group='ConflictCallerTests', originals=originals,
+                    expected='wrapper environment failure became a conflict in ' + caller)
 
     def check_withdrawal_failure(self, scripts, case, originals, **kwargs):
         return self.check_failure(scripts, [case], 'conflicts_withdrawal_test.py', 'ConflictWithdrawal', originals=originals, **kwargs)

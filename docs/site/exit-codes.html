@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="30f12198b0cd9c7ec2474bd00fa7877282b672f66be1691e6e01f9a3c35ab439">
+<meta name="bureau-source-sha256" content="148223435cf0cd7a299843a50e7c4e83001ad304fb4b5adcd2f2c93468a70299">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -634,13 +634,15 @@ reason. See the <a
 href="stage-protocol.html#ticket-budget-and-progress-stops">stage
 protocol</a> for safe-point handling, precedence and persistence. These
 reasons are separate from learning cause classes.</p>
-<p>Conflict transactions and <code>merge_origin_main_or_abort</code>
-preserve wrapper environment failures as 24
-(<code>environment-blocked</code>). They do not reinterpret a policy or
-executor setup failure as conflict 17 or add a conflict-specific
-<code>needs-human</code> hold. Invalid merge bases and genuine repair
-refusals retain the existing transaction refusal and conflict handling.
-Wrapper executor stops retain their documented codes.</p>
+<p>Conflict transactions, <code>merge_origin_main_or_abort</code> and
+every calling stage preserve wrapper environment failures as 24
+(<code>environment-blocked</code>). This includes implementation, code
+review, copy, QA, UX, Merge base refresh and direct rebase. They do not
+reinterpret a policy or executor setup failure as conflict 17, post a
+conflict comment or add a conflict-specific <code>needs-human</code>
+hold. Invalid merge bases and genuine repair refusals retain the
+existing transaction refusal and conflict handling. Wrapper executor
+stops retain their documented codes.</p>
 <h2 id="telegram-alerts">Telegram alerts</h2>
 <p><code>alert_telegram</code> (in <code>bureau-config.sh</code>) sends
 a message when:</p>

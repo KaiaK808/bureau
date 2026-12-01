@@ -18,6 +18,7 @@ from unittest import mock
 
 import git_maintenance
 from process_helpers import process_running, running_processes
+from conflict_caller_probe import probe as probe_conflict_caller
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = Path(os.environ.get('BUREAU_CONFLICT_TEST_SCRIPTS', ROOT / 'templates/scripts'))
@@ -947,6 +948,38 @@ merge_origin_main_or_abort "$2" Test
                      {'globs': ['docs/**'], 'command': 'true'}, {'globs': [], 'command': ['true']}):
             with self.subTest(rule=rule):
                 self.settings['repo']['conflict_resolution']['generated'] = [rule]; self.refused()
+
+
+class ConflictCallerTests(unittest.TestCase):
+    def check_caller(self, caller):
+        with tempfile.TemporaryDirectory(prefix='bureau-conflict-caller-') as directory:
+            for transaction_rc in (24, 1):
+                with self.subTest(caller=caller, transaction_rc=transaction_rc):
+                    result, events = probe_conflict_caller(SCRIPTS, caller, directory, transaction_rc)
+                    diagnostic = result.stdout + result.stderr + repr(events)
+                    self.assertEqual(events.count('transaction'), 1, diagnostic)
+                    self.assertFalse(any(row.startswith('unexpected-git:') for row in events), diagnostic)
+                    if transaction_rc == 24:
+                        self.assertEqual(result.returncode, 24,
+                            'wrapper environment failure became a conflict in ' + caller + ': ' + diagnostic)
+                        self.assertEqual(events, ['transaction'], diagnostic)
+                        self.assertNotIn('has conflicts', result.stdout, diagnostic)
+                    else:
+                        self.assertEqual(result.returncode, 17, diagnostic)
+                        self.assertTrue(any(row.startswith('comment:') for row in events), diagnostic)
+                        holds = [row for row in events if row.startswith('hold:')]
+                        self.assertTrue(holds, diagnostic)
+                        self.assertTrue(all(row.endswith(':17') for row in holds), diagnostic)
+
+    def test_wrapper_environment_failure_reaches_merge_base_refresh_exit(self):
+        self.check_caller('merge')
+
+    def test_wrapper_environment_failure_reaches_direct_rebase_exit(self):
+        self.check_caller('rebase')
+
+    def test_other_merge_callers_preserve_wrapper_environment_failure(self):
+        for caller in ('implement', 'code-review', 'copy', 'qa', 'ux'):
+            self.check_caller(caller)
 
 
 if __name__ == '__main__': unittest.main(verbosity=2)

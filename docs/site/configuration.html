@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="5390ef28e5672fd1289db8d027e61da87bd468020eeb56ce34b3ffe5deb51770">
+<meta name="bureau-source-sha256" content="3505e9c9f89a4f68452cc7f82f66da005a7874b841575d66f702bae56e6d128f">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2493,14 +2493,18 @@ Each keeps its existing working directory, environment reduction,
 command timeout, output destination and cancellation ownership. The
 prefix is added to each command, never to a whole provider session.</p>
 <p>Conflict transactions resolve their requested base ref to a commit
-once before routing. Wrapper policy and the merge or rebase use that
-same commit even if the ref moves afterwards; an invalid base uses the
-existing transaction refusal. An absent or empty trusted prefix bypasses
-wrapper policy resolution and retains ordinary merge behavior. A wrapper
-environment failure remains exit 24 (<code>environment-blocked</code>)
-through the merge helper, without a conflict comment or
-conflict-specific <code>needs-human</code> hold; actual conflict repair
-refusals remain exit 17.</p>
+once before routing and use that pinned commit for the merge or rebase
+even if the ref moves afterwards; an invalid base uses the existing
+transaction refusal. A transaction that resolves checkout-owned wrapper
+policy itself reads it from that same commit. Inside a stage that
+already froze its wrapper policy at stage start, the transaction
+inherits and keeps that stage policy instead. An absent or empty trusted
+prefix bypasses wrapper policy resolution and retains ordinary merge
+behavior. A wrapper environment failure remains exit 24
+(<code>environment-blocked</code>) through the merge helper and every
+calling stage, including Merge base refresh and direct rebase, without a
+conflict comment or conflict-specific <code>needs-human</code> hold;
+actual conflict repair refusals remain exit 17.</p>
 <p>Semgrep, Trivy and Impeccable scans stay outside routing because they
 do not execute project code and already have short bounds and network
 denial. Dependency installation stays outside routing with lifecycle
