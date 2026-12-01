@@ -200,7 +200,7 @@ class RoutingTests(unittest.TestCase):
             # This is the same filtered runner argv as run_post_implement_command.
             env = self.p.untrusted_env(os.environ, 'default')
             key_fd, writer = os.pipe()
-            os.write(writer, (self.route.clock_key + '\n').encode()); os.close(writer)
+            os.write(writer, ((self.route.clock_key if self.route else '') + '\n').encode()); os.close(writer)
             try:
                 result = subprocess.run([sys.executable, '-I', '-B', '-c', runner, '3', self.command, str(status),
                                      str(self.installed), str(hold.path), os.environ.get('BUREAU_TEST_WRAPPER_CONTEXT', ''),
@@ -264,10 +264,11 @@ class RoutingTests(unittest.TestCase):
                         case.git('add', '.bureau.json'); case.git('commit', '-qm', 'test: disable wrapper')
                         case.pinned = case.git('rev-parse', 'HEAD')
                         case.git('update-ref', 'refs/remotes/origin/main', case.pinned)
-                        case.route = None
                         # Changed-test fixture needs a new path change on the disabled base too.
                         if kind.startswith('changed-tests.'): (case.repo / 'test_changed.py').unlink(missing_ok=True)
                         existing = set((case.repo / '.git/bureau').glob('wrapper-*')) | set((case.repo / '.git/bureau').glob('test-wrapper-*'))
+                        case.route = case.w.routing(case.repo, trusted_base=case.pinned, inherit=False)
+                        self.assertIsNone(case.route, 'disabled policy returned an enabled route')
                         output = case.run_kind(kind)
                         self.assertFalse(case.events.exists(), 'disabled launch invoked a prefix')
                         self.assertEqual(existing, set((case.repo / '.git/bureau').glob('wrapper-*')) | set((case.repo / '.git/bureau').glob('test-wrapper-*')))
@@ -451,7 +452,12 @@ class RoutingTests(unittest.TestCase):
         child = Mock(pid=123456, returncode=0)
         child.wait.return_value = 0
         log = self.file('legacy.log')
-        with patch.object(self.p.subprocess, 'Popen', return_value=child) as spawn, \
+        output_stats = []
+        def spawn_child(*args, **kwargs):
+            output_stats.append(os.fstat(kwargs['stdout'].fileno()))
+            return child
+        with patch.object(self.p.subprocess, 'Popen', side_effect=spawn_child) as spawn, \
+             patch.object(self.p, 'evidence_store', return_value=self.p.e.Store(self.repo / '.git/bureau')), \
              patch.object(self.p.pg, 'ProcessHold') as hold, patch.object(self.p, 'signal_group'), \
              patch.object(self.p.pg, 'assert_groups_stopped'):
             self.assertEqual((0, None), self.p.outside_gate(options, self.repo, self.command, log))
@@ -460,7 +466,8 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(self.repo, kwargs['cwd']); self.assertTrue(kwargs['start_new_session'])
             self.assertEqual(subprocess.DEVNULL, kwargs['stdin']); self.assertEqual(subprocess.STDOUT, kwargs['stderr'])
             self.assertEqual(self.p.untrusted_env(os.environ, 'default'), kwargs['env'])
-            self.assertEqual(str(log), kwargs['stdout'].name)
+            self.assertEqual(1, spawn.call_count)
+            self.assertTrue(os.path.samestat(log.stat(), output_stats[0]), 'native stdout is not the requested log')
             self.assertEqual(dict(timeout=7), child.wait.call_args_list[0].kwargs)
 
     def test_forged_clock_cannot_extend_this_or_later_timers(self):

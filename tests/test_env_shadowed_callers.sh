@@ -2,7 +2,7 @@
 # Caller locals must not hide exported secret carriers from any filter.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-python3 - "$ROOT" "${1:-$ROOT/templates/scripts}" <<'PY'
+python3 -B - "$ROOT" "${1:-$ROOT/templates/scripts}" <<'PY'
 import os
 from pathlib import Path
 import re
@@ -12,6 +12,8 @@ import sys
 import tempfile
 
 root, scripts = map(Path, sys.argv[1:])
+sys.path.insert(0, str(root / 'tests'))
+from runtime_fixtures import wrapper_helpers
 key = 'lin_api_fake_0123456789'
 functions = {}
 for path in sorted((root / 'templates/scripts').glob('*.sh')):
@@ -88,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-test.shadowed-callers.') as dire
             if options:
                 env['SHELLOPTS'] = options
             result = subprocess.run(['/bin/bash', '-uc', 'source "$1/bureau-env.sh"\n'
-                                     + stage + '\nLINEAR_API_KEY="' + key + '"\n/usr/bin/true\nrun_stage_for implement fixture',
+                                     + wrapper_helpers(scripts / 'bureau-config.sh') + stage + '\nLINEAR_API_KEY="' + key + '"\n/usr/bin/true\nrun_stage_for implement fixture',
                                      '_', str(scripts)], env=env, capture_output=True, text=True, timeout=15)
             if result.returncode or key in result.stdout + result.stderr or 'INNOCENT=stays' not in result.stdout:
                 failures.append('actual run_stage_for: ' + name + ' leaked or failed; SHELLOPTS=' + str(options))

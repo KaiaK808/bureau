@@ -1,21 +1,18 @@
 """Run evidence guards against deliberately broken private copies, never the source."""
-import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
 import git_maintenance
 from mutation_checks import mutation_caught, snapshot_files
+from runtime_fixtures import copy_runtime_scripts
 
 ROOT=Path(__file__).resolve().parents[1]
 SCRIPTS=ROOT/'templates/scripts'
-names=('bureau-provider.py','bureau-runtime.py','bureau-process.py','bureau-evidence.py','bureau-gates.py','bureau-activity.py','bureau-ticket.py','bureau-spec.py','bureau-supervision.py','bureau-tick.sh','bureau-hold-context.py',
-       'merge-pipeline.sh','bureau-config.sh','bureau-env.sh','code-review-pipeline.sh','bureau-insights.sh')
-before={name:hashlib.sha256((SCRIPTS/name).read_bytes()).hexdigest() for name in names}
+before=snapshot_files(SCRIPTS)
 
 
 def rejected(test, cases, env, expected):
@@ -26,7 +23,7 @@ def rejected(test, cases, env, expected):
 
 with tempfile.TemporaryDirectory(prefix='bureau evidence controls ') as scratch:
     root=Path(scratch).resolve()
-    for name in names: shutil.copy(SCRIPTS/name,root/name)
+    copy_runtime_scripts(root)
     originals=snapshot_files(root)
     # Prove the copied runtime persists outcomes before testing broken variants.
     baseline=root/'baseline'; baseline.mkdir()
@@ -308,5 +305,5 @@ print(json.dumps({'data': {'issue': {'branchName': 'main', 'comments': {
     print('PASS round 5 finding 2 control: aborting on the larger wait starves readable tickets in retained/fresh stores')
     evidence.write_text(original_evidence)
 
-assert before=={name:hashlib.sha256((SCRIPTS/name).read_bytes()).hexdigest() for name in names}
-print('Results: 26 negative controls detected; source hashes unchanged')
+assert before==snapshot_files(SCRIPTS)
+print('Results: 26 negative controls detected; source bytes unchanged')

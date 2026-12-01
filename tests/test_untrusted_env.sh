@@ -178,6 +178,8 @@ parity() {
     BASH_ENV=/dev/null ENV=/dev/null SSH_AUTH_SOCK=/tmp/agent.sock \
     API_KEY="$PR1_LINEAR" CARGO_ALIAS="$PR1_GH" OPERATOR_TOOL_VAR="$PR1_OPERATOR" BUREAU_CONFIG="$cfg" \
     BUREAU_ENV_FILE="$TMPD/operator.env" HERDR_PANE_ID=operator-pane HERDR_SOCKET_PATH=/tmp/herdr-probe.sock HERDR_ENV=pane \
+    BUREAU_TEST_WRAPPER_CONTEXT=wrapper-context-fixture BUREAU_TEST_WRAPPER_DIGEST=wrapper-digest-fixture \
+    BUREAU_TEST_WRAPPER_KEY=wrapper-key-fixture BUREAU_TEST_WRAPPER_KEY_FD=9 BUREAU_TEST_WRAPPER_STOP=wrapper-stop-fixture \
     HERDR_FUTURE_VAR=future HERDR_EMPTY= MY_HERDR_NOTE=keep_this_note \
     REMOTE_URL="https://x-access-token:$PR1_GH@github.com/owner/repo.git" LANGUAGE="x${PR1_LINEAR}y" \
     /bin/bash -c 'source "$1"; bureau_untrusted_env env -0 > "$2"; env -0 > "$3"' _ "$1" "$TMPD/shell.$mode" "$TMPD/input.$mode"
@@ -199,16 +201,16 @@ PY
 }
 for mode in default clean; do
   parity "$ENV_SH" "$PROVIDER" "$mode" || fail "1 parity $mode: shell and provider differ"
-  for name in BUREAU_ENV_FILE BUREAU_CONFIG HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_ENV HERDR_FUTURE_VAR HERDR_EMPTY; do
+  for name in BUREAU_ENV_FILE BUREAU_CONFIG BUREAU_TEST_WRAPPER_CONTEXT BUREAU_TEST_WRAPPER_DIGEST BUREAU_TEST_WRAPPER_KEY BUREAU_TEST_WRAPPER_KEY_FD BUREAU_TEST_WRAPPER_STOP HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_ENV HERDR_FUTURE_VAR HERDR_EMPTY; do
     if grep -q "^$name=" <<< "$(tr '\0' '\n' < "$TMPD/shell.$mode")"; then fail "1 parity $mode: $name reached the command"; fi
   done
 done
-# The two lists name the same two variables, in the same order.
+# Pin all seven names and their order; see references/runtime-patterns.md, Configured test wrapper routing.
 shell_paths=$(/bin/bash -c 'source "$1"; printf "%s" "$_BUREAU_UNTRUSTED_PATHS"' _ "$ENV_SH")
 python_paths=$(python3 -c 'import importlib.util, sys
 spec = importlib.util.spec_from_file_location("provider", sys.argv[1]); p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
 print(" ".join(p.UNTRUSTED_PATHS))' "$PROVIDER")
-[ "$shell_paths" = "BUREAU_ENV_FILE BUREAU_CONFIG" ] || fail "1 paths: the shell list is [$shell_paths]"
+[ "$shell_paths" = "BUREAU_ENV_FILE BUREAU_CONFIG BUREAU_TEST_WRAPPER_CONTEXT BUREAU_TEST_WRAPPER_DIGEST BUREAU_TEST_WRAPPER_KEY BUREAU_TEST_WRAPPER_KEY_FD BUREAU_TEST_WRAPPER_STOP" ] || fail "1 paths: the shell list is [$shell_paths]"
 [ "$shell_paths" = "$python_paths" ] || fail "1 paths: shell [$shell_paths] and provider [$python_paths] differ"
 shell_prefixes=$(/bin/bash -c 'source "$1"; printf "%s" "${_BUREAU_UNTRUSTED_HOST_PREFIXES:-}"' _ "$ENV_SH")
 python_prefixes=$(python3 -c 'import importlib.util, sys

@@ -74,7 +74,7 @@ class NegativeControls(unittest.TestCase):
             scripts = Path(directory).resolve() / 'scripts'; shutil.copytree(ROOT / 'templates/scripts', scripts)
             originals = snapshot_files(scripts)
             path = scripts / 'bureau-conflicts.py'; source = path.read_text()
-            anchor = "            self.run(rule['command'])"
+            anchor = "            self.run(rule['command'], routed=True)"
             self.assertEqual(source.count(anchor), 1)
             path.write_text(source.replace(anchor, '            pass  # private negative control: bypass regeneration'))
             self.check_failure(scripts, ['test_generated_only'], originals=originals, expected='AssertionError: 17 != 0')

@@ -14,6 +14,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(sys.argv[1]) / 'tests'))
+from runtime_fixtures import wrapper_helpers
+
 scripts = Path(os.environ.get('BUREAU_TEST_LAUNCH_SCRIPTS', Path(sys.argv[1]) / 'templates/scripts'))
 source = (scripts / 'implement-pipeline.sh').read_text()
 definitions = source[source.index('POST_IMPLEMENT_FAILED=0\n'):source.index('\nopen_or_update_pr_draft() {')]
@@ -66,6 +69,7 @@ bureau_untrusted_env() {
   return "$code"
 }
 '''
+fixture += wrapper_helpers(scripts / 'bureau-config.sh')
 cleanup_trap = r'''
 trap 'exit 143' TERM
 POST_IMPLEMENT_SIGNAL_TRAPS=$(trap -p HUP INT TERM)

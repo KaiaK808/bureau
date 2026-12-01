@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import git_maintenance
+from runtime_fixtures import wrapper_helpers
 
 sys.dont_write_bytecode = True
 SCRIPTS = Path(os.environ.get('BUREAU_TEST_GROUP_SCRIPTS', Path(__file__).resolve().parents[1] / 'templates/scripts'))
@@ -338,6 +339,7 @@ class ProcessGroupTests(unittest.TestCase):
 
     def test_conflicts_eperm_preserves_output_and_trusted_stop(self):
         transaction = c.Transaction.__new__(c.Transaction)
+        transaction.test_route = None
         transaction.repo, transaction.config = self.root, {}
         for code in (0, 130):
             with self.subTest(code=code), patch.object(c.subprocess, 'Popen', return_value=self.child), \
@@ -368,6 +370,7 @@ class ProcessGroupTests(unittest.TestCase):
                                 with self.assertRaises(expected): a.bounded(['gh'], self.root)
                             else:
                                 transaction = c.Transaction.__new__(c.Transaction)
+                                transaction.test_route = None
                                 transaction.repo, transaction.config, transaction.failure_cause = self.root, {}, 'human_hold'
                                 expected = c.ProviderStop
                                 with self.assertRaises(expected): transaction.run(['fixture'], trusted=True)
@@ -610,7 +613,7 @@ _BUREAU_SCRIPTS_DIR="$2"; SCRIPT_REPO="$1"; ISSUE=TST-1; BRANCH=fixture
 EXIT_PUSH_ARMED=1; IMPLEMENT_GATE_TMP="$1/gate-tmp"; mkdir -p "$IMPLEMENT_GATE_TMP"
 IMPLEMENT_GATE_CONTEXT="$IMPLEMENT_GATE_TMP/context"; TOTAL_TIMEOUT=60
 STATUS=COMPLETE; COMMITS_TOTAL=1; THIS_TIMEOUT=1; PROMPT=fixture
-''' + definitions + '\n' + trap + '''
+''' + wrapper_helpers(SCRIPTS / 'bureau-config.sh') + definitions + '\n' + trap + '''
 trap _push_on_exit EXIT
 push_branch_loud() { echo publication >> events; }
 bureau_outcome_signal() { echo "$1" >> causes; }

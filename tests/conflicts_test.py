@@ -385,7 +385,7 @@ _throttle_record() { :; }
         runtime = importlib.util.module_from_spec(spec); spec.loader.exec_module(runtime)
         for code, abort in ((0, None), (124, 'timeout'), (130, 'kill')):
             with self.subTest(code=code):
-                transaction = runtime.Transaction(self.repo, self.settings, 'unused', self.config)
+                transaction = runtime.Transaction(self.repo, self.settings, self.git('rev-parse', 'HEAD'), self.config)
                 transaction.identity = mock.Mock(return_value='before')
                 transaction.checkpoint = mock.Mock()
                 transaction.git = mock.Mock(side_effect=AssertionError('uncertain tree must not be read'))
