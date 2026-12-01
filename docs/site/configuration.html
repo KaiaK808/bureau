@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="151f54b61d7aa422100d90ea871431c82c9b0e1c2c7952f0b7f876dd482be344">
+<meta name="bureau-source-sha256" content="0aa6c83a6ae5d3d6316f928f6830db322d102488cf717b8d3eb22a29b279839c">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2747,9 +2747,12 @@ merge-only implement worker reuse, a nonempty valid branch name selects
 <code>origin/&lt;base_branch&gt;</code>; absent/invalid values use the
 symbolic <code>refs/remotes/origin/HEAD</code>, then
 <code>origin/main</code>. An unresolvable selected base disables the
-merge-only rule. Existing on-origin reuse needs no base. Spec workers
-still reset to committed checkpoints; other stage reset/merge policies
-are unchanged</td>
+merge-only rule. Existing on-origin reuse needs no base. A base name the
+publication boundary cannot pin (an invalid or unpinnable base) stops
+with 24 or 18 before the provider starts, and the origin/HEAD fallback
+applies only to merge-only reuse resolution. Spec workers still reset to
+committed checkpoints; other stage reset/merge policies are
+unchanged</td>
 </tr>
 <tr>
 <td><code>repo.test_command</code></td>

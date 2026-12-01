@@ -647,7 +647,7 @@ provider() { echo pass >> events; return "$3"; }
         with patch.dict(os.environ, {'BUREAU_RUN_ID': run, 'BUREAU_CURRENT_ISSUE': 'TST-1'}), \
                 patch.object(p, 'evidence_store', return_value=p.e.Store(self.control)), \
                 self.provider_launcher(), \
-                patch.object(p.os, 'killpg', side_effect=denied()), \
+                patch.object(p.a.OwnedProcesses, 'signal', side_effect=denied()), \
                 patch.object(p.time, 'monotonic', side_effect=itertools.count(0, 2)):
             code, _, metadata = p._run(options, 'fixture', '', self.root, self.root)
         self.assertEqual(code, 124)

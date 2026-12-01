@@ -152,8 +152,10 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
 
     def test_remote_base_change_during_review_cannot_publish_approval(self):
         self.stacked()
-        worker,result=self.review(code=18,REVIEW_ADVANCE_REF='stack/parent',REVIEW_MOVE_SHA=self.git('rev-parse','origin/main'))
-        self.assertIn('PR head or base advanced during review',result.stdout)
+        worker,result=self.review(code=25,REVIEW_ADVANCE_REF='stack/parent',REVIEW_MOVE_SHA=self.git('rev-parse','origin/main'))
+        self.assertIn('Agent Git publication boundary held',result.stdout+result.stderr)
+        labels=json.loads(self.fixture.linear.read_text())['T-1']['labels']['nodes']
+        self.assertIn('needs-human',[label['name'] for label in labels])
         self.assertEqual(len(list(self.probe.glob('*.json'))),3)
         self.assertFalse((self.repo/'.git/bureau/review-stops.json').exists())
         self.assertEqual(json.loads(self.fixture.linear.read_text())['T-1']['state']['id'],'build_review')
@@ -161,6 +163,29 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
         self.assertNotIn(['pr','comment'],[args[:2] for args in calls])
         self.assertNotIn(['pr','merge'],[args[:2] for args in calls])
         self.assertTrue((worker/'parent-later.txt').exists(),'preserve the checked local validation merge')
+
+    def test_forward_base_advance_after_agents_reaches_pipeline_freshness_check(self):
+        base=self.stacked()
+        # Prepare a descendant commit, then keep the remote at the reviewed
+        # base until the final gh read, after every provider boundary end read.
+        advanced=self.commit_file('stack/parent','late-parent.txt','Late target work\n')
+        self.git('--git-dir',str(self.fixture.origin),'update-ref','refs/heads/stack/parent',base)
+        worker,result=self.review(code=18,REVIEW_LATE_ADVANCE_REF='stack/parent',REVIEW_MOVE_SHA=advanced)
+        self.assertEqual(self.git('--git-dir',str(self.fixture.origin),'rev-parse','refs/heads/stack/parent'),advanced)
+        self.assertEqual(self.git('merge-base',base,advanced),base,'the late move must be forward')
+        self.assertTrue((self.probe/'late-ref-mutated').exists())
+        self.assertIn('PR head or base advanced during review',result.stdout)
+        self.assertNotIn('Agent Git publication boundary held',result.stdout+result.stderr)
+        self.assertEqual(len(list(self.probe.glob('*.json'))),3)
+        self.assertFalse((self.repo/'.git/bureau/review-stops.json').exists())
+        item=json.loads(self.fixture.linear.read_text())['T-1']
+        self.assertEqual(item['state']['id'],'build_review')
+        self.assertNotIn('needs-human',[label['name'] for label in item['labels']['nodes']])
+        calls=[json.loads(line) for line in self.fixture.gh_log.read_text().splitlines()]
+        self.assertNotIn(['pr','comment'],[args[:2] for args in calls])
+        self.assertNotIn(['pr','merge'],[args[:2] for args in calls])
+        self.assertTrue((worker/'parent-later.txt').exists(),'preserve the checked local validation merge')
+        self.assertFalse((worker/'late-parent.txt').exists(),'do not absorb the unreviewed advance')
 
     def test_pinned_base_helper_resolves_its_own_conflict_markers(self):
         self.git('checkout','-qb','stack/parent','main')
