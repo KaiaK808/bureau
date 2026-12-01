@@ -13,6 +13,26 @@ TIMEOUT = float(os.environ.get('BUREAU_CONFLICT_CONTROL_TIMEOUT', '300'))
 
 
 class NegativeControls(unittest.TestCase):
+    def test_wrapper_transaction_regression_mutations(self):
+        cases = (
+            ('bureau-conflicts.py', 'trusted_base=self.base)', 'trusted_base=base)',
+             'test_symbolic_base_pins_wrapper_and_merge_to_one_commit', 'wrapper policy did not receive the merge commit'),
+            ('bureau-conflicts.py', "        self.base = self.git('rev-parse', '--verify', base + '^{commit}').stdout.strip().decode()",
+             '        self.base = base', 'test_invalid_base_uses_existing_refusal_before_routing', 'Declined not raised'),
+            ('bureau-test-wrapper.py', '        if not validate_policy(config)[0]: return None\n', '',
+             'test_disabled_wrapper_never_resolves_policy', 'disabled wrapper resolved policy'),
+            ('bureau-config.sh', '10|16|21|24|25|26|27|124|130)', '10|16|21|25|26|27|124|130)',
+             'test_wrapper_environment_failure_is_not_a_conflict', 'wrapper environment failure became a conflict'),
+        )
+        for name, anchor, replacement, case, expected in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory(prefix='bureau-conflict-routing-mutation-') as directory:
+                scripts = Path(directory).resolve() / 'scripts'; shutil.copytree(ROOT / 'templates/scripts', scripts)
+                originals = snapshot_files(scripts)
+                path = scripts / name; source = path.read_text()
+                self.assertEqual(source.count(anchor), 1)
+                path.write_text(source.replace(anchor, replacement))
+                self.check_failure(scripts, [case], originals=originals, expected=expected)
+
     def check_withdrawal_failure(self, scripts, case, originals, **kwargs):
         return self.check_failure(scripts, [case], 'conflicts_withdrawal_test.py', 'ConflictWithdrawal', originals=originals, **kwargs)
 

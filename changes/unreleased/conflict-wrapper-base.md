@@ -1,0 +1,3 @@
+section: Fixed
+
+- Pin conflict transaction bases once before test wrapper routing so policy and merge use the same commit, bypass wrapper policy resolution for a disabled trusted prefix, and preserve wrapper environment failures as exit 24 instead of conflict 17 with a conflict hold. **Upgrade:** compare installed script drift, resync the complete scripts scope and restart drivers; no configuration migration is required, and custom callers must preserve exit 24 as environment-blocked. Validation: static checks and short offline mutation probes only; the full conflict, withdrawal, remote-hook and negative-control suites require a separate host.

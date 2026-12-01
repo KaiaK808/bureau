@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="4eae8d385cfa2ba0a4c3671c0177080d68ff8e822e7ac22ce99b42ca7b4c7d27">
+<meta name="bureau-source-sha256" content="5390ef28e5672fd1289db8d027e61da87bd468020eeb56ce34b3ffe5deb51770">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2492,6 +2492,15 @@ post-implement hook command; and upstream-port build and test commands.
 Each keeps its existing working directory, environment reduction,
 command timeout, output destination and cancellation ownership. The
 prefix is added to each command, never to a whole provider session.</p>
+<p>Conflict transactions resolve their requested base ref to a commit
+once before routing. Wrapper policy and the merge or rebase use that
+same commit even if the ref moves afterwards; an invalid base uses the
+existing transaction refusal. An absent or empty trusted prefix bypasses
+wrapper policy resolution and retains ordinary merge behavior. A wrapper
+environment failure remains exit 24 (<code>environment-blocked</code>)
+through the merge helper, without a conflict comment or
+conflict-specific <code>needs-human</code> hold; actual conflict repair
+refusals remain exit 17.</p>
 <p>Semgrep, Trivy and Impeccable scans stay outside routing because they
 do not execute project code and already have short bounds and network
 denial. Dependency installation stays outside routing with lifecycle

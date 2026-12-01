@@ -80,6 +80,8 @@ Recorded Bureau heads retain their existing lifecycle: a stopped review's valida
 
 Ticket accounting refines existing exits with `terminal_reason`; it adds no exit code. The only values are `budget` (25), `timeout` (124), `watchdog` (25), `review_capped` (25), `human_hold` (25), `ticket_withdrawn` (Done 0, cancelled/duplicate 26, other inactive state 25), and `stalled` (25). Successful completion, handoffs, waits, infrastructure failures and cancellation 130 have no invented stop reason. See the [stage protocol](stage-protocol.md#ticket-budget-and-progress-stops) for safe-point handling, precedence and persistence. These reasons are separate from learning cause classes.
 
+Conflict transactions and `merge_origin_main_or_abort` preserve wrapper environment failures as 24 (`environment-blocked`). They do not reinterpret a policy or executor setup failure as conflict 17 or add a conflict-specific `needs-human` hold. Invalid merge bases and genuine repair refusals retain the existing transaction refusal and conflict handling. Wrapper executor stops retain their documented codes.
+
 ## Telegram alerts
 
 `alert_telegram` (in `bureau-config.sh`) sends a message when:

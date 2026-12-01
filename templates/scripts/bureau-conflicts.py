@@ -291,7 +291,10 @@ class Transaction:
         self.failure_result_file = failure_result_file
         self.failure_cause = 'human_hold'
         self.termination_uncertain = False
-        self.test_route = provider.test_routing({}, repo, trusted_base=base)
+        # Pin once: wrapper policy and the merge must use the same commit even
+        # if the caller supplied a ref that moves while routing is initialized.
+        self.base = self.git('rev-parse', '--verify', base + '^{commit}').stdout.strip().decode()
+        self.test_route = provider.test_routing({}, repo, trusted_base=self.base)
 
     def git(self, *args, check=True, data=None):
         result = subprocess.run(['git', '-C', str(self.repo), *args], input=data, capture_output=True, env=self.git_env)
@@ -731,7 +734,6 @@ class Transaction:
         head = self.git('rev-parse', 'HEAD').stdout.strip().decode()
         self.head = head
         self.branch = self.git('symbolic-ref', '-q', 'HEAD', check=False).stdout.strip().decode()
-        self.base = self.git('rev-parse', '--verify', self.base + '^{commit}').stdout.strip().decode()
         if (self.git('rev-parse', '--verify', 'MERGE_HEAD', check=False).returncode == 0
                 or any((self.repo / os.fsdecode(self.git('rev-parse', '--git-path', name).stdout).strip()).exists()
                        for name in ('rebase-merge', 'rebase-apply'))):

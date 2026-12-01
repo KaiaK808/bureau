@@ -148,8 +148,8 @@ def git_metadata_dir(checkout, env):
     return path.resolve()
 
 
-def resolve_policy(repo, *, primary_config, trusted_base=None, operator_config=None, tested_checkouts=()):
-    """Freeze trusted content. BUREAU_CONFIG is deliberately never consulted.
+def read_policy_config(repo, *, primary_config, trusted_base=None, operator_config=None, tested_checkouts=()):
+    """Read trusted content. BUREAU_CONFIG is deliberately never consulted.
 
     operator_config is an explicit coordinator argument, never an auto-exported
     environment value. Any chosen config in a tested tree requires a pinned blob.
@@ -180,6 +180,19 @@ def resolve_policy(repo, *, primary_config, trusted_base=None, operator_config=N
             raise PolicyUnavailable(str(exc)) from exc
         config = json.loads(text)
         source = ('operator:' if operator_config is not None else 'primary:') + str(resolved)
+    return config, source
+
+
+def resolve_policy(repo, *, primary_config, trusted_base=None, operator_config=None, tested_checkouts=()):
+    """Freeze policy only from the authoritative configuration."""
+    config, source = read_policy_config(repo, primary_config=primary_config, trusted_base=trusted_base,
+                                      operator_config=operator_config, tested_checkouts=tested_checkouts)
+    return policy_from_config(repo, config, source, tested_checkouts=tested_checkouts)
+
+
+def policy_from_config(repo, config, source, *, tested_checkouts=()):
+    """Resolve a policy from content already read at the trusted boundary."""
+    roots = tuple(dict.fromkeys((Path(repo).resolve(), *(Path(p).resolve() for p in tested_checkouts))))
     argv, timeout = validate_policy(config)
     executable = None
     if argv:
@@ -891,7 +904,11 @@ def routing(repo, *, trusted_base=None, inherit=True, cleanup=True):
         found = subprocess.run(command, capture_output=True, text=True, env=provider.process_env(command), timeout=15)
         if found.returncode == 0: trusted_base = found.stdout.strip()
     try:
-        policy = resolve_policy(checkout, primary_config=config_path, trusted_base=trusted_base)
+        config, source = read_policy_config(checkout, primary_config=config_path, trusted_base=trusted_base)
+        # Determine absence from trusted content, never the caller's config or
+        # the tested head. Disabled routing needs no resolved wrapper policy.
+        if not validate_policy(config)[0]: return None
+        policy = policy_from_config(checkout, config, source)
     except PolicyUnavailable:
         # Match doctor's narrow legacy fallback; malformed visible policy is not absence.
         visible = []

@@ -139,6 +139,81 @@ _throttle_record() { :; }
         self.assertIn('first=ours', (self.repo / 'docs/site/page.html').read_text())
         self.assertIn('last=theirs', (self.repo / 'docs/site/page.html').read_text())
 
+    def routing_runtime(self):
+        spec = importlib.util.spec_from_file_location('conflict_routing_runtime', SCRIPTS / 'bureau-conflicts.py')
+        runtime = importlib.util.module_from_spec(spec); spec.loader.exec_module(runtime)
+        return runtime
+
+    def test_symbolic_base_pins_wrapper_and_merge_to_one_commit(self):
+        self.diverge(generated=False)
+        runtime = self.routing_runtime()
+        route = runtime.provider.test_routing
+        def move_ref(options, repo, trusted_base=None):
+            self.assertEqual(trusted_base, self.base, 'wrapper policy did not receive the merge commit')
+            self.git('update-ref', 'refs/remotes/origin/main', self.head)
+            return route(options, repo, trusted_base=trusted_base)
+        with mock.patch.object(runtime.provider, 'test_routing', side_effect=move_ref):
+            transaction = runtime.Transaction(self.repo, self.settings, 'origin/main', self.config)
+        self.assertEqual(transaction.execute(), 0)
+        self.assertEqual(self.git('rev-list', '--parents', '-1', 'HEAD').split()[1:], [self.head, self.base])
+
+    def test_invalid_base_uses_existing_refusal_before_routing(self):
+        self.config.write_text(json.dumps(self.settings))
+        runtime = self.routing_runtime()
+        blob = self.git('rev-parse', 'HEAD:source.txt')
+        for base in ('missing-base', blob):
+            with self.subTest(base=base), mock.patch.object(runtime.provider, 'test_routing') as route:
+                with self.assertRaisesRegex(runtime.Declined, 'Git operation failed: rev-parse'):
+                    runtime.Transaction(self.repo, self.settings, base, self.config)
+                route.assert_not_called()
+                result = subprocess.run([sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-conflicts.py'),
+                    '--repo', str(self.repo), '--config', str(self.config), '--base', base],
+                    env=self.env, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('Conflict resolution declined: Git operation failed: rev-parse', result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+
+    def test_disabled_wrapper_never_resolves_policy(self):
+        runtime = self.routing_runtime()
+        wrapper = runtime.provider.test_wrapper()
+        for repo_config in ({}, {'test_wrapper': []}):
+            with self.subTest(config=repo_config):
+                self.write('.bureau.json', json.dumps({'repo': repo_config}))
+                self.commit('disabled wrapper policy')
+                pinned = self.git('rev-parse', 'HEAD')
+                # The trusted base, not an enabled caller config, selects absence.
+                caller = {'repo': {'test_wrapper': ['/unavailable-wrapper']}}
+                with mock.patch.object(wrapper, 'policy_from_config', side_effect=AssertionError('disabled wrapper resolved policy')) as resolve:
+                    transaction = runtime.Transaction(self.repo, caller, pinned, self.config)
+                resolve.assert_not_called()
+                self.assertIsNone(transaction.test_route)
+                self.assertEqual(transaction.execute(), 0)
+
+    def test_wrapper_environment_failure_is_not_a_conflict(self):
+        self.write('.bureau.json', json.dumps({'repo': {'test_wrapper': [str(self.root / 'missing-wrapper')]}}))
+        self.commit('unavailable wrapper')
+        self.git('branch', '-f', 'feature', 'HEAD')
+        self.diverge(generated=False)
+        self.config.write_text(json.dumps(self.settings))
+        script = '''set -euo pipefail
+source "$1/bureau-config.sh"
+bureau_ticket_checkpoint() { :; }
+post_comment() { printf 'comment\\n' >> "$FAKE_LINEAR_COMMENTS"; }
+mark_needs_human() { printf 'hold\\n' >> "$FAKE_LINEAR_COMMENTS"; }
+_throttle_should_suppress() { return 1; }
+_throttle_record() { :; }
+merge_origin_main_or_abort "$2" Test
+'''
+        result = subprocess.run(['/bin/bash', '-c', script, 'fixture', str(SCRIPTS), 'fixture'],
+            cwd=self.repo, env={**self.env, 'FAKE_LINEAR_COMMENTS': str(self.comments)},
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 24, 'wrapper environment failure became a conflict: ' + result.stdout + result.stderr)
+        self.assertNotIn('has conflicts', result.stdout)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assertFalse(self.comments.exists())
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.head)
+        self.assertEqual(self.git('status', '--porcelain', '--untracked-files=all'), '')
+
     def test_disabled_resolver_allows_six_character_setext_heading(self):
         heading = 'Summary\n======\n'
         resolved = heading + 'Both intended changes retained.\n'

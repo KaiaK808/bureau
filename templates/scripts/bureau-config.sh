@@ -3193,6 +3193,8 @@ log_escalation() {
 # succeeded. Returns 17 on conflict — the merge is aborted, held and a comment is
 # posted to the issue. The ticket stays held in its current state; control
 # outcomes (withdrawal, silence, ownership and authentication) remain distinct.
+# Wrapper/environment failures retain 24 (environment-blocked), without a
+# conflict comment or conflict-specific needs-human hold.
 #
 # Caller must already be checked out on the branch. By default the helper fetches origin
 # itself so its contract is self-contained — earlier callers relied on
@@ -3240,7 +3242,7 @@ merge_origin_main_or_abort() {
   bureau_ticket_checkpoint "$issue"
   case "$merge_rc" in
     0) return 0 ;;
-    10|16|21|25|26|27|124|130) return "$merge_rc" ;;
+    10|16|21|24|25|26|27|124|130) return "$merge_rc" ;;
   esac
   echo "  ERROR: merge of $base_ref has conflicts. Aborting $stage_label."
   # Throttle the conflict comment to once per hour per issue. Without this,
