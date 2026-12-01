@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="259764c575c5ac4e8aea369de245eee545d16ba5156bac7054bfb383a2e0271f">
+<meta name="bureau-source-sha256" content="1203907ea11530f0b5c8e5ebeb1eba664cbc74b32f42d91d663d354490e5a32f">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1124,24 +1124,24 @@ arbitrary/unprefixed secrets, decode encodings/archives/images,
 reconstruct split values or scan commit messages, intermediate commits,
 unchanged lines, untracked files or local credential stores. Only
 literal token formats in added physical lines are checked.</p>
-<p>The check processes changed paths present in head in batches of at
-most 200, with a hard total limit of 5,000 paths checked before any blob
-read, including the exception policy. A range above that total returns
-blocking <strong>not_measured</strong> with reason
-<code>changed files exceed the secret scan limit</code>, zero findings
-and zero counts; other scan failures keep
+<p>The check processes changed paths present in head in one sorted pass,
+with a fixed total limit of 5,000 paths checked after unsafe-path
+validation and before any blob read, including the exception policy. A
+range above that total returns blocking <strong>not_measured</strong>
+with reason <code>changed files exceed the secret scan limit</code>,
+zero findings and zero counts; other scan failures keep
 <code>secret scan inputs or result unavailable</code>. Each file retains
 its own blob-validated patch and the 1 MiB limit per file version read;
 each Git command retains its 15-second timeout, with no separate
 scanner-wide timeout in the review caller. Non-regular inputs and unsafe
 paths still present in head fail measurement. Limits are fixed in the
 helper and cannot be changed through environment variables, flags or
-repository settings. A report retains at most 20 findings across all
-batches, counts omitted and suppressed findings globally, and redacts
-metadata only after every batch has completed. Omitted findings never
-release the floor. This is a review floor; direct human merges and
-changes after review are outside this scan and still require ordinary
-approval freshness checks.</p>
+repository settings. A report retains at most 20 findings across the
+whole range, counts omitted and suppressed findings globally, and
+redacts metadata only after the entire scan has completed. Omitted
+findings never release the floor. This is a review floor; direct human
+merges and changes after review are outside this scan and still require
+ordinary approval freshness checks.</p>
 <p><strong>Upgrade:</strong> compare installed runtime drift, resync the
 entire <code>scripts</code> scope, and restart drivers together. Update
 the secret helper and review parser together; incompatible finding

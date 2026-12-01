@@ -24,7 +24,7 @@ class SecretScanTests(unittest.TestCase):
                     'GIT_COMMITTER_NAME': 'Fixture', 'GIT_AUTHOR_EMAIL': 'fixture@example.invalid',
                     'GIT_COMMITTER_EMAIL': 'fixture@example.invalid', 'PYTHONDONTWRITEBYTECODE': '1'}
         # Use Git's own executable when available, avoiding platform launchers
-        # for the many short, real Git reads in batched fixtures.
+        # for the many short, real Git reads in large-range fixtures.
         core = Path(subprocess.check_output(['git', '--exec-path'], env=self.env,
                                            text=True, timeout=15).strip())
         if (core / 'git').is_file() and os.access(core / 'git', os.X_OK):
@@ -67,16 +67,16 @@ class SecretScanTests(unittest.TestCase):
         entries.extend('100644 blob ' + 'f' * 40 + '\tfile-' + str(index).zfill(4) + '.txt'
                        for index in range(missing_count))
         tree = self.git('mktree', '--missing', input='\n'.join(entries) + '\n')
-        self.head = self.git('commit-tree', tree, '-p', self.base, '-m', 'test: batched scan fixture')
+        self.head = self.git('commit-tree', tree, '-p', self.base, '-m', 'test: large-range scan fixture')
 
-    def test_more_than_one_batch_of_clean_files_is_measured(self):
+    def test_more_than_200_clean_files_are_measured(self):
         self.commit_files({f'file-{index:04d}.txt': 'ordinary addition\n' for index in range(450)})
         result = self.measure()
         self.assertEqual(result['status'], 'measured', 'large clean range was not measured')
         self.assertEqual(result['findings_count'], 0)
         self.assertFalse(result['blocking'])
 
-    def test_secret_only_in_last_batch_is_masked_and_blocks(self):
+    def test_secret_only_in_last_file_is_masked_and_blocks(self):
         files = {f'file-{index:04d}.txt': 'ordinary addition\n' for index in range(450)}
         files['file-0449.txt'] = self.key + '\n'
         self.commit_files(files)
@@ -86,7 +86,7 @@ class SecretScanTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         result = json.loads(process.stdout)
         self.assertEqual((result['status'], result['findings_count'], result['blocking']),
-                         ('measured', 1, True), 'last batch secret was missed')
+                         ('measured', 1, True), 'last file secret was missed')
         self.assertEqual(result['findings'], [dict(file='file-0449.txt', line=1,
                          rule_id='aws-access-key-id', value='[REDACTED]', locator=self.locator('file-0449.txt'))])
         self.assertNotIn(self.key, process.stdout + process.stderr)
@@ -104,9 +104,10 @@ class SecretScanTests(unittest.TestCase):
                          (0, 0, 0))
         blob.assert_not_called()
 
-    def test_counts_cap_and_metadata_redaction_are_global_across_batches(self):
+    def test_counts_cap_and_metadata_redaction_are_global_across_whole_range(self):
         suppressed_value = 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7'
         omitted_value = suppressed_value[::-1]
+        early_only_value = 'cD4fG7iJ0lM3oP6rS9uV2xY5zA8'
         suppressed_names = [f'file-{index:04d}.txt' for index in (10, 210, 410)]
         rows = [dict(id='generic-secret-assignment', file=name, owner='security-team',
                      reason='Approved synthetic fixture', expires='2099-01-01') for name in suppressed_names]
@@ -119,18 +120,27 @@ class SecretScanTests(unittest.TestCase):
                 files[f'file-{index:04d}.txt'] = self.key + '\n'
         early_name = 'file-0000-' + suppressed_value + '-' + omitted_value + '.txt'
         files[early_name] = files.pop('file-0000.txt')
+        # Only an early addition detects this value; later metadata has no rule context.
+        files['file-0001.txt'] = 'password=' + early_only_value + '\n'
+        late_name = 'file-0200-' + early_only_value + '.txt'
+        files[late_name] = files.pop('file-0200.txt')
         for name in suppressed_names:
             files[name] = 'password=' + suppressed_value + '\n'
         files['file-0449.txt'] = 'password=' + omitted_value + '\n'
+        self.assertLess(sorted(files).index('file-0001.txt'), 200)
+        self.assertGreaterEqual(sorted(files).index(late_name), 200)
         self.commit_files(files)
         result = self.measure()
         self.assertEqual((result['status'], result['blocking']), ('measured', True))
         self.assertEqual((len(result['findings']), result['findings_count'], result['findings_omitted'],
-                          result['findings_suppressed']), (20, 31, 11, 3), 'batch counters were reset')
+                          result['findings_suppressed']), (20, 31, 11, 3), 'range counters were reset')
         self.assertEqual(result['findings'][0]['file'], 'file-0000-[REDACTED]-[REDACTED].txt',
-                         'later batches did not protect earlier metadata')
+                         'later detections did not protect earlier metadata')
         self.assertEqual(result['findings'][0]['locator'], self.locator(early_name))
-        for value in (self.key, suppressed_value, omitted_value):
+        self.assertEqual(result['findings'][10]['file'], 'file-0200-[REDACTED].txt',
+                         'early-only detection did not protect later metadata')
+        self.assertEqual(result['findings'][10]['locator'], self.locator(late_name))
+        for value in (self.key, suppressed_value, omitted_value, early_only_value):
             self.assertNotIn(value, json.dumps(result))
 
     def locator(self, name):
