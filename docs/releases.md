@@ -4,28 +4,31 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-**Release preparation.** This source tree prepares **Bureau v3.11.0**, planned for **2026-12-02**, a minor release on v3.10.0 with source tag `v3.11.0` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.11.0 — Secrets stay on the machine". The [release notes](release-notes.md) and [changelog](../CHANGELOG.md#3110---2026-12-02) cover all six PRs in first-parent merge order and all six fragments, including the locator-anchor fix in #189; #187 has no fragment, so its changelog entry is written directly.
+This source tree contains **Bureau v3.11.0**, published **2026-12-02**, a minor release on v3.10.0. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0), "Bureau v3.11.0 — Secrets stay on the machine", is published as latest on 2026-12-02. Annotated tag `v3.11.0` (tag object `57f24b51eb9bbf7e2216cf9d0231185a859a9f67`) points at merge commit `7183012e271a0e898e02f0dd553cbac58ebdbabd` of [#194](https://github.com/KaiaK808/bureau/pull/194), merged on 2026-12-02. The [release notes](release-notes.md) and [changelog](../CHANGELOG.md#3110---2026-12-02) cover all six PRs in first-parent merge order and all six fragments, including the locator-anchor fix in #189; #187 has no fragment, so its changelog entry is written directly.
 
 The release redacts generated Linear, GitHub and Telegram publication input before transport and refuses CRLF/CR, NUL and other forbidden controls with scanner exit 2. It adds optional local provider-log scan/export and a maintainer-only offline release pre-flight. Committed-secret review now measures up to 5,000 changed files in one pass, retaining a distinct blocking limit reason above that bound. The v3.10.0 publication record and a design foundation specification are documentation only.
 
-From v3.10.0, once published, drain drivers, preserve work and shared records, compare installed drift and resync the complete scripts scope, including the redaction, provider, secrets, scan, acceptance, review-context and hold-context helpers plus the review pipeline, then restart all drivers. No `.bureau.json` keys or defaults change and no new dependency is required. Publication redaction/refusal is on by default, log commands stay optional, and existing optional scanners/charter enrollment stay opt-in. Follow [Upgrade from v3.10.0](migration.md#upgrade-from-v3100) for runnable commands, refusal recovery and restart/dispatch.
+From v3.10.0, drain drivers, preserve work and shared records, compare installed drift and resync the complete scripts scope, including the redaction, provider, secrets, scan, acceptance, review-context and hold-context helpers plus the review pipeline, then restart all drivers. No `.bureau.json` keys or defaults change and no new dependency is required. Publication redaction/refusal is on by default, log commands stay optional, and existing optional scanners/charter enrollment stay opt-in. Follow [Upgrade from v3.10.0](migration.md#upgrade-from-v3100) for runnable commands, refusal recovery and restart/dispatch.
 
 ### v3.11.0 validation record
 
-The merged content baseline is main `dd7449b`. Individual fragments record focused offline checks with explicit coverage limits; the bound-change fragment makes no separate validation claim. The release branch's own suites, review, CI, tested-tree comparison, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
+The merged content baseline is main `dd7449b`. Individual fragments record focused offline checks with explicit coverage limits; the bound-change fragment makes no separate validation claim. The maintainer-supplied release review, both gate suites, release CI, final candidate/tag tree comparisons and published-text pre-flight are recorded below. The release PR changed documentation only. No manual live injection sample was run for v3.11.0, and adopter qualification remains pending.
 
 | Release check | Result / reference |
 |---|---|
-| Independent release review rounds | TBD |
-| macOS gate suite and tested ref | TBD |
-| Remote gate suite and tested ref | TBD |
-| Release PR CI jobs, runs and results | TBD |
-| Release-branch and main push CI jobs, runs and results | TBD |
-| Tag CI jobs, run and result | TBD |
-| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
-| Tag object and merge commit | TBD |
-| Publication date | TBD |
-| Manual live injection sample and adopter qualification | TBD |
+| Independent release review rounds | Two rounds on the release PR. Round 1 on `2a17110` returned CHANGES with one P2 finding: the changelog's Documentation section did not list #187 (design-foundation specification), so the release status wrongly said both documents cover every PR. Fixed in `b4896d8` (documentation only), which describes #187 as proposed functionality with no installed feature or adopter action. Round 2 on `b4896d8` approved with no findings, with file and line evidence. |
+| macOS gate suite and tested ref | Exactly `2a17110`, two shards: 211 of 211 (105 and 106) on the first pass, no reruns (2026-12-02). |
+| Remote gate suite and tested ref | `openclaw-01`, exactly `2a17110`, two shards: 211 of 211 (105 and 106) on the first pass, no reruns (2026-12-02). |
+| Release PR CI jobs, runs and results | [#194](https://github.com/KaiaK808/bureau/pull/194) at `b4896d8`: `test` workflow pull-request [run 46883332742](https://github.com/KaiaK808/bureau/actions/runs/46883332742), passed on the first attempt. |
+| Release-branch and main push CI jobs, runs and results | Release-branch push at `b4896d8`: `test` workflow [run 46883322074](https://github.com/KaiaK808/bureau/actions/runs/46883322074), passed on the first attempt. Main push on merge commit `7183012`: `test` workflow [run 46907451678](https://github.com/KaiaK808/bureau/actions/runs/46907451678), passed on the first attempt. Content baseline main `dd7449b` (before the release branch): `test` workflow [run 46833371673](https://github.com/KaiaK808/bureau/actions/runs/46833371673), passed on its second attempt; on the first attempt hosted macOS full shard 4/7 failed in the ticket kill-switch test with a 45-second subprocess timeout on a slow runner, and the rerun of the failed job passed. |
+| Tag CI jobs, run and result | Tag `v3.11.0`: `test` workflow [run 46907480298](https://github.com/KaiaK808/bureau/actions/runs/46907480298), passed on the first attempt. |
+| Final candidate/tag tested-tree comparison (`release_verify`) | `python3 scripts/release_verify.py 2a17110 b4896d8`, `python3 scripts/release_verify.py 2a17110 7183012` and `python3 scripts/release_verify.py 2a17110 v3.11.0` passed: `templates/`, `tests/` and `scripts/` are tree-identical to the tested head `2a17110`; `b4896d8` changed documentation only. |
+| Published-text pre-flight (`release_preflight`) | `scripts/release_preflight.py` with private terms: 0 hits on the release head before merge and 0 hits on the tag. |
+| Tag object and merge commit | Annotated tag `v3.11.0`, tag object `57f24b51eb9bbf7e2216cf9d0231185a859a9f67`, on merge commit `7183012e271a0e898e02f0dd553cbac58ebdbabd` of [#194](https://github.com/KaiaK808/bureau/pull/194), merged 2026-12-02. |
+| Publication date | [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0), "Bureau v3.11.0 — Secrets stay on the machine", published 2026-12-02 and marked latest. |
+| Manual live injection sample and adopter qualification | Manual live injection sample: not run for v3.11.0. Adopter qualification: none recorded yet; adopting installations resync later, each on a separate maintainer decision. |
+
+The published-text pre-flight ran after the maintainer's publication go and before the merge; the documented order runs it before the publication question.
 
 See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.10.0 validation below does not validate v3.11.0.
 
@@ -33,7 +36,7 @@ See [release validation](release-notes.md#validation), [known limitations](relea
 
 ### v3.10.0
 
-**Bureau v3.10.0**, published **2026-11-28**, is a minor release on v3.9.2. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0), "Bureau v3.10.0 — Merge charter, inherited-profile doctor and commit secret scan", remains the latest published release until v3.11.0 is published. Annotated tag `v3.10.0` (tag object `2f67b67`) points at merge commit `d110d8b` of [#184](https://github.com/KaiaK808/bureau/pull/184), merged on 2026-11-28. The [release notes](release-notes-v3.10.0.md) and [changelog](../CHANGELOG.md#3100---2026-11-28) cover the merged changes; the notes list all 14 PRs in first-parent order, including the two test-only PRs without a fragment: the test timing update and the secret source check fix.
+**Bureau v3.10.0**, published **2026-11-28**, is a minor release on v3.9.2. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0), "Bureau v3.10.0 — Merge charter, inherited-profile doctor and commit secret scan", is now the previous stable release. Annotated tag `v3.10.0` (tag object `2f67b67`) points at merge commit `d110d8b` of [#184](https://github.com/KaiaK808/bureau/pull/184), merged on 2026-11-28. The [release notes](release-notes-v3.10.0.md) and [changelog](../CHANGELOG.md#3100---2026-11-28) cover the merged changes; the notes list all 14 PRs in first-parent order, including the two test-only PRs without a fragment: the test timing update and the secret source check fix.
 
 The release adds opt-in merge-charter enrollment, approved queues and human exception classes; doctor checks of inherited Claude profiles with auto-memory forced off for stage runs; and an always-on committed-secret review floor. It also adds trusted merge publishers, optional offline acceptance contracts, a dormant test wrapper, local serial suite reruns, dispatcher shutdown settlement, process-control diagnostics and security/publication documentation.
 
@@ -60,7 +63,7 @@ See [release validation](release-notes-v3.10.0.md#validation), [known limitation
 
 ### v3.9.2
 
-**Bureau v3.9.2**, published **2026-11-24**, is a patch release on v3.9.0. Annotated tag `v3.9.2` (tag object `ccc3a09`) points at merge commit `8b342bc` of [#172](https://github.com/KaiaK808/bureau/pull/172), merged on 2026-11-24. Its [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.2), "Bureau v3.9.2 — Decision answers, merge approval binding and Trivy parsing", is now the previous stable release. The [release notes](release-notes-v3.9.2.md) and [changelog](../CHANGELOG.md#392---2026-11-24) cover [#165](https://github.com/KaiaK808/bureau/pull/165), [#166](https://github.com/KaiaK808/bureau/pull/166), [#167](https://github.com/KaiaK808/bureau/pull/167), [#168](https://github.com/KaiaK808/bureau/pull/168) and [#169](https://github.com/KaiaK808/bureau/pull/169) in first-parent merge order.
+**Bureau v3.9.2**, published **2026-11-24**, is a patch release on v3.9.0. Annotated tag `v3.9.2` (tag object `ccc3a09`) points at merge commit `8b342bc` of [#172](https://github.com/KaiaK808/bureau/pull/172), merged on 2026-11-24. Its [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.2), "Bureau v3.9.2 — Decision answers, merge approval binding and Trivy parsing", is an earlier stable release. The [release notes](release-notes-v3.9.2.md) and [changelog](../CHANGELOG.md#392---2026-11-24) cover [#165](https://github.com/KaiaK808/bureau/pull/165), [#166](https://github.com/KaiaK808/bureau/pull/166), [#167](https://github.com/KaiaK808/bureau/pull/167), [#168](https://github.com/KaiaK808/bureau/pull/168) and [#169](https://github.com/KaiaK808/bureau/pull/169) in first-parent merge order.
 
 The release changes implementation decision answers to require a later reply beginning with the exact `Answer: <hold-id>` line and a nonblank body, binds merge approvals to the reviewed head and target branch, and narrows Trivy ignore-comment stripping and Yarn plain-value parsing. The v3.9.0 publication record is also included. Target validation remains observational.
 

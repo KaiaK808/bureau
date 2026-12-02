@@ -1,8 +1,8 @@
 # Bureau v3.11.0 — Secrets stay on the machine
 
-**Release preparation · planned 2026-12-02 · source tag `v3.11.0` once published.** v3.11.0 is a minor release on [v3.10.0](release-notes-v3.10.0.md). Tagging and publication remain separate maintainer operations; the planned date is not a publication record.
+**Published release · 2026-12-02 · source tag `v3.11.0`.** The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0), "Bureau v3.11.0 — Secrets stay on the machine", is published as latest on 2026-12-02. Annotated tag `v3.11.0` (tag object `57f24b51eb9bbf7e2216cf9d0231185a859a9f67`) points at merge commit `7183012e271a0e898e02f0dd553cbac58ebdbabd` of [#194](https://github.com/KaiaK808/bureau/pull/194), merged on 2026-12-02. v3.11.0 is a minor release on [v3.10.0](release-notes-v3.10.0.md).
 
-The release includes [#186](https://github.com/KaiaK808/bureau/pull/186), [#187](https://github.com/KaiaK808/bureau/pull/187), [#188](https://github.com/KaiaK808/bureau/pull/188), [#189](https://github.com/KaiaK808/bureau/pull/189), [#190](https://github.com/KaiaK808/bureau/pull/190) and [#192](https://github.com/KaiaK808/bureau/pull/192) in first-parent merge order. All content changes are merged. The [changelog](../CHANGELOG.md#3110---2026-12-02) collects all six unreleased fragments; #187 contains design documentation without a fragment. The locator-anchor fix belongs to #189.
+The release includes [#186](https://github.com/KaiaK808/bureau/pull/186), [#187](https://github.com/KaiaK808/bureau/pull/187), [#188](https://github.com/KaiaK808/bureau/pull/188), [#189](https://github.com/KaiaK808/bureau/pull/189), [#190](https://github.com/KaiaK808/bureau/pull/190) and [#192](https://github.com/KaiaK808/bureau/pull/192) in first-parent merge order. All content changes are merged. The [changelog](../CHANGELOG.md#3110---2026-12-02) collects all six release fragments; #187 contains design documentation without a fragment. The locator-anchor fix belongs to #189.
 
 ## What changed since v3.10.0
 
@@ -63,7 +63,7 @@ The v3 exit vocabulary is unchanged. Scanner exit 2 is a local scanner failure, 
 
 ## Upgrade an existing installation
 
-**From v3.10.0, once v3.11.0 is published.** Follow [Upgrade from v3.10.0](migration.md#upgrade-from-v3100) for source selection, drain/backup, drift comparison, complete scripts preview/apply, optional local log commands, refusal recovery, diagnostics and restart/dispatch recipes. Resync `bureau-redact.py` with the provider, secrets, scan, acceptance, review-context and hold-context helpers, `bureau-config.sh` and `code-review-pipeline.sh`, plus the remaining scripts scope. Restart every driver together. No interfaces, CI or workflows resync is required; `--update` remains configuration-only.
+**From v3.10.0.** Follow [Upgrade from v3.10.0](migration.md#upgrade-from-v3100) for source selection, drain/backup, drift comparison, complete scripts preview/apply, optional local log commands, refusal recovery, diagnostics and restart/dispatch recipes. Resync `bureau-redact.py` with the provider, secrets, scan, acceptance, review-context and hold-context helpers, `bureau-config.sh` and `code-review-pipeline.sh`, plus the remaining scripts scope. Restart every driver together. No interfaces, CI or workflows resync is required; `--update` remains configuration-only.
 
 Outbound redaction and control-character refusal take effect without opt-in. The committed-secret floor stays on. Log scan/export remain explicit local commands; release pre-flight and the two documentation merges require no adopter action beyond the source update. There is no new design-foundation runtime to enable.
 
@@ -90,22 +90,25 @@ The merged content baseline is main `dd7449b`. Changes follow first-parent merge
 
 The fragments record focused offline checks at their individual revisions: pre-flight matcher/tree/batch/symlink/scaling cases on current and system Python; log export regressions, negative controls and performance checks on Python 3.9.6 and 3.14.7; real-jq malformed-locator regressions; and 40 outbound-publication plus 42 secret tests in the publication fix round. The committed-scan bound fragment states no separate validation result. The v3.10.0 publication facts are maintainer-supplied. See [fragment validation](../CHANGELOG.md#3110---2026-12-02); these historical checks do not qualify the combined release.
 
-The release branch's own validation remains to be run by the maintainer. No combined gate suite, release CI, live endpoint, manual live injection sample or adopting-installation validation is claimed here:
+The maintainer-supplied release review, both gate suites, release CI, final candidate/tag tree comparisons and published-text pre-flight are recorded below. The release PR changed documentation only. No manual live injection sample was run for v3.11.0, and adopter qualification remains pending.
 
 | Release check | Result / reference |
 |---|---|
-| Independent release review rounds | TBD |
-| macOS gate suite and tested ref | TBD |
-| Remote gate suite and tested ref | TBD |
-| Release PR CI jobs, runs and results | TBD |
-| Release-branch and main push CI jobs, runs and results | TBD |
-| Tag CI jobs, run and result | TBD |
-| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
-| Tag object and merge commit | TBD |
-| Publication date | TBD |
-| Manual live injection sample and adopter qualification | TBD |
+| Independent release review rounds | Two rounds on the release PR. Round 1 on `2a17110` returned CHANGES with one P2 finding: the changelog's Documentation section did not list #187 (design-foundation specification), so the release status wrongly said both documents cover every PR. Fixed in `b4896d8` (documentation only), which describes #187 as proposed functionality with no installed feature or adopter action. Round 2 on `b4896d8` approved with no findings, with file and line evidence. |
+| macOS gate suite and tested ref | Exactly `2a17110`, two shards: 211 of 211 (105 and 106) on the first pass, no reruns (2026-12-02). |
+| Remote gate suite and tested ref | `openclaw-01`, exactly `2a17110`, two shards: 211 of 211 (105 and 106) on the first pass, no reruns (2026-12-02). |
+| Release PR CI jobs, runs and results | [#194](https://github.com/KaiaK808/bureau/pull/194) at `b4896d8`: `test` workflow pull-request [run 46883332742](https://github.com/KaiaK808/bureau/actions/runs/46883332742), passed on the first attempt. |
+| Release-branch and main push CI jobs, runs and results | Release-branch push at `b4896d8`: `test` workflow [run 46883322074](https://github.com/KaiaK808/bureau/actions/runs/46883322074), passed on the first attempt. Main push on merge commit `7183012`: `test` workflow [run 46907451678](https://github.com/KaiaK808/bureau/actions/runs/46907451678), passed on the first attempt. Content baseline main `dd7449b` (before the release branch): `test` workflow [run 46833371673](https://github.com/KaiaK808/bureau/actions/runs/46833371673), passed on its second attempt; on the first attempt hosted macOS full shard 4/7 failed in the ticket kill-switch test with a 45-second subprocess timeout on a slow runner, and the rerun of the failed job passed. |
+| Tag CI jobs, run and result | Tag `v3.11.0`: `test` workflow [run 46907480298](https://github.com/KaiaK808/bureau/actions/runs/46907480298), passed on the first attempt. |
+| Final candidate/tag tested-tree comparison (`release_verify`) | `python3 scripts/release_verify.py 2a17110 b4896d8`, `python3 scripts/release_verify.py 2a17110 7183012` and `python3 scripts/release_verify.py 2a17110 v3.11.0` passed: `templates/`, `tests/` and `scripts/` are tree-identical to the tested head `2a17110`; `b4896d8` changed documentation only. |
+| Published-text pre-flight (`release_preflight`) | `scripts/release_preflight.py` with private terms: 0 hits on the release head before merge and 0 hits on the tag. |
+| Tag object and merge commit | Annotated tag `v3.11.0`, tag object `57f24b51eb9bbf7e2216cf9d0231185a859a9f67`, on merge commit `7183012e271a0e898e02f0dd553cbac58ebdbabd` of [#194](https://github.com/KaiaK808/bureau/pull/194), merged 2026-12-02. |
+| Publication date | [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0), "Bureau v3.11.0 — Secrets stay on the machine", published 2026-12-02 and marked latest. |
+| Manual live injection sample and adopter qualification | Manual live injection sample: not run for v3.11.0. Adopter qualification: none recorded yet; adopting installations resync later, each on a separate maintainer decision. |
 
-Before publication, record exact refs and results, run [release tree verification](releases.md#verify-the-tested-release-trees) and the [published-text pre-flight](releases.md#pre-flight-the-published-text). This release preparation changes documentation only; templates, tests and scripts must remain identical to `dd7449b`. The manual live injection sample remains a separate checklist item.
+The published-text pre-flight ran after the maintainer's publication go and before the merge; the documented order runs it before the publication question.
+
+See [release tree verification](releases.md#verify-the-tested-release-trees) and the [published-text pre-flight](releases.md#pre-flight-the-published-text) for the procedures. The manual live injection sample remains a separate release-checklist item.
 
 ## Known limitations
 
