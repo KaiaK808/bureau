@@ -30,6 +30,8 @@ Pending changes are recorded in [changes/unreleased/](changes/unreleased/).
 
 - Record the published v3.10.0 tag and merge commit, the GitHub Release, all six release review rounds and their limits, both gate suites passing on the first pass without reruns, release CI results and the earlier artifact-upload job rerun, and the tested-tree comparisons; refresh install and upgrade markers and the static manual. Documentation only; update the source checkout for this record, with no adopting-repository resync or compatibility change. Validated with `python3 -B scripts/changelog.py check`, `python3 -B scripts/render_docs.py` and `git diff --check`; `bash tests/test_docs.sh` and `python3 -B scripts/release_verify.py v3.10.0 HEAD` passed; the full suite was not rerun because `templates/`, `tests/` and `scripts/` are tree-identical to the tag and to the tested release head. Release and CI facts are maintainer-supplied; main and tag CI passed on the first attempt, no manual live injection sample was run and adopter qualification remains pending.
 
+- Add the design foundation specification, plan, tasks, data model, research and contracts as a proposal for a future design foundation, brand import, UX holds and review evidence. Documentation only: the proposed commands, gates and configuration are not installed, and no adopter action is required.
+
 ## [3.10.0] - 2026-11-28
 
 ### Added

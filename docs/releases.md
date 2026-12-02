@@ -4,7 +4,7 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-**Release preparation.** This source tree prepares **Bureau v3.11.0**, planned for **2026-12-02**, a minor release on v3.10.0 with source tag `v3.11.0` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.11.0 — Secrets stay on the machine". The [release notes](release-notes.md) and [changelog](../CHANGELOG.md#3110---2026-12-02) cover all six PRs in first-parent merge order and all six fragments, including the locator-anchor fix in #189; #187 has no fragment.
+**Release preparation.** This source tree prepares **Bureau v3.11.0**, planned for **2026-12-02**, a minor release on v3.10.0 with source tag `v3.11.0` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.11.0 — Secrets stay on the machine". The [release notes](release-notes.md) and [changelog](../CHANGELOG.md#3110---2026-12-02) cover all six PRs in first-parent merge order and all six fragments, including the locator-anchor fix in #189; #187 has no fragment, so its changelog entry is written directly.
 
 The release redacts generated Linear, GitHub and Telegram publication input before transport and refuses CRLF/CR, NUL and other forbidden controls with scanner exit 2. It adds optional local provider-log scan/export and a maintainer-only offline release pre-flight. Committed-secret review now measures up to 5,000 changed files in one pass, retaining a distinct blocking limit reason above that bound. The v3.10.0 publication record and a design foundation specification are documentation only.
 
