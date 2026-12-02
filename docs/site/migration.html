@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="5e930f075851fb2541fd318a4cd7f35497a61072ba57c81bc3216a64240894b6">
+<meta name="bureau-source-sha256" content="0f2e173fb5e94d77b58d10f45a2f8a4267a6e201aac0fc23ed23dd602e6f935f">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -416,17 +416,21 @@ for example <code>post_comment</code>,
 <code>sed -n '/^post_comment() {/,/^}/p'</code>, must now also copy
 <code>bureau_redact</code>, <code>_bureau_redact_snapshot</code> and
 <code>_bureau_redact_python</code>. It must set
-<code>_BUREAU_SCRIPTS_DIR</code> to the directory that holds the
-installed <code>bureau-redact.py</code>, <code>bureau-secrets.py</code>
-and <code>bureau-provider.py</code>, and keep <code>python3</code> on
-<code>PATH</code>. Without them the copied helper stops with a
-missing-command error or withholds the publication with
+<code>_BUREAU_SCRIPTS_DIR</code> to the complete installed scripts
+directory, whose <code>bureau-redact.py</code> loads
+<code>bureau-secrets.py</code>, <code>bureau-scan.py</code> and
+<code>bureau-provider.py</code>, and keep <code>python3</code> on
+<code>PATH</code>. The copied callers keep needing their other existing
+helpers as before. Without the three redaction helpers, the directory or
+<code>python3</code>, a copied caller stops with a missing-command error
+or withholds the publication with
 <code>Secret scanner failed; publication stopped.</code>, so tests that
 expect a comment or alert fail after the resync. To find such tests,
-search the adopting repository's test tree for function copies from
-<code>bureau-config.sh</code>:</p>
+list the test files that name <code>bureau-config.sh</code>, then
+inspect each for function copies; a copy can span several lines, and a
+path held in a variable or built at run time does not match:</p>
 <div class="sourceCode" id="cb11"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">grep</span> <span class="at">-rn</span> <span class="st">&#39;bureau-config.sh&#39;</span> tests <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-E</span> <span class="st">&quot;sed -n|awk&quot;</span></span></code></pre></div>
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">grep</span> <span class="at">-rl</span> <span class="st">&#39;bureau-config[.]sh&#39;</span> tests</span></code></pre></div>
 <p>Bureau's own test harness copies the three helpers the same way in
 <code>tests/lib/harness.sh</code>.</p>
 <h3 id="optional-local-provider-log-scan-and-export">Optional local

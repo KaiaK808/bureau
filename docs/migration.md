@@ -163,10 +163,10 @@ Semgrep, Trivy and merge-charter enrollment remain opt-in with their existing co
 
 ### Adopting-repository tests that copy single helpers
 
-Generated comments, Telegram alerts, implementation holds and the acceptance brief now pass through `bureau_redact` in `scripts/bureau-config.sh`. Tests that source the whole file need no change. A test that copies single functions out of that file, for example `post_comment`, `comment_on_branch_pr`, `alert_telegram` or `post_implementation_hold` with `sed -n '/^post_comment() {/,/^}/p'`, must now also copy `bureau_redact`, `_bureau_redact_snapshot` and `_bureau_redact_python`. It must set `_BUREAU_SCRIPTS_DIR` to the directory that holds the installed `bureau-redact.py`, `bureau-secrets.py` and `bureau-provider.py`, and keep `python3` on `PATH`. Without them the copied helper stops with a missing-command error or withholds the publication with `Secret scanner failed; publication stopped.`, so tests that expect a comment or alert fail after the resync. To find such tests, search the adopting repository's test tree for function copies from `bureau-config.sh`:
+Generated comments, Telegram alerts, implementation holds and the acceptance brief now pass through `bureau_redact` in `scripts/bureau-config.sh`. Tests that source the whole file need no change. A test that copies single functions out of that file, for example `post_comment`, `comment_on_branch_pr`, `alert_telegram` or `post_implementation_hold` with `sed -n '/^post_comment() {/,/^}/p'`, must now also copy `bureau_redact`, `_bureau_redact_snapshot` and `_bureau_redact_python`. It must set `_BUREAU_SCRIPTS_DIR` to the complete installed scripts directory, whose `bureau-redact.py` loads `bureau-secrets.py`, `bureau-scan.py` and `bureau-provider.py`, and keep `python3` on `PATH`. The copied callers keep needing their other existing helpers as before. Without the three redaction helpers, the directory or `python3`, a copied caller stops with a missing-command error or withholds the publication with `Secret scanner failed; publication stopped.`, so tests that expect a comment or alert fail after the resync. To find such tests, list the test files that name `bureau-config.sh`, then inspect each for function copies; a copy can span several lines, and a path held in a variable or built at run time does not match:
 
 ```sh
-grep -rn 'bureau-config.sh' tests | grep -E "sed -n|awk"
+grep -rl 'bureau-config[.]sh' tests
 ```
 
 Bureau's own test harness copies the three helpers the same way in `tests/lib/harness.sh`.
