@@ -2,9 +2,9 @@
 # Compatibility entry point. New pipelines use run_stage_for + bureau-provider.py.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-# The provider needs none of the Bureau secrets (bureau_without_secrets).
-# shellcheck source=templates/scripts/bureau-env.sh
-source "$SCRIPT_DIR/bureau-env.sh"
+# The compatibility entry uses the same remote snapshots and secret boundary.
+# shellcheck source=templates/scripts/bureau-config.sh
+source "$SCRIPT_DIR/bureau-config.sh"
 export BUREAU_RUNNER_IMPLEMENT=codex
 SCHEMA=""
 while [ "$#" -gt 0 ]; do
@@ -18,12 +18,15 @@ while [ "$#" -gt 0 ]; do
     *) break ;;
   esac
 done
-ARGS=(--stage implement --prompt-file -)
+ARGS=()
 [ -n "$SCHEMA" ] && ARGS+=(--schema "$SCHEMA")
 if [ "$#" = 1 ]; then
-  printf '%s' "$1" | bureau_without_secrets python3 -I -B "$SCRIPT_DIR/bureau-provider.py" "${ARGS[@]}"
+  run_stage_for implement ${ARGS[@]+"${ARGS[@]}"} "$1"
 elif [ "$#" = 0 ]; then
-  bureau_without_secrets python3 -I -B "$SCRIPT_DIR/bureau-provider.py" "${ARGS[@]}"
+  PROMPT_FILE=$(mktemp)
+  trap 'rm -f "$PROMPT_FILE"' EXIT
+  cat > "$PROMPT_FILE"
+  run_stage_for implement ${ARGS[@]+"${ARGS[@]}"} --prompt-file "$PROMPT_FILE"
 else
   echo 'Expected one prompt or stdin' >&2; exit 2
 fi

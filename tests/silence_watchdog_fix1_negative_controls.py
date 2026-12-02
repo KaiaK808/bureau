@@ -51,7 +51,7 @@ controls=[
     ('watchdog-off stream failure discards success','bureau-provider.py',
      lambda source:replace_once(source,"if stream_error and options.get('silence_timeout_seconds') and not interrupted and not timed_out:",
                                 'if stream_error and not interrupted and not timed_out:'),
-     'ProviderRegressions.test_watchdog_off_inherited_stdout_preserves_success',
+     'ProviderRegressions.test_watchdog_off_stream_error_preserves_success',
      'watchdog-off pipe observation discarded success'),
     ('withdrawal latch cancels siblings','code-review-pipeline.sh',
      lambda source:replace_once(source,'    # Withdrawal waits for every current call, including inactive\'s exit 25.',

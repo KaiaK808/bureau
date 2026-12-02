@@ -162,7 +162,7 @@ If the issue has no external API surface, emit:
 
 After the marker, write a concise markdown body with inline doc URLs. No preamble, no closing summary. Be terse." 2>&1) || RESEARCH_RC=$?
 
-  [ "$RESEARCH_RC" != 130 ] || exit 130
+  case "$RESEARCH_RC" in 18|20|24|25|124|130) exit "$RESEARCH_RC" ;; esac
   bureau_ticket_checkpoint "$ISSUE" latched
 
   # Extract the marker from anywhere in the output (not just line 1).
@@ -448,7 +448,7 @@ if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
   echo "  [DRY_RUN] would: git push -u origin HEAD ($BRANCH)"
 else
   bureau_ticket_checkpoint "$ISSUE"
-  git push -u origin HEAD
+  bureau_publish_stage HEAD || exit $?
   echo "  Pushed branch: $BRANCH"
 fi
 
@@ -489,7 +489,7 @@ Branch: \`$BRANCH\`
 Spec dir: \`$SPEC_DIR\`
 
 Constraints: do not invent requirements. If a section has no source material, write 'Not specified.' Keep sections 1-4 short; section 5 must be complete." 2>&1) || DIGEST_RC=$?
-  [ "$DIGEST_RC" != 130 ] || exit 130
+  case "$DIGEST_RC" in 18|20|24|25|124|130) exit "$DIGEST_RC" ;; esac
   [ "$DIGEST_RC" = 0 ] || SPEC_DIGEST="${SPEC_DIGEST}Spec digest generation failed"
 fi
 

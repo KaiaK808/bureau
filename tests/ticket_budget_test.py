@@ -228,6 +228,14 @@ print(json.dumps({'data': {'issue': {'branchName': 'main', 'comments': {
                               env={**self.env,**env},cwd=self.repo,text=True,capture_output=True,timeout=15)
 
     def loop(self,count=6,**env):
+        # Budget loops are real stages, with an observable remote and ticket ref.
+        origin = self.root / 'loop-origin.git'
+        if not origin.exists():
+            subprocess.run(['git','init','-q','--bare',str(origin)],check=True)
+            subprocess.run(['git','-C',str(self.repo),'remote','add','origin',str(origin)],check=True)
+            subprocess.run(['git','-C',str(self.repo),'push','-q','origin','main'],check=True)
+            subprocess.run(['git','-C',str(self.repo),'checkout','-q','-b','ticket'],check=True)
+            subprocess.run(['git','-C',str(self.repo),'push','-q','origin','ticket'],check=True)
         script = '''source scripts/bureau-config.sh
 bureau_issue_snapshot() { printf '%s' '{"identifier":"TEAM-1","state":{"id":"active"}}'; }
 for n in $(seq 1 "$1"); do

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # A successful semantic repair followed by a failing HEAD read hands over no
-# resolver cause: the later failure keeps its own cause (other), exit 17.
+# resolver cause: the later Git read failure keeps its own cause (other), exit 18.
 import importlib.util, json, os, subprocess, sys, tempfile, uuid
 from pathlib import Path
 
@@ -12,6 +12,11 @@ e = importlib.util.module_from_spec(spec); spec.loader.exec_module(e)
 with tempfile.TemporaryDirectory(prefix='bureau-test-handoff-') as directory:
     repo=Path(directory)
     for args in [('init','-q','-b','main'),git_maintenance.OFF_CONFIG,('config','user.name','Fixture'),('config','user.email','fixture@example.invalid'),('commit','-qm','fixture','--allow-empty')]:
+        subprocess.run(['git','-C',str(repo),*args],check=True)
+    # Publication admission needs the same protected and ticket refs as a worker.
+    for args in [('init','-q','--bare',str(repo/'.fake-origin.git')),
+                 ('remote','add','origin',str(repo/'.fake-origin.git')),
+                 ('push','-q','origin','main'),('checkout','-qb','feature'),('push','-q','origin','feature')]:
         subprocess.run(['git','-C',str(repo),*args],check=True)
     (repo/'.bureau.json').write_text('{}')
     head=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip()
@@ -51,7 +56,7 @@ merge_origin_main_or_abort T-1 'Code Review' || rc=$?
 printf 'enclosing-exit=%s\n' "$rc" >> "$TRACE"
 exit "$rc"
 """
-    env={**os.environ,'SOURCE_CONFIG':str(scripts/'bureau-config.sh'),'BUREAU_CONFIG':str(repo/'.bureau.json'),
+    env={**os.environ,'SOURCE_CONFIG':str(scripts/'bureau-config.sh'),'BUREAU_CONFIG':str(repo/'.bureau.json'),'BRANCH':'feature',
          'BUREAU_RUN_ID':run,'BUREAU_STAGE_ATTEMPT_ID':attempt,'BUREAU_DRY_RUN':'0','TRACE':str(trace)}
     result=subprocess.run(['/bin/bash','-c',shell],cwd=repo,env=env,capture_output=True,text=True,timeout=30)
     store.end_attempt(run,attempt,result.returncode,head)
@@ -61,6 +66,6 @@ exit "$rc"
     events=trace.read_text().splitlines()
     actual={'exit':result.returncode,'cause_class':rows[-1]['cause_class'],'outcome_signals':signals,'events':events}
     print(json.dumps(actual,sort_keys=True),flush=True)
-    assert events==['transaction-exit-0-semantic-true','head-read-failed','comment','hold','enclosing-exit=17'], (events,result.stdout,result.stderr)
-    assert (result.returncode,rows[-1]['cause_class'],signals)==(17,'other',[]), actual
+    assert events==['transaction-exit-0-semantic-true','head-read-failed','enclosing-exit=18'], (events,result.stdout,result.stderr)
+    assert (result.returncode,rows[-1]['cause_class'],signals)==(18,'other',[]), actual
 print('PASS successful repair then failed HEAD read keeps cause other')

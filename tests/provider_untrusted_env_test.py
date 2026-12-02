@@ -14,13 +14,14 @@ import importlib.util
 import json
 import os
 import shlex
-import shutil
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from runtime_fixture import copy_provider_support, without_boundary
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'templates/scripts/bureau-provider.py'
@@ -87,7 +88,7 @@ class UntrustedEnvProviderTests(unittest.TestCase):
                     'LANG': 'C',
                     'PATH': str(self.bin) + os.pathsep + os.environ['PATH'],
                     'BUREAU_PROVIDER_LOG_DIR': str(self.root / 'evidence'),
-                    'HOME': str(self.root / 'home'), 'CLAUDE_CONFIG_DIR': str(self.root / 'claude-profile')}
+                    'TMPDIR': str(self.root), 'HOME': str(self.root / 'home'), 'CLAUDE_CONFIG_DIR': str(self.root / 'claude-profile')}
         (self.root / 'home').mkdir(); (self.root / 'claude-profile').mkdir()
         self.env.pop('BUREAU_CLAUDE_CONFIG_DIR', None)
 
@@ -105,7 +106,11 @@ class UntrustedEnvProviderTests(unittest.TestCase):
     def seen(self, runner, phase):
         path = self.root / (runner + '.' + phase + '.json')
         self.assertTrue(path.exists(), runner + ' ' + phase + ' did not run')
-        return json.loads(path.read_text())
+        seen = json.loads(path.read_text())
+        if phase == 'run':
+            evidence = max((self.root / 'evidence').glob('*/result.json'), key=lambda p: p.stat().st_mtime).parent
+            seen = without_boundary(self, seen, evidence / 'git-boundary', self.env['PATH'])
+        return seen
 
     def test_git_credentials_in_the_login_check_and_agent(self):
         include = self.root / 'inherited.config'; include.write_text('')
@@ -147,6 +152,11 @@ class UntrustedEnvProviderTests(unittest.TestCase):
                         self.assertEqual({k:v for k,v in seen.items() if k.startswith(('GIT_CONFIG_KEY_', 'GIT_CONFIG_VALUE_'))
                                           or k in GIT_OFF}, GIT_OFF)
 
+    def assert_same_phase_environment(self, runner):
+        child, login = self.seen(runner, 'run'), self.seen(runner, 'auth')
+        differences = sorted(k for k in child.keys() | login.keys() if child.get(k) != login.get(k))
+        self.assertEqual(differences, [], 'child/login environment differs beyond the validated boundary additions')
+
     def assert_no_secret(self, seen, label):
         # assertTrue/assertFalse, never assertIn on the environment: a failure must name the
         # variable, not print the whole environment (it holds the runner's real variables).
@@ -171,6 +181,7 @@ class UntrustedEnvProviderTests(unittest.TestCase):
                             self.assertEqual(seen.get(name), value, runner + ' ' + phase + ' lost ' + name)
                         self.assertEqual(seen['PATH'], self.env['PATH'])
                         self.assertEqual(seen['LANG'], 'C')
+                    self.assert_same_phase_environment(runner)
 
     def test_clean_keeps_only_the_base_list_and_the_agents_own_login(self):
         own = {'claude': ('ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'), 'codex': ('OPENAI_API_KEY', 'CODEX_HOME')}
@@ -194,6 +205,7 @@ class UntrustedEnvProviderTests(unittest.TestCase):
                     self.assertEqual(stray, [], runner + ' ' + phase + ' got variables outside the clean list')
                     self.assertEqual(seen['PATH'], self.env['PATH'])
                     self.assertEqual(seen['LANG'], 'C')
+                self.assert_same_phase_environment(runner)
 
     def test_host_prefix_is_removed_in_both_modes_without_changing_other_variables(self):
         environ = {**HOST, **OPERATOR, 'LANG': 'C', 'PATH': '/bin'}
@@ -320,11 +332,7 @@ class UntrustedEnvProviderTests(unittest.TestCase):
         kept = source.replace(' and name not in UNTRUSTED_PATHS\n', '\n')
         self.assertNotEqual(kept, source, 'the control could not remove the UNTRUSTED_PATHS check')
         copy = self.root / 'bureau-provider-keep.py'; copy.write_text(kept)
-        shutil.copy(SCRIPT.with_name('bureau-evidence.py'), self.root / 'bureau-evidence.py')
-        shutil.copy(SCRIPT.with_name('bureau-gates.py'), self.root / 'bureau-gates.py')
-        shutil.copy(SCRIPT.with_name('bureau-activity.py'), self.root / 'bureau-activity.py')
-        shutil.copy(SCRIPT.with_name('bureau-ticket.py'), self.root / 'bureau-ticket.py')
-        shutil.copy(SCRIPT.with_name('bureau-process.py'), self.root / 'bureau-process.py')
+        copy_provider_support(SCRIPT.parent, self.root)
         control_spec = importlib.util.spec_from_file_location('provider_keep', copy)
         control = importlib.util.module_from_spec(control_spec); control_spec.loader.exec_module(control)
         reduced = control.untrusted_env({**PATHS, 'PATH': '/bin'}, 'default', 'claude')
