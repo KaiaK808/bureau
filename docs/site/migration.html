@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="4747a11fc830c2119c5b2abb120297b7ff38a38f02a5aef884dd627ed205be15">
+<meta name="bureau-source-sha256" content="2146bcf51cd5517b30c44b05da92fabdf2676ef5fae8749f73b4b902c21f080f">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -451,9 +451,10 @@ permission to bypass the scan. A generic pass without private terms
 cannot establish their absence. Follow <a
 href="releases.html#pre-flight-the-published-text">pre-flight scope, term
 format and limits</a>; this is not a history/binary audit and scans only
-full-line <code>#</code> comments under tests. These commands are future
-maintainer procedures, not validation claimed by this release
-preparation.</p>
+full-line <code>#</code> comments under tests. For v3.11.0 the
+maintainer ran them with private terms after the publication go and
+before the merge, with 0 hits on the release head and on the tag; see
+the <a href="release-notes.html#validation">release validation</a>.</p>
 <h3 id="diagnose-restart-drivers-and-resume-dispatch">Diagnose, restart
 drivers and resume dispatch</h3>
 <p>Run diagnostics in the trusted launch environment, selecting the mode

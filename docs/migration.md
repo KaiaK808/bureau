@@ -187,7 +187,7 @@ python3 -B scripts/release_preflight.py --ref "$BUREAU_RELEASE_REF" \
   --private-terms "$BUREAU_PRIVATE_TERMS"
 ```
 
-Exit 1 holds the candidate for findings; exit 2 blocks for usage/Git/input failures, including release blobs above 256 MiB, which require separate review before a candidate can pass. Neither means permission to bypass the scan. A generic pass without private terms cannot establish their absence. Follow [pre-flight scope, term format and limits](releases.md#pre-flight-the-published-text); this is not a history/binary audit and scans only full-line `#` comments under tests. These commands are future maintainer procedures, not validation claimed by this release preparation.
+Exit 1 holds the candidate for findings; exit 2 blocks for usage/Git/input failures, including release blobs above 256 MiB, which require separate review before a candidate can pass. Neither means permission to bypass the scan. A generic pass without private terms cannot establish their absence. Follow [pre-flight scope, term format and limits](releases.md#pre-flight-the-published-text); this is not a history/binary audit and scans only full-line `#` comments under tests. For v3.11.0 the maintainer ran them with private terms after the publication go and before the merge, with 0 hits on the release head and on the tag; see the [release validation](release-notes.md#validation).
 
 ### Diagnose, restart drivers and resume dispatch
 
