@@ -12,6 +12,7 @@ unset CLAUDECODE 2>/dev/null || true
 REPO_DIR="$(pwd)"
 SCRIPT_REPO="$(cd "$(dirname "$0")/.." && pwd)"
 source "$(dirname "$0")/bureau-config.sh"
+bureau_test_wrapper_init || exit 24
 
 BUREAU_ENV_FILE="${BUREAU_ENV_FILE:-$SCRIPT_REPO/.env}"
 # BUREAU_ENV_FILE only, never ./.env: in a stage worktree that is a file the branch controls.
@@ -219,6 +220,7 @@ _qa_cleanup() {
   # The full log is already in $QA_LOG_PATH when a needs-human arm ends with 25
   # because its label could not be written; nothing to keep there either.
   if [ "$rc" = 0 ] || [ "$rc" = 2 ] || [ "${NEEDS_HUMAN_UNMARKED:-0}" = 1 ]; then rm -rf "$QA_TMP" || true; fi
+  bureau_test_wrapper_cleanup
   return "$rc"
 }
 trap _qa_cleanup EXIT
@@ -243,7 +245,8 @@ qa_note_flake() {
 qa_run_gate() {
   local rc=0 flake
   bureau_run_gate "$1" "$TEST_CMD" qa.test --qa-final || rc=$?
-  case "$rc" in 25|124|130) exit "$rc" ;; esac
+  if bureau_wrapper_stopped; then exit "$rc"; fi
+  if [ -z "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then case "$rc" in 25|124|130) exit "$rc" ;; esac; fi
   if [ -r "$1.result.json" ] && flake=$(jq -ce '.flaky // empty' "$1.result.json" 2>/dev/null); then qa_note_flake "$flake"; fi
   return "$rc"
 }
@@ -271,6 +274,7 @@ if bureau_run_gate "$QA_INITIAL_LOG" "$TEST_CMD" qa.test; then
   { echo "=== Phase 1/3: initial test run (PASSED) ==="; cat "$QA_INITIAL_LOG"; } > "$QA_LOG_PATH"
 else
   RC=$?
+  if bureau_wrapper_stopped; then exit "$RC"; fi
   echo "  Initial test run: FAILED (exit $RC) — retrying once before engaging Claude…"
   # Flake mitigation: the QA stage is the only mechanically-observable stage
   # (no Claude judgement in Phase 1), so a single retry on non-zero exit
@@ -293,6 +297,8 @@ else
     QA_COVERAGE_LOG="$QA_INITIAL_RETRY_LOG"
     GREEN_ON_FIRST_TRY=true
   else
+    RETRY_RC=$?
+    if bureau_wrapper_stopped; then exit "$RETRY_RC"; fi
     echo "  Retry also failed — engaging Claude to diagnose."
     {
       echo "=== Phase 1/3: initial test run (exit $RC) ==="
@@ -406,13 +412,14 @@ if [ "$(resolve_runner_for_stage qa)" = codex ] \
    && QA_GATE_PLAN=$(codex_gate_plan qa "$QA_RESULT" "$QA_GATE_CONTEXT") \
    && [ "$(printf '%s' "$QA_GATE_PLAN" | jq -r '.eligible')" = true ]; then
   OUTSIDE_RC=0
-  OUTSIDE_GATE=$(codex_gate_run qa "$QA_GATE_PLAN") || OUTSIDE_RC=$?
+  bureau_wrapper_capture OUTSIDE_GATE codex_gate_run qa "$QA_GATE_PLAN" || OUTSIDE_RC=$?
   QA_OUTSIDE_MODE=reconcile
 elif codex_gate_outside_enabled qa && [ "$QA_PROVIDER_RAN" = true ]; then
-  OUTSIDE_GATE=$(codex_gate_check qa "$QA_RESULT" "$QA_GATE_CONTEXT") || OUTSIDE_RC=$?
+  bureau_wrapper_capture OUTSIDE_GATE codex_gate_check qa "$QA_RESULT" "$QA_GATE_CONTEXT" || OUTSIDE_RC=$?
   QA_OUTSIDE_MODE=delegated
 fi
 if [ -n "$QA_OUTSIDE_MODE" ]; then
+  if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
   case "$OUTSIDE_RC" in
     25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
   esac
@@ -445,7 +452,7 @@ fi
 if [ "$FINAL_GREEN" = true ]; then
   # Probe the trusted setting locally before doing any optional preparation.
   # A provider-free run probes the same startup-fetched main that QA merged.
-  ( bureau_exec_runtime python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-changed-tests.py" \
+  ( bureau_wrapper_coordinator bureau_exec_runtime python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-changed-tests.py" \
       --repo "$REPO_DIR" --base "$QA_BASE" --branch "$BRANCH" ) &
   QA_CHANGED_PID=$!
   trap 'exit 130' TERM INT HUP

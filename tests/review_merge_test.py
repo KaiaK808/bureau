@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import git_maintenance
+from runtime_fixtures import wrapper_helpers
 
 import supervision_pipeline_test as fixture
 
@@ -371,7 +372,7 @@ class MergeTests(unittest.TestCase):
         script = '''bureau_ticket_checkpoint() { :; }
 bureau_without_secrets() { return 25; }
 bureau_silence_hold() { : > "$HOLD_FILE"; }
-''' + runner + '\nrun_stage_for code_review claim\n'
+''' + wrapper_helpers(SCRIPTS / 'bureau-config.sh') + runner + '\nrun_stage_for code_review claim\n'
         for phase in ('verdict', 'finding_verifier'):
             hold.unlink(missing_ok=True)
             completed = subprocess.run(['/bin/bash', '-c', script], cwd=self.repo,

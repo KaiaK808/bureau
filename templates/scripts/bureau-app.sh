@@ -16,10 +16,15 @@ case "${1:-status}" in
     ;;
   test)
     source "$SCRIPT_DIR/bureau-config.sh"
+    bureau_test_wrapper_init || exit 24
     TEST_COMMAND=$(jq -r '.repo.test_command // empty' "$BUREAU_CONFIG")
     [ -n "$TEST_COMMAND" ] || { echo 'Configure repo.test_command before using the tests action.' >&2; exit 1; }
     # The tests run the checkout's code: without the Bureau secrets (bureau-env.sh).
-    bureau_untrusted_env bash --noprofile --norc -c "$TEST_COMMAND"
+    if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+      bureau_wrapped_test "" bash --noprofile --norc -c "$TEST_COMMAND"
+    else
+      bureau_untrusted_env bash --noprofile --norc -c "$TEST_COMMAND"
+    fi
     ;;
   *) echo 'Usage: bureau-app.sh setup|status|doctor|check|test' >&2; exit 1 ;;
 esac

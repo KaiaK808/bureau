@@ -18,6 +18,7 @@ import unittest
 from unittest.mock import patch
 
 import git_maintenance
+from runtime_fixtures import wrapper_helpers
 from evidence_capture_test import function
 from selected_cases import selected_cases
 from process_helpers import COMMAND_TIMEOUT_SECONDS, process_running
@@ -1364,7 +1365,7 @@ with open(sys.argv[1],'a') as lock:
         source='''set -euo pipefail
 bureau_without_secrets() { "$@"; }
 _review_stop_specialists() { :; }
-''' + helpers + '\ntrap _review_cleanup EXIT\nexit "$STAGE_EXIT"'
+''' + wrapper_helpers() + helpers + '\ntrap _review_cleanup EXIT\nexit "$STAGE_EXIT"'
         with self.evidence_lock_holder(evidence):
             for code in (0,14,25,124):
                 with self.subTest(code=code):

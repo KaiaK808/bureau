@@ -212,3 +212,5 @@ test_claude_profile.sh	60	120
 test_redact.sh	60	120
 # Outbound publication driver is unmeasured on hosted runners; default estimates.
 test_outbound_scanning.sh	60	120
+# Launch routing integration is unmeasured on hosted runners; provisional estimates.
+test_wrapper_routing.sh	60	120

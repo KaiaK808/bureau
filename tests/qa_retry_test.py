@@ -41,7 +41,7 @@ class RetryTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def run_gate(self, outputs, command='bash test-gate.sh', heads=None):
+    def run_gate(self, outputs, command='bash test-gate.sh', heads=None, **options):
         self.calls = []; self.records = []
         def execute(command, log):
             self.calls.append(command)
@@ -52,7 +52,7 @@ class RetryTests(unittest.TestCase):
             return code, abort
         return g.qa_run_gate(execute, command, self.root / 'gate.log', 10,
                              lambda: 'a' * 40 if heads is None else next(heads),
-                             lambda *args: self.records.append(args))
+                             lambda *args: self.records.append(args), **options)
 
     def test_assertion_retry_passes_with_two_logs_and_marker(self):
         code, abort, result = self.run_gate([(1, FAILED, None), (0, PASSED, None)])
@@ -212,8 +212,9 @@ class RetryTests(unittest.TestCase):
                 self.assertEqual(1, len(self.calls))
 
     def test_timeout_and_cleanup_failure_cannot_become_flakes(self):
-        with patch.object(g.time, 'monotonic', side_effect=[0, 11]):
-            self.run_gate([(1, FAILED, None)])
+        code, abort, result = self.run_gate([(1, FAILED, None)], clock=iter([0, 11]).__next__)
+        self.assertEqual((1, None), (code, abort))
+        self.assertIsNone(result['flaky'])
         self.assertEqual(1, len(self.calls))
         with self.assertRaisesRegex(OSError, 'cleanup'):
             self.run_gate([OSError('cleanup failure')])

@@ -35,6 +35,8 @@ if CODEX_TMP_PREFIX != 'bureau-codex-':
     shutil.copy(SCRIPT.with_name('bureau-activity.py'), isolated.name)
     shutil.copy(SCRIPT.with_name('bureau-ticket.py'), isolated.name)
     shutil.copy(SCRIPT.with_name('bureau-process.py'), isolated.name)
+    shutil.copy(SCRIPT.with_name('bureau-test-wrapper.py'), isolated.name)
+    shutil.copy(SCRIPT.with_name('bureau-review-config.py'), isolated.name)
     shutil.copy(SCRIPT.with_name('bureau-insights.sh'), isolated.name)
     source = SCRIPT.read_text().replace("prefix='bureau-codex-'", 'prefix=' + repr(CODEX_TMP_PREFIX))
     SCRIPT = Path(isolated.name) / SCRIPT.name; SCRIPT.write_text(source)
@@ -2252,6 +2254,8 @@ p.Path.open=refuse_transcript_read
         shutil.copy(SCRIPT.with_name('bureau-ticket.py'), control.parent / 'bureau-ticket.py')
         shutil.copy(SCRIPT.with_name('bureau-insights.sh'), control.parent / 'bureau-insights.sh')
         shutil.copy(SCRIPT.with_name('bureau-process.py'), control.parent / 'bureau-process.py')
+        shutil.copy(SCRIPT.with_name('bureau-test-wrapper.py'), control.parent / 'bureau-test-wrapper.py')
+        shutil.copy(SCRIPT.with_name('bureau-review-config.py'), control.parent / 'bureau-review-config.py')
         control.write_text(source.replace(changed,'        pass\n'))
         return control
 

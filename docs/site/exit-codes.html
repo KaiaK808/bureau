@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b04965a88a1d6dd5c1dd616d57ff8710ab5c737bdd428c49a8eb14c43909e96f">
+<meta name="bureau-source-sha256" content="148223435cf0cd7a299843a50e7c4e83001ad304fb4b5adcd2f2c93468a70299">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -634,6 +634,15 @@ reason. See the <a
 href="stage-protocol.html#ticket-budget-and-progress-stops">stage
 protocol</a> for safe-point handling, precedence and persistence. These
 reasons are separate from learning cause classes.</p>
+<p>Conflict transactions, <code>merge_origin_main_or_abort</code> and
+every calling stage preserve wrapper environment failures as 24
+(<code>environment-blocked</code>). This includes implementation, code
+review, copy, QA, UX, Merge base refresh and direct rebase. They do not
+reinterpret a policy or executor setup failure as conflict 17, post a
+conflict comment or add a conflict-specific <code>needs-human</code>
+hold. Invalid merge bases and genuine repair refusals retain the
+existing transaction refusal and conflict handling. Wrapper executor
+stops retain their documented codes.</p>
 <h2 id="telegram-alerts">Telegram alerts</h2>
 <p><code>alert_telegram</code> (in <code>bureau-config.sh</code>) sends
 a message when:</p>
@@ -787,7 +796,21 @@ conflict diagnostics and the inline blocked-merge notice cannot replace
 their selected state or exit when withheld. Publication scopes suspend
 xtrace before text or credential expansion and restore the previous
 trace state and callback status on return; terminal exits and errexit
-retain their original behavior.</p></main>
+retain their original behavior.</p>
+<p>Configured test-wrapper launches preserve these codes. Waiting for a
+slot is not a test failure and does not trigger rework. The independent
+start watchdog returns <code>124</code> with reason
+<code>wrapper-start-timeout</code>; the execution deadline returns
+<code>124</code> with <code>execution-timeout</code>. Refusal, invalid
+or missing start/result proof returns <code>24</code>; cancellation
+returns <code>130</code>. Uncertain process cleanup retains the durable
+process hold and returns <code>25</code>, preserving a previously
+determined <code>124</code> or <code>130</code>. QA retries, review
+build folding, implementation completion, conflict validation and
+upstream-port failure routing propagate these executor stops before
+treating a command as a failed project check. Queue time is excluded
+from command, outer provider, silence, QA and implementation budgets;
+the start watchdog is the only bound on slot waiting.</p></main>
 </div>
 </body>
 </html>

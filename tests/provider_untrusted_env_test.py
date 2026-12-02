@@ -47,6 +47,12 @@ HOST = {'HERDR_PANE_ID': 'operator-pane', 'HERDR_SOCKET_PATH': '/tmp/herdr-probe
 # No secrets, but the absolute paths to the operator's .env and .bureau.json: Bureau's own
 # scripts read them, the agent gets neither.
 PATHS = {'BUREAU_ENV_FILE': '/operator/checkout/.env', 'BUREAU_CONFIG': '/operator/checkout/.bureau.json'}
+# references/runtime-patterns.md, Configured test wrapper routing: strip every handle.
+WRAPPER_HANDLES = {'BUREAU_TEST_WRAPPER_CONTEXT': 'wrapper-context-fixture',
+                   'BUREAU_TEST_WRAPPER_DIGEST': 'wrapper-digest-fixture',
+                   'BUREAU_TEST_WRAPPER_KEY': 'wrapper-key-fixture',
+                   'BUREAU_TEST_WRAPPER_KEY_FD': '9',
+                   'BUREAU_TEST_WRAPPER_STOP': 'wrapper-stop-fixture'}
 AGENT = {'ANTHROPIC_API_KEY': 'sk-ant-PROBE-agent-login', 'CLAUDE_CODE_OAUTH_TOKEN': 'PROBE_claude_oauth',
          'OPENAI_API_KEY': 'sk-openai-PROBE-agent-login', 'CODEX_HOME': '/tmp/codex-home-probe',
          'HTTPS_PROXY': 'http://proxy.invalid:3128'}
@@ -281,7 +287,11 @@ class UntrustedEnvProviderTests(unittest.TestCase):
         self.assertEqual(p.UNTRUSTED_REMOVE, ('LINEAR_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_ALERT_CHAT_ID',
                                               'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'))
         self.assertEqual(p.UNTRUSTED_STARTUP, ('BASH_ENV', 'ENV'))
-        self.assertEqual(p.UNTRUSTED_PATHS, ('BUREAU_ENV_FILE', 'BUREAU_CONFIG'))
+        # Keep the literal order pinned to the shell contract in references/runtime-patterns.md.
+        self.assertEqual(p.UNTRUSTED_PATHS, ('BUREAU_ENV_FILE', 'BUREAU_CONFIG',
+                                             'BUREAU_TEST_WRAPPER_CONTEXT', 'BUREAU_TEST_WRAPPER_DIGEST',
+                                             'BUREAU_TEST_WRAPPER_KEY', 'BUREAU_TEST_WRAPPER_KEY_FD',
+                                             'BUREAU_TEST_WRAPPER_STOP'))
         self.assertEqual(p.UNTRUSTED_HOST_PREFIXES, ('HERDR_',))
         self.assertEqual(p.UNTRUSTED_KEEP, ('PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TEMP', 'TMP',
                                             'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'TZ', 'CI', 'PYTHONDONTWRITEBYTECODE'))
@@ -313,6 +323,16 @@ class UntrustedEnvProviderTests(unittest.TestCase):
         for command in (['git', 'status'], ['git', 'push'], ['gh', 'pr', 'view']):
             self.assertEqual({n: v for n, v in p.process_env(command, environ).items() if n in PATHS}, PATHS)
 
+    def test_wrapper_handles_do_not_reach_project_children(self):
+        for mode in ('default', 'clean'):
+            with self.subTest(mode=mode):
+                environ = {**WRAPPER_HANDLES, 'PATH': os.environ['PATH']}
+                child = subprocess.run(['/usr/bin/env', '-0'], env=p.untrusted_env(environ, mode),
+                                       check=True, capture_output=True, timeout=5)
+                seen = dict(item.split('=', 1) for item in child.stdout.decode().split('\0') if item)
+                for name in WRAPPER_HANDLES: self.assertNotIn(name, seen, name + ' reached project code')
+                self.assertEqual(seen['PATH'], environ['PATH'])
+
     def test_control_a_provider_that_keeps_the_paths_fails_the_path_assertions(self):
         # The same assertion against a copy of the adapter whose default mode keeps the two paths
         # (the v3.3.0 behaviour): it must see them, so the assertions above are not vacuous.
@@ -327,8 +347,9 @@ class UntrustedEnvProviderTests(unittest.TestCase):
         shutil.copy(SCRIPT.with_name('bureau-process.py'), self.root / 'bureau-process.py')
         control_spec = importlib.util.spec_from_file_location('provider_keep', copy)
         control = importlib.util.module_from_spec(control_spec); control_spec.loader.exec_module(control)
-        reduced = control.untrusted_env({**PATHS, 'PATH': '/bin'}, 'default', 'claude')
-        self.assertEqual({n: v for n, v in reduced.items() if n in PATHS}, PATHS)
+        handles = {**PATHS, **WRAPPER_HANDLES}
+        reduced = control.untrusted_env({**handles, 'PATH': '/bin'}, 'default', 'claude')
+        self.assertEqual({n: v for n, v in reduced.items() if n in handles}, handles)
 
     def test_control_an_inherited_environment_shows_every_secret(self):
         # The v3.0.2 adapter started the agent with the inherited environment. Same fakes,
@@ -436,7 +457,11 @@ class GitCredentialEnvTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('conflicts', SCRIPT.with_name('bureau-conflicts.py'))
         conflicts = importlib.util.module_from_spec(spec); spec.loader.exec_module(conflicts)
         config = self.configure('default', 'invalid')
-        transaction = conflicts.Transaction(self.root, config, 'base', self.config)
+        subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=Fixture',
+                        '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty',
+                        '-m', 'test: pinned conflict base'], env=self.env, check=True, timeout=10)
+        base = subprocess.check_output(['git', '-C', str(self.root), 'rev-parse', 'HEAD'], env=self.env, text=True).strip()
+        transaction = conflicts.Transaction(self.root, config, base, self.config)
         with patch.object(transaction, 'git') as git:
             with self.assertRaises(conflicts.provider.UntrustedEnvError): transaction.execute()
         git.assert_not_called()

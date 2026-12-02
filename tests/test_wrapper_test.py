@@ -1,4 +1,4 @@
-"""Dormant wrapper tests. All prefixes and commands are local fixture programs.
+"""Wrapper primitive tests. All prefixes and commands are local fixture programs.
 
 Drivers split policy, execution, process and mutation coverage. Named cases can
 also be run individually on a shared host; no driver is needed for that mode.
@@ -328,8 +328,8 @@ class WrapperTests(unittest.TestCase):
         self.policy()
         with patch.object(w.subprocess, 'Popen', side_effect=AssertionError('doctor invoked a process')):
             report = w.diagnose_policy(self.repo, primary_config=self.config, operator_config=self.config)
-        self.assertTrue(report['enabled']); self.assertFalse(report['routing_installed'])
-        self.assertIn('not installed yet', report['routing'])
+        self.assertTrue(report['enabled']); self.assertTrue(report['routing_installed'])
+        self.assertTrue(all(item['active'] for item in report['launches'].values()))
         self.assertEqual(report['executable'], str(Path(sys.executable).resolve()))
         self.assertFalse(self.events.exists())
         with patch.object(d, 'main_checkout', return_value=(self.base, None)):
@@ -471,12 +471,14 @@ class WrapperTests(unittest.TestCase):
             report = d.test_wrapper_diagnostics(self.repo, config={'repo': {}})
         self.assertNotIn('error', report)
 
-    def test_production_launches_stay_unrouted(self):
-        # No production call site can consult or route through the new primitive.
-        for name in PRODUCTION_LAUNCH_FILES:
+    def test_static_scans_stay_unrouted(self):
+        # Routing is installed, while provider sessions and static scans stay outside it.
+        for name in ('bureau-semgrep.py', 'bureau-trivy.py', 'bureau-impeccable.py',
+                     'bureau-scan.py', 'bureau-worktree-deps.py'):
             source = (SCRIPTS / name).read_bytes()
             self.assertNotIn(b'test-wrapper', source)
             self.assertNotIn(b'test_wrapper', source)
+        self.assertIn('route.execute(command', (SCRIPTS / 'bureau-provider.py').read_text())
         grouped = (*POLICY_CASES, *EXECUTION_CASES, *PROCESS_CASES, *NEGATIVE_CASES)
         self.assertEqual(len(grouped), len(set(grouped)))
         self.assertEqual(set(grouped), set(unittest.defaultTestLoader.getTestCaseNames(WrapperTests)))
@@ -855,7 +857,7 @@ class WrapperTests(unittest.TestCase):
         def oracle(result): self.assertEqual((result.code, result.kind), (0, 'child-result'))
         control, _ = self.simulated(299)
         self.assert_result(control, 0, 'child-result'); oracle(control)
-        mutant = self.mutant("execution_end - start['started_at'] > timeout", 'execution_end - queued > timeout', 'timing')
+        mutant = self.mutant("clock.charged(execution_end) - clock.charged(start['started_at']) > timeout", 'execution_end - queued > timeout', 'timing')
         result, _ = self.simulated(299, runtime=mutant)
         self.assert_result(result, 124, 'timeout'); self.assertEqual(result.reason, 'execution-timeout')
         with self.assertRaises(AssertionError): oracle(result)
@@ -873,24 +875,6 @@ class WrapperTests(unittest.TestCase):
         with self.assertRaises(AssertionError): oracle(mutant)
 
 
-PRODUCTION_LAUNCH_FILES = (
-    'bureau-provider.py',
-    'bureau-gates.py',
-    'bureau-changed-tests.py',
-    'bureau-conflicts.py',
-    'bureau-scan.py',
-    'bureau-semgrep.py',
-    'bureau-trivy.py',
-    'bureau-impeccable.py',
-    'bureau-worktree-deps.py',
-    'bureau-ticket.py',
-    'bureau-app.sh',
-    'bureau-config.sh',
-    'qa-pipeline.sh',
-    'code-review-pipeline.sh',
-    'implement-pipeline.sh',
-    'upstream-port.sh',
-)
 POLICY_CASES = ('test_policy_validation', 'test_trusted_sources', 'test_symlink_and_executable_trust',
                 'test_doctor_never_invokes_wrapper', 'test_doctor_needs_no_wrapper_asset_when_unset',
                 'test_doctor_uses_pinned_policy_when_head_removes_keys', 'test_doctor_stays_quiet_without_trusted_base_or_key', 'test_symlinked_config_without_keys_stays_quiet',
@@ -901,7 +885,7 @@ POLICY_CASES = ('test_policy_validation', 'test_trusted_sources', 'test_symlink_
                 'test_doctor_reports_invalid_pinned_content_without_visible_keys',
                 'test_doctor_missing_script_contains_pinned_read_failures',
                 'test_temporary_root_rejects_surrounding_repository',
-                'test_production_launches_stay_unrouted')
+                'test_static_scans_stay_unrouted')
 PROCESS_CASES = ('test_int_queued', 'test_term_queued', 'test_hup_queued', 'test_int_running', 'test_term_running',
                  'test_hup_running', 'test_serializes_only_execution_envelopes', 'test_cancelled_prefix_release_never_starts_target',
                  'test_cancel_marker_failure_still_terminates_queued_prefix')

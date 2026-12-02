@@ -60,6 +60,132 @@ bureau_stop_requested() {
 }
 BUREAU_RUNTIME="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bureau-runtime.py"
 
+# Freeze trusted wrapper policy before a stage can run project/provider code.
+# Disabled routing exports nothing and each launch retains its original branch.
+bureau_test_wrapper_init() {
+  case $- in (*x*) set +x; local trace=1 ;; (*) local trace=0 ;; esac
+  local frozen rc=0
+  if [ -z "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+    frozen=$(bureau_without_secrets python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-test-wrapper.py" freeze --repo "$PWD") || rc=24
+    if [ "$rc" = 0 ] && [ -n "$frozen" ]; then
+      IFS=$'\t' read -r BUREAU_TEST_WRAPPER_CONTEXT BUREAU_TEST_WRAPPER_DIGEST BUREAU_TEST_WRAPPER_KEY <<< "$frozen"
+      export BUREAU_TEST_WRAPPER_CONTEXT BUREAU_TEST_WRAPPER_DIGEST
+      export -n BUREAU_TEST_WRAPPER_KEY
+      readonly BUREAU_TEST_WRAPPER_CONTEXT BUREAU_TEST_WRAPPER_DIGEST BUREAU_TEST_WRAPPER_KEY
+      _BUREAU_TEST_WRAPPER_OWN_CONTEXT=1
+      trap bureau_test_wrapper_cleanup EXIT
+    fi
+  fi
+  if [ "$trace" = 1 ]; then set -x; fi
+  return "$rc"
+}
+
+# The one-use descriptor carries a here-string: an unlinked temporary file on
+# system Bash, or a pipe on other versions. No key or launch nonce is exported.
+bureau_wrapper_coordinator() {
+  if [ -z "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then "$@"; return $?; fi
+  case $- in (*x*) set +x; local trace=1 ;; (*) local trace=0 ;; esac
+  local rc=0 _BUREAU_WRAPPER_COORDINATOR=1
+  export -n _BUREAU_WRAPPER_COORDINATOR
+  # Trusted Python helpers can start a trusted shell with a one-use key pipe.
+  if [ -z "${BUREAU_TEST_WRAPPER_KEY:-}" ] && [ -n "${BUREAU_TEST_WRAPPER_KEY_FD:-}" ]; then
+    if [[ "$BUREAU_TEST_WRAPPER_KEY_FD" =~ ^[0-9]+$ ]]; then
+      IFS= read -r -u "$BUREAU_TEST_WRAPPER_KEY_FD" BUREAU_TEST_WRAPPER_KEY || rc=24
+      eval "exec ${BUREAU_TEST_WRAPPER_KEY_FD}<&-"
+      unset BUREAU_TEST_WRAPPER_KEY_FD
+      export -n BUREAU_TEST_WRAPPER_KEY
+    else rc=24; fi
+  fi
+  if [ "$rc" = 0 ]; then
+    BUREAU_TEST_WRAPPER_KEY_FD=9 "$@" 9<<< "$BUREAU_TEST_WRAPPER_KEY
+${_BUREAU_WRAPPER_NONCE:-}
+${_BUREAU_WRAPPER_REPORT_FD:-}" || rc=$?
+  fi
+  if [ "$trace" = 1 ]; then set -x; fi
+  return "$rc"
+}
+
+bureau_test_wrapper_cleanup() {
+  [ "${_BUREAU_TEST_WRAPPER_OWN_CONTEXT:-0}" = 1 ] || return 0
+  bureau_wrapper_coordinator python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-test-wrapper.py" cleanup --repo "$PWD" \
+    --context "$BUREAU_TEST_WRAPPER_CONTEXT" --context-digest "$BUREAU_TEST_WRAPPER_DIGEST" \
+    --clock-key-fd 9 || true
+}
+
+bureau_wrapper_begin() {
+  [ "${_BUREAU_WRAPPER_PREPARED:-0}" != 1 ] || return 0
+  [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ] || return 0
+  case $- in (*x*) set +x; local trace=1 ;; (*) local trace=0 ;; esac
+  local marker rc=0
+  bureau_wrapper_coordinator : || rc=24
+  # Allocate before launching untrusted code, then unlink. Nothing the child
+  # can pre-create, remove or replace names this report. FD 8 is coordinator-only.
+  if [ "$rc" = 0 ]; then marker=$(mktemp "${TMPDIR:-/tmp}/bureau-wrapper-stop.XXXXXXXX") || rc=24; fi
+  if [ -n "${marker:-}" ]; then
+    if [ "$rc" = 0 ]; then exec 8<> "$marker" || rc=24; fi
+    rm -f "$marker" || rc=24
+  fi
+  if [ "$rc" = 0 ]; then
+    # Reserve report space before project code can exhaust the filesystem.
+    _BUREAU_WRAPPER_NONCE=$(python3 -I -B -c 'import os,secrets,sys
+try:
+    if os.pwrite(8, bytes(16384), 0) != 16384: raise OSError("short report preallocation")
+    os.fsync(8)
+    print(secrets.token_hex(32))
+except (OSError, MemoryError, OverflowError, ValueError):
+    print("Test wrapper: stop report preallocation failed", file=sys.stderr)
+    sys.exit(24)') || rc=24
+  fi
+  _BUREAU_WRAPPER_REPORT_FD=8
+  export -n _BUREAU_WRAPPER_NONCE _BUREAU_WRAPPER_REPORT_FD
+  if [ "$rc" != 0 ]; then
+    exec 8>&-
+    unset _BUREAU_WRAPPER_NONCE _BUREAU_WRAPPER_REPORT_FD
+    echo 'Test wrapper: stop report setup failed' >&2
+  fi
+  if [ "$trace" = 1 ]; then set -x; fi
+  return "$rc"
+}
+
+
+# Prepare in the reading shell, before command substitution forks. The child
+# reuses this report capability and nonce so the parent can verify the result.
+bureau_wrapper_capture() {
+  local _bw_capture_target="$1"; shift
+  local _bw_capture_output _bw_capture_rc=0 _BUREAU_WRAPPER_PREPARED=0
+  export -n _BUREAU_WRAPPER_PREPARED
+  bureau_wrapper_begin || exit 24
+  _BUREAU_WRAPPER_PREPARED=1
+  _bw_capture_output=$("$@") || _bw_capture_rc=$?
+  printf -v "$_bw_capture_target" '%s' "$_bw_capture_output"
+  return "$_bw_capture_rc"
+}
+
+bureau_wrapper_stopped() {
+  [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ] || return 1
+  export -n _BUREAU_WRAPPER_STOP_CODE
+  _BUREAU_WRAPPER_STOP_CODE=$(bureau_wrapper_coordinator python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-test-wrapper.py" stopped --clock-key-fd 9)
+}
+
+bureau_test_clock() {
+  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+    bureau_wrapper_coordinator python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-test-wrapper.py" clock --repo "$PWD" --context "$BUREAU_TEST_WRAPPER_CONTEXT" \
+      --context-digest "$BUREAU_TEST_WRAPPER_DIGEST" --clock-key-fd 9
+  else
+    date +%s
+  fi
+}
+
+# The caller supplies its original argv, cwd, redirections and optional bound.
+bureau_wrapped_test() {
+  local limit="$1"; shift
+  bureau_wrapper_begin || exit 24
+  local args=(run --repo "$PWD" --context "$BUREAU_TEST_WRAPPER_CONTEXT"
+    --context-digest "$BUREAU_TEST_WRAPPER_DIGEST" --clock-key-fd 9)
+  if [ -n "$limit" ]; then args+=(--timeout "$limit"); fi
+  bureau_wrapper_coordinator bureau_untrusted_env python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-test-wrapper.py" "${args[@]}" -- "$@"
+}
+
 # File overlap admission. Scopes and readiness are authoritative and
 # shared across worktrees; evidence is only an observational mirror.
 bureau_overlap() {
@@ -127,9 +253,11 @@ bureau_record_gate() {
 
 bureau_run_gate() {
   local rc=0 head
+  bureau_wrapper_begin || exit 24
   head=$(git rev-parse HEAD 2>/dev/null) || head=""
   bureau_ticket_policy "${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}" execute-gate --path "$1" \
     --command "$2" --command-id "$3" "${@:4}" || rc=$?
+  if bureau_wrapper_stopped; then return "$_BUREAU_WRAPPER_STOP_CODE"; fi
   # The final QA executor records each bounded attempt and any flake marker.
   if [ "${4:-}" != --qa-final ]; then bureau_record_gate "$1" "$head" "$2" "$rc" "$3" || true; fi
   return "$rc"
@@ -207,7 +335,7 @@ unset _BUREAU_TICKET_OWN_DONE _BUREAU_TICKET_STOPPED _BUREAU_TICKET_WARNED
 bureau_ticket_policy() {
   local issue="$1"; shift
   [ -n "$issue" ] && [ "${BUREAU_DRY_RUN:-0}" != 1 ] || return 0
-  bureau_without_secrets python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-ticket.py" --repo "$PWD" --issue "$issue" "$@"
+  bureau_wrapper_coordinator bureau_without_secrets python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-ticket.py" --repo "$PWD" --issue "$issue" "$@"
 }
 
 bureau_ticket_reason() {
@@ -1071,8 +1199,10 @@ run_stage_for() {
   [ -z "${BUREAU_PROVIDER_CANCEL_FILE:-}" ] || args+=(--cancel-file "$BUREAU_PROVIDER_CANCEL_FILE")
   # The provider needs none of the Bureau secrets: it starts without them, so
   # the agent's parent process does not hold them either (bureau-env.sh).
-  if bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" "${args[@]}"; then rc=0; else rc=$?; fi
+  bureau_wrapper_begin || { rm -rf "$temp"; exit 24; }
+  if bureau_wrapper_coordinator bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" "${args[@]}"; then rc=0; else rc=$?; fi
   rm -rf "$temp"
+  if bureau_wrapper_stopped; then return "$_BUREAU_WRAPPER_STOP_CODE"; fi
   [ "$rc" != 130 ] || exit 130
   bureau_ticket_checkpoint "${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}"
   if [ "$rc" = 25 ]; then
@@ -1100,7 +1230,7 @@ bureau_silence_hold() {
 }
 
 precondition_runner() {
-  bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" --stage "$1" --config "$BUREAU_CONFIG" --check >/dev/null || exit $?
+  bureau_wrapper_coordinator bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" --stage "$1" --config "$BUREAU_CONFIG" --check >/dev/null || exit $?
 }
 
 commit_codex_changes() {
@@ -1155,7 +1285,7 @@ PY_PATHS
     # Optional gate recovery accepts only this executor's verified one-hop
     # publication, linked to the exact provider/stage attempt in its context.
     if [ -n "${3:-}" ] && [ "$(resolve_runner_for_stage "$1")" = codex ]; then
-      bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" \
+      bureau_wrapper_coordinator bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" \
         --stage "$1" --repo "$PWD" --config "$BUREAU_CONFIG" --gate-action publish --gate-context "$3" \
         --publication-before "$publication_before" --publication-after "$publication_after" >/dev/null || true
     fi
@@ -3063,6 +3193,8 @@ log_escalation() {
 # succeeded. Returns 17 on conflict — the merge is aborted, held and a comment is
 # posted to the issue. The ticket stays held in its current state; control
 # outcomes (withdrawal, silence, ownership and authentication) remain distinct.
+# Wrapper/environment failures retain 24 (environment-blocked), without a
+# conflict comment or conflict-specific needs-human hold.
 #
 # Caller must already be checked out on the branch. By default the helper fetches origin
 # itself so its contract is self-contained — earlier callers relied on
@@ -3096,7 +3228,7 @@ merge_origin_main_or_abort() {
   # This executor transaction grants neither review approval nor a reusable gate.
   local merge_rc=0 result_file
   result_file=$(mktemp) || return 24
-  ( bureau_exec_runtime python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-conflicts.py" \
+  ( bureau_wrapper_coordinator bureau_exec_runtime python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-conflicts.py" \
       --repo "$PWD" --config "$BUREAU_CONFIG" --base "$base_ref" --issue "$issue" --result-file "$result_file" ) || merge_rc=$?
   local transaction_rc="$merge_rc"
   # A confirmed stop rolls back; uncertain termination preserves the checkout
@@ -3110,7 +3242,7 @@ merge_origin_main_or_abort() {
   bureau_ticket_checkpoint "$issue"
   case "$merge_rc" in
     0) return 0 ;;
-    10|16|21|25|26|27|124|130) return "$merge_rc" ;;
+    10|16|21|24|25|26|27|124|130) return "$merge_rc" ;;
   esac
   echo "  ERROR: merge of $base_ref has conflicts. Aborting $stage_label."
   # Throttle the conflict comment to once per hour per issue. Without this,
@@ -5137,14 +5269,18 @@ codex_sandbox_gate_only() {
 # Both compatibility prefixes and machine-linked blockers use the same planner,
 # reservation and runner. JSON travels on stdin, never in shell command text.
 codex_gate_plan() {
-  printf '%s' "$2" | bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" \
+  printf '%s' "$2" | bureau_wrapper_coordinator bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" \
     --stage "$1" --repo "$PWD" --config "$BUREAU_CONFIG" --gate-action plan --gate-context "$3"
 }
 
 codex_gate_run() {
+  local rc=0
+  bureau_wrapper_begin || exit 24
   bureau_ticket_checkpoint "${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}"
-  printf '%s' "$2" | bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" \
-    --stage "$1" --repo "$PWD" --config "$BUREAU_CONFIG" --gate-action run
+  printf '%s' "$2" | bureau_wrapper_coordinator bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" \
+    --stage "$1" --repo "$PWD" --config "$BUREAU_CONFIG" --gate-action run || rc=$?
+  if bureau_wrapper_stopped; then return "$_BUREAU_WRAPPER_STOP_CODE"; fi
+  return "$rc"
 }
 
 codex_gate_outside_enabled() {
@@ -5152,7 +5288,11 @@ codex_gate_outside_enabled() {
 }
 
 codex_gate_check() {
+  local rc=0
+  bureau_wrapper_begin || exit 24
   bureau_ticket_checkpoint "${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}"
-  printf '%s' "$2" | bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" \
-    --stage "$1" --repo "$PWD" --config "$BUREAU_CONFIG" --gate-action check --gate-context "$3" --gate-source-head "${4:-}"
+  printf '%s' "$2" | bureau_wrapper_coordinator bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" \
+    --stage "$1" --repo "$PWD" --config "$BUREAU_CONFIG" --gate-action check --gate-context "$3" --gate-source-head "${4:-}" || rc=$?
+  if bureau_wrapper_stopped; then return "$_BUREAU_WRAPPER_STOP_CODE"; fi
+  return "$rc"
 }

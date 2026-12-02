@@ -172,7 +172,7 @@ port_run() {  # <ignore|default> [old]
   rm -rf "$T/port" "$T/porttmp"; mkdir -p "$T/port/scripts" "$T/porttmp"
   git -C "$T/port" init -q -b main; git -C "$T/port" config maintenance.auto false
   echo '{}' > "$T/port/.bureau.json"
-  cp "$SCRIPTS"/*.sh "$T/port/scripts/"
+  (SCRIPTS_DIR="$T/port/scripts"; copy_runtime_scripts)
   [ -z "${2:-}" ] || put_back "$T/port/scripts/upstream-port.sh" "$NEW_PORT" "$OLD_PORT"
   git -C "$T/port" add -A && git -C "$T/port" -c user.email=t@t -c user.name=t commit -q -m init
   # The branch-collision guard right after the title stops the run there with 18.

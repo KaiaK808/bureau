@@ -124,6 +124,10 @@ PY
   sed -n '/^post_implementation_hold() {/,/^}/p' "$REPO_ROOT/templates/scripts/bureau-config.sh" \
     | sed 's/^post_implementation_hold() {/_harness_post_implementation_hold() {/' >> "$SCRIPTS_DIR/real-helpers.sh" || return
   grep -q '^bureau_spec_dir_for_branch() {' "$SCRIPTS_DIR/real-helpers.sh" || { echo "harness: spec-dir matcher not found in bureau-config.sh" >&2; return 1; }
+  # Every stage gets the production wrapper block, including disabled routing.
+  python3 -B "$TESTS_DIR/runtime_fixtures.py" "$REPO_ROOT/templates/scripts/bureau-config.sh" \
+    >> "$SCRIPTS_DIR/real-helpers.sh" || return
+  grep -q '^bureau_wrapper_begin() {' "$SCRIPTS_DIR/real-helpers.sh" || { echo "harness: wrapper helper block not found in bureau-config.sh" >&2; return 1; }
   sed -n '/^# File overlap admission\./,/^# Evidence is observational/{ /^# Evidence is observational/d; p; }' \
     "$REPO_ROOT/templates/scripts/bureau-config.sh" >> "$SCRIPTS_DIR/real-helpers.sh" || return
   grep -q '^bureau_overlap_admit() {' "$SCRIPTS_DIR/real-helpers.sh" || { echo "harness: file-overlap helper block not found in bureau-config.sh" >&2; return 1; }

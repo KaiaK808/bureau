@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 import git_maintenance
+from runtime_fixtures import wrapper_helpers
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
@@ -34,7 +35,7 @@ class CaptureTests(unittest.TestCase):
             reader, writer = os.pipe()
             os.close(reader)
         try:
-            return subprocess.run(['/bin/bash', '-c', 'set -euo pipefail\n' + source],
+            return subprocess.run(['/bin/bash', '-c', 'set -euo pipefail\n' + wrapper_helpers(CONFIG) + source],
                                   env={**os.environ, 'SCRATCH': str(self.root), **env},
                                   stdout=subprocess.PIPE, stderr=writer if closed_stderr else subprocess.PIPE,
                                   text=True, timeout=5)

@@ -1,4 +1,4 @@
-"""Expected assertion failures against the base and one regeneration mutation."""
+"""Expected assertion failures against the base and isolated runtime mutations."""
 import os
 from pathlib import Path
 import shutil
@@ -13,6 +13,43 @@ TIMEOUT = float(os.environ.get('BUREAU_CONFLICT_CONTROL_TIMEOUT', '300'))
 
 
 class NegativeControls(unittest.TestCase):
+    def test_wrapper_transaction_regression_mutations(self):
+        cases = (
+            ('bureau-conflicts.py', 'trusted_base=self.base)', 'trusted_base=base)',
+             'test_symbolic_base_pins_wrapper_and_merge_to_one_commit', 'wrapper policy did not receive the merge commit'),
+            ('bureau-conflicts.py', "        self.base = self.git('rev-parse', '--verify', base + '^{commit}').stdout.strip().decode()",
+             '        self.base = base', 'test_invalid_base_uses_existing_refusal_before_routing', 'Declined not raised'),
+            ('bureau-test-wrapper.py', '        if not validate_policy(config)[0]: return None\n', '',
+             'test_disabled_wrapper_never_resolves_policy', 'disabled wrapper resolved policy'),
+            ('bureau-config.sh', '10|16|21|24|25|26|27|124|130)', '10|16|21|25|26|27|124|130)',
+             'test_wrapper_environment_failure_is_not_a_conflict', 'wrapper environment failure became a conflict'),
+        )
+        for name, anchor, replacement, case, expected in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory(prefix='bureau-conflict-routing-mutation-') as directory:
+                scripts = Path(directory).resolve() / 'scripts'; shutil.copytree(ROOT / 'templates/scripts', scripts)
+                originals = snapshot_files(scripts)
+                path = scripts / name; source = path.read_text()
+                self.assertEqual(source.count(anchor), 1)
+                path.write_text(source.replace(anchor, replacement))
+                self.check_failure(scripts, [case], originals=originals, expected=expected)
+
+    def test_wrapper_caller_regression_mutations(self):
+        cases = (
+            ('merge-pipeline.sh', '10|16|18|21|24|25|26|27|130)', '10|16|18|21|25|26|27|130)',
+             'test_wrapper_environment_failure_reaches_merge_base_refresh_exit', 'merge'),
+            ('rebase-pipeline.sh', '10|16|21|24|25|26|27|124|130)', '10|16|21|25|26|27|124|130)',
+             'test_wrapper_environment_failure_reaches_direct_rebase_exit', 'rebase'),
+        )
+        for name, anchor, replacement, case, caller in cases:
+            with self.subTest(caller=caller), tempfile.TemporaryDirectory(prefix='bureau-conflict-caller-mutation-') as directory:
+                scripts = Path(directory).resolve() / 'scripts'; shutil.copytree(ROOT / 'templates/scripts', scripts)
+                originals = snapshot_files(scripts)
+                path = scripts / name; source = path.read_text()
+                self.assertEqual(source.count(anchor), 1)
+                path.write_text(source.replace(anchor, replacement))
+                self.check_failure(scripts, [case], group='ConflictCallerTests', originals=originals,
+                    expected='wrapper environment failure became a conflict in ' + caller)
+
     def check_withdrawal_failure(self, scripts, case, originals, **kwargs):
         return self.check_failure(scripts, [case], 'conflicts_withdrawal_test.py', 'ConflictWithdrawal', originals=originals, **kwargs)
 
@@ -74,7 +111,7 @@ class NegativeControls(unittest.TestCase):
             scripts = Path(directory).resolve() / 'scripts'; shutil.copytree(ROOT / 'templates/scripts', scripts)
             originals = snapshot_files(scripts)
             path = scripts / 'bureau-conflicts.py'; source = path.read_text()
-            anchor = "            self.run(rule['command'])"
+            anchor = "            self.run(rule['command'], routed=True)"
             self.assertEqual(source.count(anchor), 1)
             path.write_text(source.replace(anchor, '            pass  # private negative control: bypass regeneration'))
             self.check_failure(scripts, ['test_generated_only'], originals=originals, expected='AssertionError: 17 != 0')

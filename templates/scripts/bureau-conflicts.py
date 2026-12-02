@@ -291,6 +291,10 @@ class Transaction:
         self.failure_result_file = failure_result_file
         self.failure_cause = 'human_hold'
         self.termination_uncertain = False
+        # Pin once: wrapper policy and the merge must use the same commit even
+        # if the caller supplied a ref that moves while routing is initialized.
+        self.base = self.git('rev-parse', '--verify', base + '^{commit}').stdout.strip().decode()
+        self.test_route = provider.test_routing({}, repo, trusted_base=self.base)
 
     def git(self, *args, check=True, data=None):
         result = subprocess.run(['git', '-C', str(self.repo), *args], input=data, capture_output=True, env=self.git_env)
@@ -343,11 +347,19 @@ class Transaction:
         if self.run(command, trusted=True) != b'authorized':
             raise Declined('ticket withdrawn before resolution command')
 
-    def run(self, command, *, trusted=False, provider_call=False):
+    def run(self, command, *, trusted=False, provider_call=False, routed=False):
         """Executor-owned command outside the provider sandbox, with its env policy."""
         env = (os.environ.copy() if trusted else
                provider.untrusted_env(os.environ, provider.untrusted_env_mode(self.config),
                                       git_credentials=provider.untrusted_git_credentials_mode(self.config)))
+        if routed and self.test_route:
+            result = self.test_route.stream(command, repo=self.repo, timeout=1800, environ=env)
+            if result.kind != 'child-result':
+                self.termination_uncertain = result.kind == 'cleanup-uncertain'
+                self.failure_cause = 'timeout' if result.code == 124 else 'human_hold'
+                raise ProviderStop(provider.test_wrapper().status(result.code), result.reason)
+            if result.code: raise Declined('configured command failed')
+            return None
         owned = provider.a.OwnedProcesses() if provider_call else None
         if owned: env[provider.a.OWNER_ENV] = owned.token
         root = provider.pg.hold_root(self.repo, provider.process_env(['git']))
@@ -355,8 +367,22 @@ class Transaction:
         outcome = None
         self.child = None
         try:
-            self.child = subprocess.Popen(command, cwd=self.repo, env=env, stdin=subprocess.DEVNULL,
-                                          stdout=subprocess.PIPE if trusted else None, start_new_session=True)
+            key_fd = None
+            spawn = {}
+            try:
+                if trusted and self.test_route:
+                    wrapper = provider.test_wrapper()
+                    key_fd, writer = os.pipe()
+                    try: os.write(writer, (self.test_route.clock_key + '\n').encode())
+                    finally: os.close(writer)
+                    env.update({wrapper.CONTEXT_ENV: str(self.test_route.context),
+                                wrapper.DIGEST_ENV: self.test_route.context_digest,
+                                wrapper.KEY_FD_ENV: str(key_fd)})
+                    spawn['pass_fds'] = (key_fd,)
+                self.child = subprocess.Popen(command, cwd=self.repo, env=env, stdin=subprocess.DEVNULL,
+                                              stdout=subprocess.PIPE if trusted else None, start_new_session=True, **spawn)
+            finally:
+                if key_fd is not None: os.close(key_fd)
             if owned: owned.attach(self.child.pid)
             timeout = provider.configuration('conflict_resolver', self.config, os.environ)['timeout'] + 30 if provider_call else 1800
             started = time.monotonic()
@@ -497,7 +523,8 @@ class Transaction:
         self.checkpoint()
         log = scratch / ('check-' + uuid.uuid4().hex + '.log')
         options = dict(timeout=1800, untrusted_env=provider.untrusted_env_mode(self.config),
-                       untrusted_git_credentials=provider.untrusted_git_credentials_mode(self.config))
+                       untrusted_git_credentials=provider.untrusted_git_credentials_mode(self.config),
+                       _test_routing=self.test_route)
         failure = None
         try: code, abort = provider.outside_gate(options, self.repo, check, log)
         except provider.GateExecutionError as exc:
@@ -517,6 +544,8 @@ class Transaction:
             if code == 130: raise ProviderStop(130)
             if failure is not None and failure.uncertain:
                 self.failure_cause = 'human_hold'
+                raise ProviderStop(code, failure.reason) from failure
+            if failure is not None and self.test_route:
                 raise ProviderStop(code, failure.reason) from failure
             if code == 124:
                 self.failure_cause = 'timeout'
@@ -642,7 +671,7 @@ class Transaction:
         for rule in generated:
             before, identity = inventory(self.repo), self.identity()
             self.checkpoint()
-            self.run(rule['command'])
+            self.run(rule['command'], routed=True)
             after = inventory(self.repo)
             if self.identity() != identity: raise Declined('generator changed Git state')
             for name in changed(before, after):
@@ -705,7 +734,6 @@ class Transaction:
         head = self.git('rev-parse', 'HEAD').stdout.strip().decode()
         self.head = head
         self.branch = self.git('symbolic-ref', '-q', 'HEAD', check=False).stdout.strip().decode()
-        self.base = self.git('rev-parse', '--verify', self.base + '^{commit}').stdout.strip().decode()
         if (self.git('rev-parse', '--verify', 'MERGE_HEAD', check=False).returncode == 0
                 or any((self.repo / os.fsdecode(self.git('rev-parse', '--git-path', name).stdout).strip()).exists()
                        for name in ('rebase-merge', 'rebase-apply'))):

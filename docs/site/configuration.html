@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="35055a3f64200eb287a44f14a48b288be3f4ddeafc2cae9851f190b24a2915d9">
+<meta name="bureau-source-sha256" content="e5fc530f97d6fb97342387a47319c911c825eb1cd03200f679f52db920ee8a93">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2462,10 +2462,10 @@ pause</td>
 <td><code>repo.test_wrapper</code></td>
 <td>literal string argv array</td>
 <td>absent or <code>[]</code> (disabled)</td>
-<td>Dormant prefix for the shared test executor. First executable must
-be absolute; control characters, null, shell strings and mixed types are
-rejected. Subsequent arguments may contain spaces or be empty. No
-per-class overrides.</td>
+<td>Literal prefix for executor-owned project tests and gates. First
+executable must be absolute; control characters, null, shell strings and
+mixed types are rejected. Subsequent arguments may contain spaces or be
+empty. No per-class overrides.</td>
 </tr>
 <tr>
 <td><code>repo.test_wrapper_start_timeout_seconds</code></td>
@@ -2477,27 +2477,72 @@ wait behind long suites.</td>
 </tr>
 </tbody>
 </table>
-<p><strong>Stage routing is not installed yet.</strong> These settings
-do not change any existing stage, gate, provider, scanner, timer, build
-reuse key or evidence format. The new
-<code>bureau-test-wrapper.py</code> primitive is available for a later
-routing upgrade. Resync scripts to install it; configuration alone
-cannot activate routing.</p>
+<p>Stage routing uses the shared <code>bureau-test-wrapper.py</code>
+executor whenever the trusted <code>repo.test_wrapper</code> prefix is
+nonempty. An absent setting or <code>[]</code> keeps the original
+command argv, environment, process group, timers, logs, build reuse keys
+and evidence. Resync scripts together and restart existing drivers
+before setting the prefix.</p>
+<p>Routed launches are QA's initial run, whole-suite retry, final gate
+and assertion rerun; the review build check, including its build
+fallback; provider outside gates; implementation's Codex completion test
+fallback; the app test runner; fail-before-pass head and base
+executions; conflict validation and configured generators; the
+post-implement hook command; and upstream-port build and test commands.
+Each keeps its existing working directory, environment reduction,
+command timeout, output destination and cancellation ownership. The
+prefix is added to each command, never to a whole provider session.</p>
+<p>Conflict transactions resolve their requested base ref to a commit
+once before routing and use that pinned commit for the merge or rebase
+even if the ref moves afterwards; an invalid base uses the existing
+transaction refusal. A transaction that resolves checkout-owned wrapper
+policy itself reads it from that same commit. Inside a stage that
+already froze its wrapper policy at stage start, the transaction
+inherits and keeps that stage policy instead. An absent or empty trusted
+prefix bypasses wrapper policy resolution and retains ordinary merge
+behavior. A wrapper environment failure remains exit 24
+(<code>environment-blocked</code>) through the merge helper and every
+calling stage, including Merge base refresh and direct rebase, without a
+conflict comment or conflict-specific <code>needs-human</code> hold;
+actual conflict repair refusals remain exit 17.</p>
+<p>Semgrep, Trivy and Impeccable scans stay outside routing because they
+do not execute project code and already have short bounds and network
+denial. Dependency installation stays outside routing with lifecycle
+scripts disabled. Commands an agent chooses inside its provider session
+also stay outside routing. Operators who need those agent-chosen
+commands on their shared-machine slot must keep starting the whole run
+under their slot tool, as today; configured command routing does not
+intercept an agent's tool calls.</p>
 <p>The primitive freezes policy and provenance at the trusted
 coordinator boundary: an explicitly selected external operator config,
 otherwise the primary installation config. A config in the tested
 checkout is read only from a pinned trusted base using the existing
-regular-blob and symlink protections; a PR head never selects its own
-wrapper. Physical path traversal rejects checkout-owned symlinks before
-applying parent steps; ordinary relative external paths and symlinks
-outside tested checkouts remain allowed. An automatically exported
-<code>BUREAU_CONFIG</code> is not operator selection. The executable's
-resolved symlink target must be executable and outside tested checkouts.
-Doctor reports source, enabled state and executable resolution without
-invoking the wrapper or acquiring a slot. Its
-<code>--wrapper-config</code> explicitly selects an external policy for
-diagnostics; <code>--wrapper-base</code> accepts a pinned trusted commit
-for checkout-owned policy. Without that argument, doctor uses the local
+regular-blob and symlink protections; PR-head configuration cannot
+select the wrapper for that stage. Physical path traversal rejects
+checkout-owned symlinks before applying parent steps; ordinary relative
+external paths and symlinks outside tested checkouts remain allowed. An
+automatically exported <code>BUREAU_CONFIG</code> is not operator
+selection. The executable's resolved symlink target must be executable
+and outside tested checkouts. The trusted shell retains the frozen
+context digest in memory and passes it to each wrapper coordinator;
+Python coordinators inherit the same trusted digest. A changed context
+is refused with 24 before launch, and every load revalidates executable
+resolution, permissions and the SHA-256 digest of its frozen content. A
+changed prefix executable is refused with 24 before launch. The clock
+signing key stays in coordinator memory and travels to shell-launched
+coordinators through a consumed one-use descriptor carrying a
+here-string, outside project argv and environments. On system Bash this
+is an unlinked temporary file; other Bash versions may use a pipe.
+Xtrace is disabled during key parsing, tests and handoff, then restored
+to the caller's state. These checks protect policy selection and queue
+accounting from writable coordination files; they do not contain
+arbitrary same-user code or prevent process inspection and interference.
+Doctor reports source, enabled state, executable resolution and routing
+status with the literal prefix for every launch kind without invoking
+the wrapper or acquiring a slot. Its <code>--wrapper-config</code>
+explicitly selects an external policy for diagnostics;
+<code>--wrapper-base</code> accepts a pinned trusted commit for
+checkout-owned policy. Without that argument, doctor uses the local
 <code>origin/main</code> commit when needed and reports unavailable
 trust if it cannot resolve one; it never trusts HEAD as a fallback. Only
 unavailable authoritative configuration with no visible wrapper key
@@ -2529,9 +2574,52 @@ return 124 with distinct reasons; cancellation returns 130. INT, TERM
 and HUP trigger group teardown, with a five-second grace followed by
 kill/join/verification. Uncertain cleanup retains the existing durable
 process hold and returns 25, preserving 124/130 when already determined.
-The later routing change must connect outer provider, silence, QA and
-implementation timers to this clock; existing timers are unchanged
-here.</p>
+A private frozen stage context shares this clock across trusted
+coordinators. Outer provider deadlines and both silence windows read its
+charged time; silence detection is suspended while a launch is queued.
+QA final-gate retry eligibility measures charged time, and
+fail-before-pass keeps its setup and head/base executions on one charged
+measurement budget. The implementation total timer reads the same clock
+between passes; provider per-pass and outside-gate deadlines preserve
+their existing allowances. Queue credit comes only from
+stage-authenticated records in executor launch directories. Open
+intervals additionally require a kernel record lock on the authenticated
+inode and launch-specific byte, owned by the recorded live coordinator
+while it waits for start. The coordinator closes and signs the interval
+at validated child start, releases the lock and revokes credit when
+proof fails. Completed signed bounds retain historical queue credit;
+copied open records cannot reopen a released lock, and arbitrary
+clock-directory files are ignored. Overlapping intervals count once. A
+busy slot waits without retry, RED, REQUEST_CHANGES or rework routing.
+The start watchdog is the only queue bound: expiry exits 124 with
+<code>wrapper-start-timeout</code>; an execution deadline exits 124 with
+<code>execution-timeout</code>. Refusal or missing proof exits 24,
+cancellation exits 130, and uncertain teardown exits 25 with the durable
+process hold, preserving an already determined 124 or 130. Coordinators
+report these stops out of band to the calling shell, before failure,
+retry or rework decisions, including provider outside gates launched by
+<code>run_stage_for</code>. The shell allocates a fresh unlinked report
+file and launch nonce before each routed gate, hook or provider call.
+The existing one-use descriptor hands the nonce and report capability to
+the coordinator with the signing key. Stop reports authenticate their
+code, reason and nonce with that key; every shell reader verifies them,
+ignoring malformed, unauthenticated or replayed reports. Project
+children inherit neither the report descriptor nor the key handoff, so
+they cannot create, alter or suppress the report through a marker
+pathname. A pre-created marker file or directory has no effect. A report
+write failure emits a wrapper diagnostic and preserves the established
+stop code without a traceback. A project command returning 24, 25, 124
+or 130 remains a project result and follows the same failure handling as
+without routing. Wrapper stops do not become observational gate
+exit-code records. A post-implement wrapper stop follows the existing
+failed-hook halt and commit-preservation path with its stop code
+retained; uncertain cleanup still blocks publication. Prefix output
+remains private diagnostics and does not reset silence activity. The
+owning shell or Python coordinator removes its stage context on exit
+unless a process hold requires it; enabled freeze sweeps launch
+directories older than seven days while retaining those with cleanup
+holds. Disabled freeze does not validate unrelated untrusted-environment
+settings or create coordination state.</p>
 <p><code>repo.changed_test_command</code> optionally measures
 fail-before-pass after QA's final gate passes. For example,
 <code>"changed_test_command": "python3 -m pytest -q {file}"</code> runs
@@ -2554,20 +2642,23 @@ selected file is <code>not measured</code> with reason
 <code>repository uses worktree links</code>, and neither run starts:
 omitting linked inputs could manufacture an assertion failure, while
 applying them could write into the real checkout. Proof requires the
-same inputs on base and head. The whole measurement, including
-configuration reads, PR-base requests and setup, shares a 900-second
-budget (the existing <code>BUREAU_QA_TEST_TIMEOUT</code> override,
-1–86400 seconds), without shorter per-command limits. Cleanup removes
-both worktree back-pointers and prunes their private registrations
-first, including at the start of cancellation before waiting for process
-termination. Pruning and recursive deletion each allow up to 120
-seconds, giving large trees on slower disks room to finish. A filesystem
-cleanup timeout or error preserves completed results and reports
-<code>cleanup failed</code>; the brief notes the retained temporary
-directory. The next enabled check sweeps leftovers within the remaining
-measurement budget, allowing up to 120 seconds in total, with active
-checks and unfinished process holds protected. At most 20 added/modified
-test paths are measured in path order using
+same inputs on base and head. The whole measurement, including wrapper
+policy routing, pinned configuration reads, PR-base requests and setup,
+shares a 900-second budget (the existing
+<code>BUREAU_QA_TEST_TIMEOUT</code> override, 1–86400 seconds), without
+shorter per-command limits. Each routing Git call receives the remaining
+measurement allowance and refuses to start after exhaustion; routing
+callers without a measurement deadline retain their fixed Git timeouts.
+Cleanup removes both worktree back-pointers and prunes their private
+registrations first, including at the start of cancellation before
+waiting for process termination. Pruning and recursive deletion each
+allow up to 120 seconds, giving large trees on slower disks room to
+finish. A filesystem cleanup timeout or error preserves completed
+results and reports <code>cleanup failed</code>; the brief notes the
+retained temporary directory. The next enabled check sweeps leftovers
+within the remaining measurement budget, allowing up to 120 seconds in
+total, with active checks and unfinished process holds protected. At
+most 20 added/modified test paths are measured in path order using
 <code>agents.risk_tier.test_patterns</code>; remaining paths are counted
 as omitted. Invalid or unavailable inputs/setup, incomplete or
 interrupted executions, unfamiliar failures and exhausted budgets never

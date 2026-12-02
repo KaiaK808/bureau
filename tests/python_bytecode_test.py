@@ -592,7 +592,7 @@ exec(compile(source.replace(anchor, '(MANIFEST,)'), str(path), 'exec'),
     def test_shell_clean_policy_negative_control(self):
         path = self.scripts / 'bureau-env.sh'
         text = path.read_text()
-        line = next(line for line in text.splitlines() if line.startswith('  /usr/bin/env ') and '_bue_assign' in line)
+        line = next(line for line in text.splitlines() if line.startswith('  _bureau_report_command /usr/bin/env ') and '_bue_assign' in line)
         changed = line.replace(' PYTHONDONTWRITEBYTECODE=1', '')
         self.assertNotEqual(changed, line)
         path.write_text(text.replace(line, changed))
