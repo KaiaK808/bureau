@@ -4,7 +4,36 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-This source tree contains **Bureau v3.10.0**, published **2026-11-28**, a minor release on v3.9.2. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0), "Bureau v3.10.0 — Merge charter, inherited-profile doctor and commit secret scan", is published as latest on 2026-11-28. Annotated tag `v3.10.0` (tag object `2f67b67`) points at merge commit `d110d8b` of [#184](https://github.com/KaiaK808/bureau/pull/184), merged on 2026-11-28. The [release notes](release-notes.md) and [changelog](../CHANGELOG.md#3100---2026-11-28) cover the merged changes; the notes list all 14 PRs in first-parent order, including the two test-only PRs without a fragment: the test timing update and the secret source check fix.
+**Release preparation.** This source tree prepares **Bureau v3.11.0**, planned for **2026-12-02**, a minor release on v3.10.0 with source tag `v3.11.0` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.11.0 — Secrets stay on the machine". The [release notes](release-notes.md) and [changelog](../CHANGELOG.md#3110---2026-12-02) cover all six PRs in first-parent merge order and all six fragments, including the locator-anchor fix in #189; #187 has no fragment, so its changelog entry is written directly.
+
+The release redacts generated Linear, GitHub and Telegram publication input before transport and refuses CRLF/CR, NUL and other forbidden controls with scanner exit 2. It adds optional local provider-log scan/export and a maintainer-only offline release pre-flight. Committed-secret review now measures up to 5,000 changed files in one pass, retaining a distinct blocking limit reason above that bound. The v3.10.0 publication record and a design foundation specification are documentation only.
+
+From v3.10.0, once published, drain drivers, preserve work and shared records, compare installed drift and resync the complete scripts scope, including the redaction, provider, secrets, scan, acceptance, review-context and hold-context helpers plus the review pipeline, then restart all drivers. No `.bureau.json` keys or defaults change and no new dependency is required. Publication redaction/refusal is on by default, log commands stay optional, and existing optional scanners/charter enrollment stay opt-in. Follow [Upgrade from v3.10.0](migration.md#upgrade-from-v3100) for runnable commands, refusal recovery and restart/dispatch.
+
+### v3.11.0 validation record
+
+The merged content baseline is main `dd7449b`. Individual fragments record focused offline checks with explicit coverage limits; the bound-change fragment makes no separate validation claim. The release branch's own suites, review, CI, tested-tree comparison, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
+
+| Release check | Result / reference |
+|---|---|
+| Independent release review rounds | TBD |
+| macOS gate suite and tested ref | TBD |
+| Remote gate suite and tested ref | TBD |
+| Release PR CI jobs, runs and results | TBD |
+| Release-branch and main push CI jobs, runs and results | TBD |
+| Tag CI jobs, run and result | TBD |
+| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
+| Tag object and merge commit | TBD |
+| Publication date | TBD |
+| Manual live injection sample and adopter qualification | TBD |
+
+See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.10.0 validation below does not validate v3.11.0.
+
+## Previous stable releases
+
+### v3.10.0
+
+**Bureau v3.10.0**, published **2026-11-28**, is a minor release on v3.9.2. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0), "Bureau v3.10.0 — Merge charter, inherited-profile doctor and commit secret scan", remains the latest published release until v3.11.0 is published. Annotated tag `v3.10.0` (tag object `2f67b67`) points at merge commit `d110d8b` of [#184](https://github.com/KaiaK808/bureau/pull/184), merged on 2026-11-28. The [release notes](release-notes-v3.10.0.md) and [changelog](../CHANGELOG.md#3100---2026-11-28) cover the merged changes; the notes list all 14 PRs in first-parent order, including the two test-only PRs without a fragment: the test timing update and the secret source check fix.
 
 The release adds opt-in merge-charter enrollment, approved queues and human exception classes; doctor checks of inherited Claude profiles with auto-memory forced off for stage runs; and an always-on committed-secret review floor. It also adds trusted merge publishers, optional offline acceptance contracts, a dormant test wrapper, local serial suite reruns, dispatcher shutdown settlement, process-control diagnostics and security/publication documentation.
 
@@ -27,9 +56,7 @@ The merged content baseline is main `651cbe3`. Individual fragments record focus
 | Publication date | [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0), "Bureau v3.10.0 — Merge charter, inherited-profile doctor and commit secret scan", published 2026-11-28 and marked latest. |
 | Manual live injection sample and adopter qualification | Manual live injection sample: not run for v3.10.0. Adopter qualification: none recorded yet; adopting installations resync later, each on a separate maintainer decision. |
 
-See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations) and the [release verification procedure](#verify-the-tested-release-trees). Historical v3.9.2 validation below does not validate v3.10.0.
-
-## Previous stable releases
+See [release validation](release-notes-v3.10.0.md#validation), [known limitations](release-notes-v3.10.0.md#known-limitations) and the [release verification procedure](#verify-the-tested-release-trees). Historical v3.9.2 validation below does not validate v3.10.0.
 
 ### v3.9.2
 
