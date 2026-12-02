@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="2146bcf51cd5517b30c44b05da92fabdf2676ef5fae8749f73b4b902c21f080f">
+<meta name="bureau-source-sha256" content="5e930f075851fb2541fd318a4cd7f35497a61072ba57c81bc3216a64240894b6">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -403,6 +403,32 @@ existing configuration. Existing enrolled policy remains active;
 acceptance declarations remain optional and test-wrapper stage routing
 stays dormant. There is no design-foundation key or command to enable:
 that merge contains specification documents only.</p>
+<h3
+id="adopting-repository-tests-that-copy-single-helpers">Adopting-repository
+tests that copy single helpers</h3>
+<p>Generated comments, Telegram alerts, implementation holds and the
+acceptance brief now pass through <code>bureau_redact</code> in
+<code>scripts/bureau-config.sh</code>. Tests that source the whole file
+need no change. A test that copies single functions out of that file,
+for example <code>post_comment</code>,
+<code>comment_on_branch_pr</code>, <code>alert_telegram</code> or
+<code>post_implementation_hold</code> with
+<code>sed -n '/^post_comment() {/,/^}/p'</code>, must now also copy
+<code>bureau_redact</code>, <code>_bureau_redact_snapshot</code> and
+<code>_bureau_redact_python</code>. It must set
+<code>_BUREAU_SCRIPTS_DIR</code> to the directory that holds the
+installed <code>bureau-redact.py</code>, <code>bureau-secrets.py</code>
+and <code>bureau-provider.py</code>, and keep <code>python3</code> on
+<code>PATH</code>. Without them the copied helper stops with a
+missing-command error or withholds the publication with
+<code>Secret scanner failed; publication stopped.</code>, so tests that
+expect a comment or alert fail after the resync. To find such tests,
+search the adopting repository's test tree for function copies from
+<code>bureau-config.sh</code>:</p>
+<div class="sourceCode" id="cb11"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">grep</span> <span class="at">-rn</span> <span class="st">&#39;bureau-config.sh&#39;</span> tests <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-E</span> <span class="st">&quot;sed -n|awk&quot;</span></span></code></pre></div>
+<p>Bureau's own test harness copies the three helpers the same way in
+<code>tests/lib/harness.sh</code>.</p>
 <h3 id="optional-local-provider-log-scan-and-export">Optional local
 provider-log scan and export</h3>
 <p>The scripts resync installs <code>bureau-redact.py</code> and its
@@ -411,11 +437,11 @@ explicitly; they do not upload logs or alter originals. Set
 <code>RUN_LOG_DIR</code> to the actual private provider-run directory
 and <code>EXPORT_DIR</code> to an existing directory outside all
 repository worktrees, choosing a new export destination:</p>
-<div class="sourceCode" id="cb11"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${RUN_LOG_DIR</span><span class="op">:?</span>Set the original provider-run directory<span class="va">}</span><span class="st">&quot;</span></span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${EXPORT_DIR</span><span class="op">:?</span>Set an existing private directory outside worktrees<span class="va">}</span><span class="st">&quot;</span></span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-redact.py scan <span class="st">&quot;</span><span class="va">$RUN_LOG_DIR</span><span class="st">&quot;</span></span>
-<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-redact.py export <span class="st">&quot;</span><span class="va">$RUN_LOG_DIR</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$EXPORT_DIR</span><span class="st">/redacted-run&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb12"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${RUN_LOG_DIR</span><span class="op">:?</span>Set the original provider-run directory<span class="va">}</span><span class="st">&quot;</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${EXPORT_DIR</span><span class="op">:?</span>Set an existing private directory outside worktrees<span class="va">}</span><span class="st">&quot;</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-redact.py scan <span class="st">&quot;</span><span class="va">$RUN_LOG_DIR</span><span class="st">&quot;</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-redact.py export <span class="st">&quot;</span><span class="va">$RUN_LOG_DIR</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$EXPORT_DIR</span><span class="st">/redacted-run&quot;</span></span></code></pre></div>
 <p><code>scan</code> returns 0 for clean, 1 for hits and 2 for errors.
 Review <code>REDACTION.txt</code> and the exported copy privately before
 sharing; export can return 2 after writing safe files and omitting
@@ -437,13 +463,13 @@ configuration change themselves. The offline release pre-flight is a
 maintainer release step with no adopter action. From the selected Bureau
 source checkout, a maintainer sets the exact candidate ref before tag
 authorization, then repeats against the tag before publication:</p>
-<div class="sourceCode" id="cb12"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${BUREAU_RELEASE_REF</span><span class="op">:?</span>Set the exact candidate commit or release tag<span class="va">}</span><span class="st">&quot;</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/release_preflight.py <span class="at">--ref</span> <span class="st">&quot;</span><span class="va">$BUREAU_RELEASE_REF</span><span class="st">&quot;</span></span>
-<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="co"># With an external UTF-8 private-terms file, outside repository trees:</span></span>
-<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${BUREAU_PRIVATE_TERMS</span><span class="op">:?</span>Set the external private-terms file<span class="va">}</span><span class="st">&quot;</span></span>
-<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/release_preflight.py <span class="at">--ref</span> <span class="st">&quot;</span><span class="va">$BUREAU_RELEASE_REF</span><span class="st">&quot;</span> <span class="dt">\</span></span>
-<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">--private-terms</span> <span class="st">&quot;</span><span class="va">$BUREAU_PRIVATE_TERMS</span><span class="st">&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${BUREAU_RELEASE_REF</span><span class="op">:?</span>Set the exact candidate commit or release tag<span class="va">}</span><span class="st">&quot;</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/release_preflight.py <span class="at">--ref</span> <span class="st">&quot;</span><span class="va">$BUREAU_RELEASE_REF</span><span class="st">&quot;</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="co"># With an external UTF-8 private-terms file, outside repository trees:</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${BUREAU_PRIVATE_TERMS</span><span class="op">:?</span>Set the external private-terms file<span class="va">}</span><span class="st">&quot;</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/release_preflight.py <span class="at">--ref</span> <span class="st">&quot;</span><span class="va">$BUREAU_RELEASE_REF</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">--private-terms</span> <span class="st">&quot;</span><span class="va">$BUREAU_PRIVATE_TERMS</span><span class="st">&quot;</span></span></code></pre></div>
 <p>Exit 1 holds the candidate for findings; exit 2 blocks for
 usage/Git/input failures, including release blobs above 256 MiB, which
 require separate review before a candidate can pass. Neither means
@@ -459,21 +485,21 @@ the <a href="release-notes.html#validation">release validation</a>.</p>
 drivers and resume dispatch</h3>
 <p>Run diagnostics in the trusted launch environment, selecting the mode
 actually used by the installation:</p>
-<div class="sourceCode" id="cb13"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-doctor.py <span class="at">--mode</span> background</span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co"># App-only alternative:</span></span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-doctor.py <span class="at">--mode</span> app</span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-doctor.py <span class="at">--mode</span> background</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="co"># App-only alternative:</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-doctor.py <span class="at">--mode</span> app</span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
 <p>Resolve inaccessible state, publication failures and
 interrupted-run/process holds without deleting leases or resetting
 user-owned worktrees. Confirm all old drivers stopped, then restart the
 original launcher/scheduler on the complete script set. A loop sources
 helpers at startup, so a file resync alone does not update a running
 driver. For the standard background launcher:</p>
-<div class="sourceCode" id="cb14"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/start-agents.sh</span>
-<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
-<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/start-agents.sh</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
 <p>For app-only use, resume its existing automation instead of starting
 background agents; run <code>unpause</code> if paused. Qualify a
 representative ticket through the intended path before leaving dispatch
@@ -507,10 +533,10 @@ resync</h3>
 <ol type="1">
 <li><p>Stop new dispatch and inspect owners from the adopting repository
 root:</p>
-<div class="sourceCode" id="cb15"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py pause</span>
-<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span>
-<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> worktree list</span></code></pre></div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py pause</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> worktree list</span></code></pre></div>
 <p>Let active stages finish, then stop the existing launcher, scheduler,
 shepherds, queue loops, dispatchers and supervisors through their normal
 stop controls. For the standard tmux launcher, identify its session with
@@ -549,18 +575,18 @@ emergency revocation because policy is pinned per run.</p></li>
 <li><p>Preview the <strong>complete scripts scope</strong> from each
 adopting repository root, with its existing installed target
 (<code>claude</code>, <code>codex</code> or <code>both</code>):</p>
-<div class="sourceCode" id="cb16"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_TARGET</span><span class="op">=</span>claude</span>
-<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
-<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts</span></code></pre></div>
+<div class="sourceCode" id="cb17"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_TARGET</span><span class="op">=</span>claude</span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts</span></code></pre></div>
 <p>Review conflicts against the private backup. For each approved
 replacement, add a path-specific <code>--overwrite</code>, such as
 <code>--overwrite scripts/merge-pipeline.sh</code>, and preview again.
 Preserve intentional drift and resolve all remaining conflicts before
 applying the same approved options:</p>
-<div class="sourceCode" id="cb17"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
-<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts <span class="at">--apply</span></span></code></pre></div>
+<div class="sourceCode" id="cb18"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts <span class="at">--apply</span></span></code></pre></div>
 <p>Include <code>bureau-charter.py</code>, <code>bureau-env.sh</code>,
 <code>bureau-merge-review.py</code>, <code>bureau-secrets.py</code>, the
 review parser/pipeline, provider/doctor, dispatcher/runtime, process
@@ -592,32 +618,32 @@ adopting repository root and environment that will run doctor. Create a
 separate worktree from the actual default branch so the local
 configuration, branch and index remain intact. Use an unused publication
 branch name if this one already exists:</p>
-<div class="sourceCode" id="cb18"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_ADOPTER</span><span class="op">=</span><span class="va">$(</span><span class="fu">git</span> rev-parse <span class="at">--show-toplevel</span><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_LOCAL_CONFIG</span><span class="op">=</span><span class="va">$(</span><span class="ex">python3</span> <span class="at">-B</span> <span class="at">-</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$BUREAU_ADOPTER</span><span class="st">&quot;</span> <span class="op">&lt;&lt;&#39;PYTHON&#39;</span></span>
-<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="st">import importlib.util</span></span>
-<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a><span class="st">from pathlib import Path</span></span>
-<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a><span class="st">import sys</span></span>
-<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a><span class="st">path = Path(sys.argv[1]) / &#39;templates/scripts/bureau-runtime.py&#39;</span></span>
-<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a><span class="st">spec = importlib.util.spec_from_file_location(&#39;bureau_runtime&#39;, path)</span></span>
-<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a><span class="st">runtime = importlib.util.module_from_spec(spec)</span></span>
-<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a><span class="st">spec.loader.exec_module(runtime)</span></span>
-<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a><span class="st">print(runtime.config_for(runtime.root_for(sys.argv[2])).resolve())</span></span>
-<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a><span class="op">PYTHON</span></span>
-<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_GITHUB</span><span class="op">=</span>owner/repository <span class="kw">&amp;&amp;</span></span>
-<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_DEFAULT</span><span class="op">=</span><span class="va">$(</span><span class="ex">gh</span> api <span class="st">&quot;repos/</span><span class="va">$BUREAU_GITHUB</span><span class="st">&quot;</span> <span class="at">--jq</span> .default_branch<span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_POLICY_DIR</span><span class="op">=</span><span class="va">$(</span><span class="bu">umask</span> 077 <span class="kw">&amp;&amp;</span> <span class="fu">mktemp</span> <span class="at">-d</span> <span class="st">&quot;</span><span class="va">${TMPDIR</span><span class="op">:-</span>/tmp<span class="va">}</span><span class="st">/bureau-policy.XXXXXX&quot;</span><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb18-16"><a href="#cb18-16" aria-hidden="true" tabindex="-1"></a><span class="fu">cp</span> <span class="at">-p</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/local.bureau.json&quot;</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb18-17"><a href="#cb18-17" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> fetch origin <span class="st">&quot;</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb18-18"><a href="#cb18-18" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> worktree add <span class="at">-b</span> bureau/publish-merge-policy <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> <span class="st">&quot;origin/</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb19"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_ADOPTER</span><span class="op">=</span><span class="va">$(</span><span class="fu">git</span> rev-parse <span class="at">--show-toplevel</span><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_LOCAL_CONFIG</span><span class="op">=</span><span class="va">$(</span><span class="ex">python3</span> <span class="at">-B</span> <span class="at">-</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$BUREAU_ADOPTER</span><span class="st">&quot;</span> <span class="op">&lt;&lt;&#39;PYTHON&#39;</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a><span class="st">import importlib.util</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a><span class="st">from pathlib import Path</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="st">import sys</span></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a><span class="st">path = Path(sys.argv[1]) / &#39;templates/scripts/bureau-runtime.py&#39;</span></span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a><span class="st">spec = importlib.util.spec_from_file_location(&#39;bureau_runtime&#39;, path)</span></span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a><span class="st">runtime = importlib.util.module_from_spec(spec)</span></span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a><span class="st">spec.loader.exec_module(runtime)</span></span>
+<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a><span class="st">print(runtime.config_for(runtime.root_for(sys.argv[2])).resolve())</span></span>
+<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a><span class="op">PYTHON</span></span>
+<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_GITHUB</span><span class="op">=</span>owner/repository <span class="kw">&amp;&amp;</span></span>
+<span id="cb19-14"><a href="#cb19-14" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_DEFAULT</span><span class="op">=</span><span class="va">$(</span><span class="ex">gh</span> api <span class="st">&quot;repos/</span><span class="va">$BUREAU_GITHUB</span><span class="st">&quot;</span> <span class="at">--jq</span> .default_branch<span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb19-15"><a href="#cb19-15" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_POLICY_DIR</span><span class="op">=</span><span class="va">$(</span><span class="bu">umask</span> 077 <span class="kw">&amp;&amp;</span> <span class="fu">mktemp</span> <span class="at">-d</span> <span class="st">&quot;</span><span class="va">${TMPDIR</span><span class="op">:-</span>/tmp<span class="va">}</span><span class="st">/bureau-policy.XXXXXX&quot;</span><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb19-16"><a href="#cb19-16" aria-hidden="true" tabindex="-1"></a><span class="fu">cp</span> <span class="at">-p</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/local.bureau.json&quot;</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb19-17"><a href="#cb19-17" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> fetch origin <span class="st">&quot;</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb19-18"><a href="#cb19-18" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> worktree add <span class="at">-b</span> bureau/publish-merge-policy <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> <span class="st">&quot;origin/</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span></span></code></pre></div>
 <p>Write only the sanitized policy keys needed by the readers; never
 copy the local backup into the publication worktree. Inspect any
 existing committed policy first:</p>
-<div class="sourceCode" id="cb19"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="bu">[</span> <span class="ot">-f</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree/.bureau.json&quot;</span> <span class="bu">]</span><span class="kw">;</span> <span class="cf">then</span></span>
-<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">cat</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree/.bureau.json&quot;</span></span>
-<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a><span class="cf">fi</span></span></code></pre></div>
+<div class="sourceCode" id="cb20"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="bu">[</span> <span class="ot">-f</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree/.bureau.json&quot;</span> <span class="bu">]</span><span class="kw">;</span> <span class="cf">then</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">cat</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree/.bureau.json&quot;</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="cf">fi</span></span></code></pre></div>
 <p>Replace the example publisher with the real typed identity. If policy
 is already committed, retain its other required, reviewed policy keys in
 the JSON below, including any <code>agents.merge_charter</code> and
@@ -626,34 +652,34 @@ href="#optional-merge-charter-enrollment">charter example</a> instead,
 retaining <code>agents.merge_publishers</code>. Exclude credentials,
 local repository paths and machine-specific settings; keep secrets in
 the external secrets file.</p>
-<div class="sourceCode" id="cb20"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> <span class="op">&gt;</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree/.bureau.json&quot;</span> <span class="op">&lt;&lt;&#39;JSON&#39;</span></span>
-<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="st">{&quot;agents&quot;:{&quot;merge_publishers&quot;:[&quot;app:bureau-reviewer&quot;]}}</span></span>
-<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="op">JSON</span></span>
-<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> add <span class="at">-f</span> <span class="at">--</span> .bureau.json <span class="kw">&amp;&amp;</span></span>
-<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> diff <span class="at">--cached</span> <span class="at">--check</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> diff <span class="at">--cached</span> <span class="at">--</span> .bureau.json</span></code></pre></div>
+<div class="sourceCode" id="cb21"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> <span class="op">&gt;</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree/.bureau.json&quot;</span> <span class="op">&lt;&lt;&#39;JSON&#39;</span></span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="st">{&quot;agents&quot;:{&quot;merge_publishers&quot;:[&quot;app:bureau-reviewer&quot;]}}</span></span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="op">JSON</span></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> add <span class="at">-f</span> <span class="at">--</span> .bureau.json <span class="kw">&amp;&amp;</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> diff <span class="at">--cached</span> <span class="at">--check</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> diff <span class="at">--cached</span> <span class="at">--</span> .bureau.json</span></code></pre></div>
 <p>The explicit <code>git add -f -- .bureau.json</code> stages that one
 file even when ignored. Inspect the complete staged diff for secrets and
 unintended policy removal before committing. Then publish a PR for human
 review:</p>
-<div class="sourceCode" id="cb21"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> commit <span class="at">-m</span> <span class="st">&quot;chore: publish trusted merge policy&quot;</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> push <span class="at">-u</span> origin bureau/publish-merge-policy <span class="kw">&amp;&amp;</span></span>
-<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="ex">gh</span> pr create <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$BUREAU_GITHUB</span><span class="st">&quot;</span> <span class="at">--base</span> <span class="st">&quot;</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span> <span class="at">--head</span> bureau/publish-merge-policy <span class="dt">\</span></span>
-<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">--title</span> <span class="st">&quot;Publish trusted merge policy&quot;</span> <span class="at">--body</span> <span class="st">&quot;Publish sanitized default-branch policy for human review and merge before Bureau resync.&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb22"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> commit <span class="at">-m</span> <span class="st">&quot;chore: publish trusted merge policy&quot;</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_POLICY_DIR</span><span class="st">/worktree&quot;</span> push <span class="at">-u</span> origin bureau/publish-merge-policy <span class="kw">&amp;&amp;</span></span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a><span class="ex">gh</span> pr create <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$BUREAU_GITHUB</span><span class="st">&quot;</span> <span class="at">--base</span> <span class="st">&quot;</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span> <span class="at">--head</span> bureau/publish-merge-policy <span class="dt">\</span></span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">--title</span> <span class="st">&quot;Publish trusted merge policy&quot;</span> <span class="at">--body</span> <span class="st">&quot;Publish sanitized default-branch policy for human review and merge before Bureau resync.&quot;</span></span></code></pre></div>
 <p>A human must review and merge this PR into the actual default branch;
 do not route the policy change through automatic merge. After that
 merge, verify the remote file and run the trusted reader's read-only
 policy check <strong>before resync</strong>:</p>
-<div class="sourceCode" id="cb22"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_DEFAULT</span><span class="op">=</span><span class="va">$(</span><span class="ex">gh</span> api <span class="st">&quot;repos/</span><span class="va">$BUREAU_GITHUB</span><span class="st">&quot;</span> <span class="at">--jq</span> .default_branch<span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_ADOPTER</span><span class="st">&quot;</span> fetch origin <span class="st">&quot;</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_ADOPTER</span><span class="st">&quot;</span> show <span class="st">&quot;origin/</span><span class="va">$BUREAU_DEFAULT</span><span class="st">:.bureau.json&quot;</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_PUBLISHER_POLICY</span><span class="op">=</span><span class="va">$(</span><span class="ex">python3</span> <span class="at">-B</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/templates/scripts/bureau-merge-review.py&quot;</span> policy <span class="st">&quot;</span><span class="va">$BUREAU_GITHUB</span><span class="st">&quot;</span><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;%s\n&#39;</span> <span class="st">&quot;</span><span class="va">$BUREAU_PUBLISHER_POLICY</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-e</span> <span class="dt">\</span></span>
-<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">--arg</span> expected <span class="st">&quot;</span><span class="va">$(</span><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_ADOPTER</span><span class="st">&quot;</span> rev-parse <span class="st">&quot;origin/</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span><span class="va">)</span><span class="st">&quot;</span> <span class="dt">\</span></span>
-<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>  <span class="st">&#39;.kind == &quot;ok&quot; and .commit == $expected and (.entries | length &gt; 0)&#39;</span></span></code></pre></div>
+<div class="sourceCode" id="cb23"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_DEFAULT</span><span class="op">=</span><span class="va">$(</span><span class="ex">gh</span> api <span class="st">&quot;repos/</span><span class="va">$BUREAU_GITHUB</span><span class="st">&quot;</span> <span class="at">--jq</span> .default_branch<span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_ADOPTER</span><span class="st">&quot;</span> fetch origin <span class="st">&quot;</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_ADOPTER</span><span class="st">&quot;</span> show <span class="st">&quot;origin/</span><span class="va">$BUREAU_DEFAULT</span><span class="st">:.bureau.json&quot;</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_PUBLISHER_POLICY</span><span class="op">=</span><span class="va">$(</span><span class="ex">python3</span> <span class="at">-B</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/templates/scripts/bureau-merge-review.py&quot;</span> policy <span class="st">&quot;</span><span class="va">$BUREAU_GITHUB</span><span class="st">&quot;</span><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;%s\n&#39;</span> <span class="st">&quot;</span><span class="va">$BUREAU_PUBLISHER_POLICY</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-e</span> <span class="dt">\</span></span>
+<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">--arg</span> expected <span class="st">&quot;</span><span class="va">$(</span><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_ADOPTER</span><span class="st">&quot;</span> rev-parse <span class="st">&quot;origin/</span><span class="va">$BUREAU_DEFAULT</span><span class="st">&quot;</span><span class="va">)</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb23-7"><a href="#cb23-7" aria-hidden="true" tabindex="-1"></a>  <span class="st">&#39;.kind == &quot;ok&quot; and .commit == $expected and (.entries | length &gt; 0)&#39;</span></span></code></pre></div>
 <p>Require <code>true</code> and a successful exit from <code>jq</code>;
 inspect the committed publisher identities against the approved diff.
 The reader can exit successfully with a <code>policy</code> or
@@ -665,15 +691,15 @@ enrollment remain the separate steps below. Next update the
 resync and diagnostics. Keep the same shell, repository root and
 environment so <code>$BUREAU_LOCAL_CONFIG</code> still selects the file
 backed up above:</p>
-<div class="sourceCode" id="cb23"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_LOCAL_TMP</span><span class="op">=</span><span class="va">$(</span><span class="bu">umask</span> 077 <span class="kw">&amp;&amp;</span> <span class="fu">mktemp</span> <span class="st">&quot;</span><span class="va">$(</span><span class="fu">dirname</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span><span class="va">)</span><span class="st">/.bureau-publishers.XXXXXX&quot;</span><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a><span class="ex">jq</span> <span class="at">-e</span> <span class="at">--argjson</span> policy <span class="st">&quot;</span><span class="va">$BUREAU_PUBLISHER_POLICY</span><span class="st">&quot;</span> <span class="dt">\</span></span>
-<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a>  <span class="st">&#39;if $policy.kind == &quot;ok&quot; and ($policy.entries | type == &quot;array&quot; and length &gt; 0)</span></span>
-<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a><span class="st">   then .agents.merge_publishers = $policy.entries</span></span>
-<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a><span class="st">   else error(&quot;Publisher policy has not passed verification&quot;) end&#39;</span> <span class="dt">\</span></span>
-<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a>  <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span> <span class="op">&gt;</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_TMP</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb23-7"><a href="#cb23-7" aria-hidden="true" tabindex="-1"></a><span class="fu">mv</span> <span class="at">--</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_TMP</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb23-8"><a href="#cb23-8" aria-hidden="true" tabindex="-1"></a><span class="ex">jq</span> .agents.merge_publishers <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb24"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_LOCAL_TMP</span><span class="op">=</span><span class="va">$(</span><span class="bu">umask</span> 077 <span class="kw">&amp;&amp;</span> <span class="fu">mktemp</span> <span class="st">&quot;</span><span class="va">$(</span><span class="fu">dirname</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span><span class="va">)</span><span class="st">/.bureau-publishers.XXXXXX&quot;</span><span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a><span class="ex">jq</span> <span class="at">-e</span> <span class="at">--argjson</span> policy <span class="st">&quot;</span><span class="va">$BUREAU_PUBLISHER_POLICY</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a>  <span class="st">&#39;if $policy.kind == &quot;ok&quot; and ($policy.entries | type == &quot;array&quot; and length &gt; 0)</span></span>
+<span id="cb24-4"><a href="#cb24-4" aria-hidden="true" tabindex="-1"></a><span class="st">   then .agents.merge_publishers = $policy.entries</span></span>
+<span id="cb24-5"><a href="#cb24-5" aria-hidden="true" tabindex="-1"></a><span class="st">   else error(&quot;Publisher policy has not passed verification&quot;) end&#39;</span> <span class="dt">\</span></span>
+<span id="cb24-6"><a href="#cb24-6" aria-hidden="true" tabindex="-1"></a>  <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span> <span class="op">&gt;</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_TMP</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb24-7"><a href="#cb24-7" aria-hidden="true" tabindex="-1"></a><span class="fu">mv</span> <span class="at">--</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_TMP</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb24-8"><a href="#cb24-8" aria-hidden="true" tabindex="-1"></a><span class="ex">jq</span> .agents.merge_publishers <span class="st">&quot;</span><span class="va">$BUREAU_LOCAL_CONFIG</span><span class="st">&quot;</span></span></code></pre></div>
 <p>This copies the approved entries into the local configuration,
 preserving every other setting. Retain the resolved-file backup through
 the upgrade. On failure, stop and remove only the unused
@@ -691,8 +717,8 @@ cannot suppress itself. Create or edit the pinned base's
 <code>.bureau/secret-exceptions.json</code> through normal human review
 using this format, replacing selectors, owner, reason and expiry with
 approved values:</p>
-<div class="sourceCode" id="cb24"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;id&quot;</span><span class="fu">:</span><span class="st">&quot;aws-access-key-id&quot;</span><span class="fu">,</span><span class="dt">&quot;file&quot;</span><span class="fu">:</span><span class="st">&quot;fixtures/credentials.txt&quot;</span><span class="fu">,</span><span class="dt">&quot;owner&quot;</span><span class="fu">:</span><span class="st">&quot;security-team&quot;</span><span class="fu">,</span><span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;Approved synthetic fixture&quot;</span><span class="fu">,</span><span class="dt">&quot;expires&quot;</span><span class="fu">:</span><span class="st">&quot;2027-01-01&quot;</span><span class="fu">}</span><span class="ot">]</span></span></code></pre></div>
+<div class="sourceCode" id="cb25"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;id&quot;</span><span class="fu">:</span><span class="st">&quot;aws-access-key-id&quot;</span><span class="fu">,</span><span class="dt">&quot;file&quot;</span><span class="fu">:</span><span class="st">&quot;fixtures/credentials.txt&quot;</span><span class="fu">,</span><span class="dt">&quot;owner&quot;</span><span class="fu">:</span><span class="st">&quot;security-team&quot;</span><span class="fu">,</span><span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;Approved synthetic fixture&quot;</span><span class="fu">,</span><span class="dt">&quot;expires&quot;</span><span class="fu">:</span><span class="st">&quot;2027-01-01&quot;</span><span class="fu">}</span><span class="ot">]</span></span></code></pre></div>
 <p>Use a future ISO date or timezone-aware timestamp; expired or
 malformed exceptions do not grant a pass. See <a
 href="configuration.html#committed-secrets">committed secrets</a> for
@@ -709,12 +735,12 @@ files, without persisting drift. Existing
 <code>BUREAU_CLAUDE_CONFIG_DIR</code> can select an optional lean
 profile. To use one, create an operator-owned directory and authenticate
 it separately:</p>
-<div class="sourceCode" id="cb25"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_CLAUDE_CONFIG_DIR</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$HOME</span><span class="st">/.bureau-claude&quot;</span></span>
-<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a><span class="fu">mkdir</span> <span class="at">-p</span> <span class="st">&quot;</span><span class="va">$BUREAU_CLAUDE_CONFIG_DIR</span><span class="st">&quot;</span></span>
-<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a><span class="va">CLAUDE_CONFIG_DIR</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$BUREAU_CLAUDE_CONFIG_DIR</span><span class="st">&quot;</span> <span class="ex">claude</span></span>
-<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">BUREAU_CLAUDE_CONFIG_DIR</span></span>
-<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-provider.py <span class="at">--stage</span> implement <span class="at">--describe</span></span></code></pre></div>
+<div class="sourceCode" id="cb26"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_CLAUDE_CONFIG_DIR</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$HOME</span><span class="st">/.bureau-claude&quot;</span></span>
+<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a><span class="fu">mkdir</span> <span class="at">-p</span> <span class="st">&quot;</span><span class="va">$BUREAU_CLAUDE_CONFIG_DIR</span><span class="st">&quot;</span></span>
+<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a><span class="va">CLAUDE_CONFIG_DIR</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$BUREAU_CLAUDE_CONFIG_DIR</span><span class="st">&quot;</span> <span class="ex">claude</span></span>
+<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">BUREAU_CLAUDE_CONFIG_DIR</span></span>
+<span id="cb26-5"><a href="#cb26-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-provider.py <span class="at">--stage</span> implement <span class="at">--describe</span></span></code></pre></div>
 <p>Keep the same export in the trusted launch environment, or set
 <code>agents.providers.claude.config_dir</code> to that existing
 absolute directory (or a <code>~/</code> path) in
@@ -760,20 +786,20 @@ publication recipe</a>, using the JSON below while retaining the real
 its backup, explicit staging, human review/merge and default-branch
 verification before resync or enrollment. Configure a local Merge state
 for human handoff. A label queue and exception example is:</p>
-<div class="sourceCode" id="cb26"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
-<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;agents&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;merge_publishers&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="st">&quot;app:bureau-reviewer&quot;</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;merge_charter&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
-<span id="cb26-5"><a href="#cb26-5" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;enabled&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span></span>
-<span id="cb26-6"><a href="#cb26-6" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;approved_queue&quot;</span><span class="fu">:</span> <span class="fu">{</span><span class="dt">&quot;label&quot;</span><span class="fu">:</span> <span class="st">&quot;approved-for-merge&quot;</span><span class="fu">},</span></span>
-<span id="cb26-7"><a href="#cb26-7" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;exceptions&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;class&quot;</span><span class="fu">:</span> <span class="st">&quot;security&quot;</span><span class="fu">,</span> <span class="dt">&quot;paths&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="st">&quot;auth/**&quot;</span><span class="ot">]</span><span class="fu">,</span> <span class="dt">&quot;labels&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="st">&quot;security-sensitive&quot;</span><span class="ot">]</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cb26-8"><a href="#cb26-8" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;suite&quot;</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
-<span id="cb26-9"><a href="#cb26-9" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;red_main&quot;</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
-<span id="cb26-10"><a href="#cb26-10" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;report&quot;</span><span class="fu">:</span> <span class="kw">false</span></span>
-<span id="cb26-11"><a href="#cb26-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
-<span id="cb26-12"><a href="#cb26-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
-<span id="cb26-13"><a href="#cb26-13" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb27"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;agents&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;merge_publishers&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="st">&quot;app:bureau-reviewer&quot;</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">&quot;merge_charter&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
+<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;enabled&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span></span>
+<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;approved_queue&quot;</span><span class="fu">:</span> <span class="fu">{</span><span class="dt">&quot;label&quot;</span><span class="fu">:</span> <span class="st">&quot;approved-for-merge&quot;</span><span class="fu">},</span></span>
+<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;exceptions&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;class&quot;</span><span class="fu">:</span> <span class="st">&quot;security&quot;</span><span class="fu">,</span> <span class="dt">&quot;paths&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="st">&quot;auth/**&quot;</span><span class="ot">]</span><span class="fu">,</span> <span class="dt">&quot;labels&quot;</span><span class="fu">:</span> <span class="ot">[</span><span class="st">&quot;security-sensitive&quot;</span><span class="ot">]</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;suite&quot;</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;red_main&quot;</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a>      <span class="dt">&quot;report&quot;</span><span class="fu">:</span> <span class="kw">false</span></span>
+<span id="cb27-11"><a href="#cb27-11" aria-hidden="true" tabindex="-1"></a>    <span class="fu">}</span></span>
+<span id="cb27-12"><a href="#cb27-12" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span></span>
+<span id="cb27-13"><a href="#cb27-13" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
 <p>Replace the queue object with
 <code>{"cycle_id":"12345678-1234-1234-1234-123456789abc"}</code> using a
 real Linear cycle UUID for cycle selection, or <code>null</code> for no
@@ -788,25 +814,25 @@ implemented.</p>
 authenticated <code>gh</code> and a matching origin, a maintainer
 explicitly enrolls after publication. Replace
 <code>owner/repository</code> with the actual GitHub repository:</p>
-<div class="sourceCode" id="cb27"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . <span class="at">--github</span> owner/repository enroll</span>
-<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . <span class="at">--github</span> owner/repository policy</span>
-<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . status</span></code></pre></div>
+<div class="sourceCode" id="cb28"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . <span class="at">--github</span> owner/repository enroll</span>
+<span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . <span class="at">--github</span> owner/repository policy</span>
+<span id="cb28-3"><a href="#cb28-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . status</span></code></pre></div>
 <p>Enrollment pins and validates actual default-branch policy and writes
 private shared-Git state; linked worktrees share it, separate clones
 require their own enrollment. After an intentional policy update, repeat
 <code>enroll</code> to acknowledge its digest. Replace obsolete
 <code>status --local</code> callers with <code>status</code>, or pass a
 Git-resolved common directory explicitly:</p>
-<div class="sourceCode" id="cb28"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_COMMON</span><span class="op">=</span><span class="va">$(</span><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . merge-common-dir<span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . status <span class="at">--common-dir</span> <span class="st">&quot;</span><span class="va">$BUREAU_COMMON</span><span class="st">&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb29"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_COMMON</span><span class="op">=</span><span class="va">$(</span><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . merge-common-dir<span class="va">)</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb29-2"><a href="#cb29-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . status <span class="at">--common-dir</span> <span class="st">&quot;</span><span class="va">$BUREAU_COMMON</span><span class="st">&quot;</span></span></code></pre></div>
 <p>For enrolled merge worktrees, inspect and restore full ancestry
 before retrying classification:</p>
-<div class="sourceCode" id="cb29"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> rev-parse <span class="at">--is-shallow-repository</span></span>
-<span id="cb29-2"><a href="#cb29-2" aria-hidden="true" tabindex="-1"></a><span class="co"># Only when the preceding result is true:</span></span>
-<span id="cb29-3"><a href="#cb29-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> fetch <span class="at">--unshallow</span> origin</span></code></pre></div>
+<div class="sourceCode" id="cb30"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb30-1"><a href="#cb30-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> rev-parse <span class="at">--is-shallow-repository</span></span>
+<span id="cb30-2"><a href="#cb30-2" aria-hidden="true" tabindex="-1"></a><span class="co"># Only when the preceding result is true:</span></span>
+<span id="cb30-3"><a href="#cb30-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> fetch <span class="at">--unshallow</span> origin</span></code></pre></div>
 <p>Run this from the relevant worktree and verify both target and head
 histories are available; failed fetches, missing objects or ambiguous
 ancestry remain a human hold. Publish queue/exception policy on the
@@ -825,10 +851,10 @@ CLI is wanted; the scripts resync already installs it. Place optional
 and <code>tasks.md</code>. Run from the adopting repository root,
 setting <code>FEATURE_DIR</code> to the feature directory relative to
 that root:</p>
-<div class="sourceCode" id="cb30"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb30-1"><a href="#cb30-1" aria-hidden="true" tabindex="-1"></a><span class="va">FEATURE_DIR</span><span class="op">=</span>specs/001-example <span class="co"># replace with the actual feature directory</span></span>
-<span id="cb30-2"><a href="#cb30-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-acceptance-contract.py validate <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/acceptance.json&quot;</span> <span class="dt">\</span></span>
-<span id="cb30-3"><a href="#cb30-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--spec</span> <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/spec.md&quot;</span> <span class="at">--tasks</span> <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/tasks.md&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb31"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb31-1"><a href="#cb31-1" aria-hidden="true" tabindex="-1"></a><span class="va">FEATURE_DIR</span><span class="op">=</span>specs/001-example <span class="co"># replace with the actual feature directory</span></span>
+<span id="cb31-2"><a href="#cb31-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-acceptance-contract.py validate <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/acceptance.json&quot;</span> <span class="dt">\</span></span>
+<span id="cb31-3"><a href="#cb31-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--spec</span> <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/spec.md&quot;</span> <span class="at">--tasks</span> <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/tasks.md&quot;</span></span></code></pre></div>
 <p>Use the <a href="../../references/acceptance-contracts.md">format and
 synthetic examples</a> to author inputs. No stage enforcement, verifier
 execution or enablement key exists. A well formed declaration does not
@@ -839,14 +865,14 @@ wrapper must keep exclusive suite/worktree admission until receipt
 publication, start from a clean source checkout, choose a fresh run tag
 and external output plus stable state/project identity, then use this
 recipe in the shared test slot:</p>
-<div class="sourceCode" id="cb31"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb31-1"><a href="#cb31-1" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_OUTPUT</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$HOME</span><span class="st">/bureau-suite-results/v3100&quot;</span></span>
-<span id="cb31-2"><a href="#cb31-2" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_STATE</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$HOME</span><span class="st">/.local/state/bureau/suites/bureau&quot;</span></span>
-<span id="cb31-3"><a href="#cb31-3" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_TAG</span><span class="op">=</span>v3100</span>
-<span id="cb31-4"><a href="#cb31-4" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_PROJECT</span><span class="op">=</span>bureau</span>
-<span id="cb31-5"><a href="#cb31-5" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_SHARDS</span><span class="op">=</span>2</span>
-<span id="cb31-6"><a href="#cb31-6" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> tests/run_suite.py <span class="at">--out</span> <span class="st">&quot;</span><span class="va">$SUITE_OUTPUT</span><span class="st">&quot;</span> <span class="at">--tag</span> <span class="st">&quot;</span><span class="va">$SUITE_TAG</span><span class="st">&quot;</span> <span class="dt">\</span></span>
-<span id="cb31-7"><a href="#cb31-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">--project</span> <span class="st">&quot;</span><span class="va">$SUITE_PROJECT</span><span class="st">&quot;</span> <span class="at">--state-dir</span> <span class="st">&quot;</span><span class="va">$SUITE_STATE</span><span class="st">&quot;</span> <span class="at">--shards</span> <span class="st">&quot;</span><span class="va">$SUITE_SHARDS</span><span class="st">&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb32"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb32-1"><a href="#cb32-1" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_OUTPUT</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$HOME</span><span class="st">/bureau-suite-results/v3100&quot;</span></span>
+<span id="cb32-2"><a href="#cb32-2" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_STATE</span><span class="op">=</span><span class="st">&quot;</span><span class="va">$HOME</span><span class="st">/.local/state/bureau/suites/bureau&quot;</span></span>
+<span id="cb32-3"><a href="#cb32-3" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_TAG</span><span class="op">=</span>v3100</span>
+<span id="cb32-4"><a href="#cb32-4" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_PROJECT</span><span class="op">=</span>bureau</span>
+<span id="cb32-5"><a href="#cb32-5" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_SHARDS</span><span class="op">=</span>2</span>
+<span id="cb32-6"><a href="#cb32-6" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> tests/run_suite.py <span class="at">--out</span> <span class="st">&quot;</span><span class="va">$SUITE_OUTPUT</span><span class="st">&quot;</span> <span class="at">--tag</span> <span class="st">&quot;</span><span class="va">$SUITE_TAG</span><span class="st">&quot;</span> <span class="dt">\</span></span>
+<span id="cb32-7"><a href="#cb32-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">--project</span> <span class="st">&quot;</span><span class="va">$SUITE_PROJECT</span><span class="st">&quot;</span> <span class="at">--state-dir</span> <span class="st">&quot;</span><span class="va">$SUITE_STATE</span><span class="st">&quot;</span> <span class="at">--shards</span> <span class="st">&quot;</span><span class="va">$SUITE_SHARDS</span><span class="st">&quot;</span></span></code></pre></div>
 <p>These commands are for the maintainer's scheduled validation, not
 adopter steps or prerequisites to editing release docs. The orchestrator
 refuses hosted-CI/shard/manifest variables even when empty. After the
@@ -854,83 +880,83 @@ suite command exits 0, keep exclusive admission and run this read-only
 verifier from the same clean source repository root, in the same shell.
 It discovers the full selection without invoking any test driver. Stop
 on a missing receipt, any error or a nonzero exit:</p>
-<div class="sourceCode" id="cb32"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb32-1"><a href="#cb32-1" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">SUITE_OUTPUT</span> <span class="va">SUITE_STATE</span> <span class="va">SUITE_TAG</span> <span class="va">SUITE_PROJECT</span> <span class="va">SUITE_SHARDS</span></span>
-<span id="cb32-2"><a href="#cb32-2" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> <span class="op">&lt;&lt;&#39;BASH&#39;</span></span>
-<span id="cb32-3"><a href="#cb32-3" aria-hidden="true" tabindex="-1"></a><span class="st">set -eu</span></span>
-<span id="cb32-4"><a href="#cb32-4" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_SHA=$(git rev-parse HEAD)</span></span>
-<span id="cb32-5"><a href="#cb32-5" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_STATUS=$(git status --porcelain)</span></span>
-<span id="cb32-6"><a href="#cb32-6" aria-hidden="true" tabindex="-1"></a><span class="st">[ -z &quot;$SUITE_STATUS&quot; ]</span></span>
-<span id="cb32-7"><a href="#cb32-7" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_FILES=$(python3 -B - &lt;&lt;&#39;PYTHON&#39;</span></span>
-<span id="cb32-8"><a href="#cb32-8" aria-hidden="true" tabindex="-1"></a><span class="st">import json</span></span>
-<span id="cb32-9"><a href="#cb32-9" aria-hidden="true" tabindex="-1"></a><span class="st">from pathlib import Path</span></span>
-<span id="cb32-10"><a href="#cb32-10" aria-hidden="true" tabindex="-1"></a><span class="st">print(json.dumps(sorted(p.name for p in Path(&#39;tests&#39;).glob(&#39;test_*.sh&#39;) if p.is_file())))</span></span>
-<span id="cb32-11"><a href="#cb32-11" aria-hidden="true" tabindex="-1"></a><span class="st">PYTHON</span></span>
-<span id="cb32-12"><a href="#cb32-12" aria-hidden="true" tabindex="-1"></a><span class="st">)</span></span>
-<span id="cb32-13"><a href="#cb32-13" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_RECEIPT=&quot;$SUITE_OUTPUT/suite-$SUITE_TAG-result.json&quot;</span></span>
-<span id="cb32-14"><a href="#cb32-14" aria-hidden="true" tabindex="-1"></a><span class="st">jq -e --arg sha &quot;$SUITE_SHA&quot; --arg tag &quot;$SUITE_TAG&quot; --arg project &quot;$SUITE_PROJECT&quot; \</span></span>
-<span id="cb32-15"><a href="#cb32-15" aria-hidden="true" tabindex="-1"></a><span class="st">  --argjson files &quot;$SUITE_FILES&quot; --argjson shards &quot;$SUITE_SHARDS&quot; &#39;</span></span>
-<span id="cb32-16"><a href="#cb32-16" aria-hidden="true" tabindex="-1"></a><span class="st">  . as $r |</span></span>
-<span id="cb32-17"><a href="#cb32-17" aria-hidden="true" tabindex="-1"></a><span class="st">  [.shards[].files[]] as $selected |</span></span>
-<span id="cb32-18"><a href="#cb32-18" aria-hidden="true" tabindex="-1"></a><span class="st">  [.attempts | to_entries[] | select(.value[0].outcome != &quot;PASS&quot;) | .key] | sort as $failed |</span></span>
-<span id="cb32-19"><a href="#cb32-19" aria-hidden="true" tabindex="-1"></a><span class="st">  $r |</span></span>
-<span id="cb32-20"><a href="#cb32-20" aria-hidden="true" tabindex="-1"></a><span class="st">  .schema_version == 1 and .sha == $sha and .tag == $tag and .project == $project and</span></span>
-<span id="cb32-21"><a href="#cb32-21" aria-hidden="true" tabindex="-1"></a><span class="st">  (.state == &quot;passed&quot; or .state == &quot;passed_after_serial_rerun&quot;) and</span></span>
-<span id="cb32-22"><a href="#cb32-22" aria-hidden="true" tabindex="-1"></a><span class="st">  ($files | length &gt; 0) and (.shards | length == $shards) and</span></span>
-<span id="cb32-23"><a href="#cb32-23" aria-hidden="true" tabindex="-1"></a><span class="st">  ($selected | sort) == $files and ($selected | unique | length) == ($selected | length) and</span></span>
-<span id="cb32-24"><a href="#cb32-24" aria-hidden="true" tabindex="-1"></a><span class="st">  (.attempts | keys) == $files and .not_attempted == [] and</span></span>
-<span id="cb32-25"><a href="#cb32-25" aria-hidden="true" tabindex="-1"></a><span class="st">  .first_pass_failures == $failed and ($failed | length &lt;= 5) and</span></span>
-<span id="cb32-26"><a href="#cb32-26" aria-hidden="true" tabindex="-1"></a><span class="st">  (.recovered | keys) == $failed and (.rerun_logs | keys) == $failed and</span></span>
-<span id="cb32-27"><a href="#cb32-27" aria-hidden="true" tabindex="-1"></a><span class="st">  .state == (if ($failed | length) == 0 then &quot;passed&quot; else &quot;passed_after_serial_rerun&quot; end) and</span></span>
-<span id="cb32-28"><a href="#cb32-28" aria-hidden="true" tabindex="-1"></a><span class="st">  all(.shards[]; . as $s |</span></span>
-<span id="cb32-29"><a href="#cb32-29" aria-hidden="true" tabindex="-1"></a><span class="st">    (.files | type == &quot;array&quot; and length &gt; 0) and (.log | type == &quot;string&quot; and length &gt; 0) and</span></span>
-<span id="cb32-30"><a href="#cb32-30" aria-hidden="true" tabindex="-1"></a><span class="st">    .exit_code == (if any(.files[]; . as $f | $r.attempts[$f][0].outcome != &quot;PASS&quot;) then 1 else 0 end) and</span></span>
-<span id="cb32-31"><a href="#cb32-31" aria-hidden="true" tabindex="-1"></a><span class="st">    all(.files[]; . as $f | $r.attempts[$f][0].log == $s.log)) and</span></span>
-<span id="cb32-32"><a href="#cb32-32" aria-hidden="true" tabindex="-1"></a><span class="st">  all(.attempts | to_entries[]; .key as $f | .value as $a |</span></span>
-<span id="cb32-33"><a href="#cb32-33" aria-hidden="true" tabindex="-1"></a><span class="st">    ($a | type == &quot;array&quot;) and $a[0].phase == &quot;parallel&quot; and</span></span>
-<span id="cb32-34"><a href="#cb32-34" aria-hidden="true" tabindex="-1"></a><span class="st">    (if $a[0].outcome == &quot;PASS&quot; then ($a | length) == 1</span></span>
-<span id="cb32-35"><a href="#cb32-35" aria-hidden="true" tabindex="-1"></a><span class="st">     else ($a | length) == 2 and $a[1].phase == &quot;serial&quot; and $a[1].outcome == &quot;PASS&quot; and</span></span>
-<span id="cb32-36"><a href="#cb32-36" aria-hidden="true" tabindex="-1"></a><span class="st">       $a[1].deadline == $a[0].deadline and $a[1].log == $r.rerun_logs[$f] and</span></span>
-<span id="cb32-37"><a href="#cb32-37" aria-hidden="true" tabindex="-1"></a><span class="st">       $r.recovered[$f] == &quot;failed_in_parallel_passed_serially&quot; end) and</span></span>
-<span id="cb32-38"><a href="#cb32-38" aria-hidden="true" tabindex="-1"></a><span class="st">    all($a[]; .file == $f and .cleanup_ok == true and</span></span>
-<span id="cb32-39"><a href="#cb32-39" aria-hidden="true" tabindex="-1"></a><span class="st">      (.outcome == &quot;PASS&quot; or .outcome == &quot;FAIL&quot; or .outcome == &quot;TIMEOUT&quot;) and</span></span>
-<span id="cb32-40"><a href="#cb32-40" aria-hidden="true" tabindex="-1"></a><span class="st">      (.deadline | type == &quot;number&quot; and . &gt; 0 and floor == .) and</span></span>
-<span id="cb32-41"><a href="#cb32-41" aria-hidden="true" tabindex="-1"></a><span class="st">      (.elapsed_seconds | type == &quot;number&quot; and . &gt;= 0 and isfinite) and</span></span>
-<span id="cb32-42"><a href="#cb32-42" aria-hidden="true" tabindex="-1"></a><span class="st">      (.log | type == &quot;string&quot; and length &gt; 0))) and</span></span>
-<span id="cb32-43"><a href="#cb32-43" aria-hidden="true" tabindex="-1"></a><span class="st">  (if ($failed | length) &gt; 0</span></span>
-<span id="cb32-44"><a href="#cb32-44" aria-hidden="true" tabindex="-1"></a><span class="st">   then (.proposal_ids | type == &quot;array&quot; and all(.[]; type == &quot;string&quot; and test(&quot;^[a-f0-9]{32}$&quot;)) and</span></span>
-<span id="cb32-45"><a href="#cb32-45" aria-hidden="true" tabindex="-1"></a><span class="st">     length == (unique | length))</span></span>
-<span id="cb32-46"><a href="#cb32-46" aria-hidden="true" tabindex="-1"></a><span class="st">   else (has(&quot;proposal_ids&quot;) | not) end)</span></span>
-<span id="cb32-47"><a href="#cb32-47" aria-hidden="true" tabindex="-1"></a><span class="st">&#39; &quot;$SUITE_RECEIPT&quot; &gt; /dev/null</span></span>
-<span id="cb32-48"><a href="#cb32-48" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb32-49"><a href="#cb32-49" aria-hidden="true" tabindex="-1"></a><span class="st"># Check every outbox record before consuming or acknowledging any proposal.</span></span>
-<span id="cb32-50"><a href="#cb32-50" aria-hidden="true" tabindex="-1"></a><span class="st">for proposal in &quot;$SUITE_STATE&quot;/proposals/*.json; do</span></span>
-<span id="cb32-51"><a href="#cb32-51" aria-hidden="true" tabindex="-1"></a><span class="st">  [ -f &quot;$proposal&quot; ] || continue</span></span>
-<span id="cb32-52"><a href="#cb32-52" aria-hidden="true" tabindex="-1"></a><span class="st">  id=${proposal##*/}</span></span>
-<span id="cb32-53"><a href="#cb32-53" aria-hidden="true" tabindex="-1"></a><span class="st">  id=${id%.json}</span></span>
-<span id="cb32-54"><a href="#cb32-54" aria-hidden="true" tabindex="-1"></a><span class="st">  jq -e --arg id &quot;$id&quot; &#39;</span></span>
-<span id="cb32-55"><a href="#cb32-55" aria-hidden="true" tabindex="-1"></a><span class="st">    def timestamp: type == &quot;string&quot; and</span></span>
-<span id="cb32-56"><a href="#cb32-56" aria-hidden="true" tabindex="-1"></a><span class="st">      (sub(&quot;\\.[0-9]+&quot;; &quot;&quot;) | sub(&quot;\\+00:00$&quot;; &quot;Z&quot;) | fromdateiso8601 | type == &quot;number&quot;);</span></span>
-<span id="cb32-57"><a href="#cb32-57" aria-hidden="true" tabindex="-1"></a><span class="st">    .id == $id and (.id | test(&quot;^[a-f0-9]{32}$&quot;)) and</span></span>
-<span id="cb32-58"><a href="#cb32-58" aria-hidden="true" tabindex="-1"></a><span class="st">    (.file | type == &quot;string&quot; and length &gt; 0) and</span></span>
-<span id="cb32-59"><a href="#cb32-59" aria-hidden="true" tabindex="-1"></a><span class="st">    (.status == &quot;open&quot; or .status == &quot;resolved&quot;) and</span></span>
-<span id="cb32-60"><a href="#cb32-60" aria-hidden="true" tabindex="-1"></a><span class="st">    all(.shas, .run_tags; type == &quot;array&quot; and length &gt; 0 and all(.[]; type == &quot;string&quot; and length &gt; 0)) and</span></span>
-<span id="cb32-61"><a href="#cb32-61" aria-hidden="true" tabindex="-1"></a><span class="st">    (.created_at | timestamp) and</span></span>
-<span id="cb32-62"><a href="#cb32-62" aria-hidden="true" tabindex="-1"></a><span class="st">    (if .status == &quot;open&quot; then (has(&quot;resolved_at&quot;) | not) else (.resolved_at | timestamp) end)</span></span>
-<span id="cb32-63"><a href="#cb32-63" aria-hidden="true" tabindex="-1"></a><span class="st">  &#39; &quot;$proposal&quot; &gt; /dev/null</span></span>
-<span id="cb32-64"><a href="#cb32-64" aria-hidden="true" tabindex="-1"></a><span class="st">done</span></span>
-<span id="cb32-65"><a href="#cb32-65" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb32-66"><a href="#cb32-66" aria-hidden="true" tabindex="-1"></a><span class="st"># Every receipt reference must exist and identify a recovered file.</span></span>
-<span id="cb32-67"><a href="#cb32-67" aria-hidden="true" tabindex="-1"></a><span class="st">for id in $(jq -r &#39;.proposal_ids // [] | .[]&#39; &quot;$SUITE_RECEIPT&quot;); do</span></span>
-<span id="cb32-68"><a href="#cb32-68" aria-hidden="true" tabindex="-1"></a><span class="st">  jq -e --slurpfile receipt &quot;$SUITE_RECEIPT&quot; --arg id &quot;$id&quot; &#39;</span></span>
-<span id="cb32-69"><a href="#cb32-69" aria-hidden="true" tabindex="-1"></a><span class="st">    .id == $id and (.file as $f | $receipt[0].recovered | has($f))</span></span>
-<span id="cb32-70"><a href="#cb32-70" aria-hidden="true" tabindex="-1"></a><span class="st">  &#39; &quot;$SUITE_STATE/proposals/$id.json&quot; &gt; /dev/null</span></span>
-<span id="cb32-71"><a href="#cb32-71" aria-hidden="true" tabindex="-1"></a><span class="st">done</span></span>
-<span id="cb32-72"><a href="#cb32-72" aria-hidden="true" tabindex="-1"></a><span class="st">[ &quot;$SUITE_SHA&quot; = &quot;$(git rev-parse HEAD)&quot; ]</span></span>
-<span id="cb32-73"><a href="#cb32-73" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_STATUS=$(git status --porcelain)</span></span>
-<span id="cb32-74"><a href="#cb32-74" aria-hidden="true" tabindex="-1"></a><span class="st">[ -z &quot;$SUITE_STATUS&quot; ]</span></span>
-<span id="cb32-75"><a href="#cb32-75" aria-hidden="true" tabindex="-1"></a><span class="st">printf &#39;%s\n&#39; true</span></span>
-<span id="cb32-76"><a href="#cb32-76" aria-hidden="true" tabindex="-1"></a><span class="op">BASH</span></span></code></pre></div>
+<div class="sourceCode" id="cb33"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb33-1"><a href="#cb33-1" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">SUITE_OUTPUT</span> <span class="va">SUITE_STATE</span> <span class="va">SUITE_TAG</span> <span class="va">SUITE_PROJECT</span> <span class="va">SUITE_SHARDS</span></span>
+<span id="cb33-2"><a href="#cb33-2" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> <span class="op">&lt;&lt;&#39;BASH&#39;</span></span>
+<span id="cb33-3"><a href="#cb33-3" aria-hidden="true" tabindex="-1"></a><span class="st">set -eu</span></span>
+<span id="cb33-4"><a href="#cb33-4" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_SHA=$(git rev-parse HEAD)</span></span>
+<span id="cb33-5"><a href="#cb33-5" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_STATUS=$(git status --porcelain)</span></span>
+<span id="cb33-6"><a href="#cb33-6" aria-hidden="true" tabindex="-1"></a><span class="st">[ -z &quot;$SUITE_STATUS&quot; ]</span></span>
+<span id="cb33-7"><a href="#cb33-7" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_FILES=$(python3 -B - &lt;&lt;&#39;PYTHON&#39;</span></span>
+<span id="cb33-8"><a href="#cb33-8" aria-hidden="true" tabindex="-1"></a><span class="st">import json</span></span>
+<span id="cb33-9"><a href="#cb33-9" aria-hidden="true" tabindex="-1"></a><span class="st">from pathlib import Path</span></span>
+<span id="cb33-10"><a href="#cb33-10" aria-hidden="true" tabindex="-1"></a><span class="st">print(json.dumps(sorted(p.name for p in Path(&#39;tests&#39;).glob(&#39;test_*.sh&#39;) if p.is_file())))</span></span>
+<span id="cb33-11"><a href="#cb33-11" aria-hidden="true" tabindex="-1"></a><span class="st">PYTHON</span></span>
+<span id="cb33-12"><a href="#cb33-12" aria-hidden="true" tabindex="-1"></a><span class="st">)</span></span>
+<span id="cb33-13"><a href="#cb33-13" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_RECEIPT=&quot;$SUITE_OUTPUT/suite-$SUITE_TAG-result.json&quot;</span></span>
+<span id="cb33-14"><a href="#cb33-14" aria-hidden="true" tabindex="-1"></a><span class="st">jq -e --arg sha &quot;$SUITE_SHA&quot; --arg tag &quot;$SUITE_TAG&quot; --arg project &quot;$SUITE_PROJECT&quot; \</span></span>
+<span id="cb33-15"><a href="#cb33-15" aria-hidden="true" tabindex="-1"></a><span class="st">  --argjson files &quot;$SUITE_FILES&quot; --argjson shards &quot;$SUITE_SHARDS&quot; &#39;</span></span>
+<span id="cb33-16"><a href="#cb33-16" aria-hidden="true" tabindex="-1"></a><span class="st">  . as $r |</span></span>
+<span id="cb33-17"><a href="#cb33-17" aria-hidden="true" tabindex="-1"></a><span class="st">  [.shards[].files[]] as $selected |</span></span>
+<span id="cb33-18"><a href="#cb33-18" aria-hidden="true" tabindex="-1"></a><span class="st">  [.attempts | to_entries[] | select(.value[0].outcome != &quot;PASS&quot;) | .key] | sort as $failed |</span></span>
+<span id="cb33-19"><a href="#cb33-19" aria-hidden="true" tabindex="-1"></a><span class="st">  $r |</span></span>
+<span id="cb33-20"><a href="#cb33-20" aria-hidden="true" tabindex="-1"></a><span class="st">  .schema_version == 1 and .sha == $sha and .tag == $tag and .project == $project and</span></span>
+<span id="cb33-21"><a href="#cb33-21" aria-hidden="true" tabindex="-1"></a><span class="st">  (.state == &quot;passed&quot; or .state == &quot;passed_after_serial_rerun&quot;) and</span></span>
+<span id="cb33-22"><a href="#cb33-22" aria-hidden="true" tabindex="-1"></a><span class="st">  ($files | length &gt; 0) and (.shards | length == $shards) and</span></span>
+<span id="cb33-23"><a href="#cb33-23" aria-hidden="true" tabindex="-1"></a><span class="st">  ($selected | sort) == $files and ($selected | unique | length) == ($selected | length) and</span></span>
+<span id="cb33-24"><a href="#cb33-24" aria-hidden="true" tabindex="-1"></a><span class="st">  (.attempts | keys) == $files and .not_attempted == [] and</span></span>
+<span id="cb33-25"><a href="#cb33-25" aria-hidden="true" tabindex="-1"></a><span class="st">  .first_pass_failures == $failed and ($failed | length &lt;= 5) and</span></span>
+<span id="cb33-26"><a href="#cb33-26" aria-hidden="true" tabindex="-1"></a><span class="st">  (.recovered | keys) == $failed and (.rerun_logs | keys) == $failed and</span></span>
+<span id="cb33-27"><a href="#cb33-27" aria-hidden="true" tabindex="-1"></a><span class="st">  .state == (if ($failed | length) == 0 then &quot;passed&quot; else &quot;passed_after_serial_rerun&quot; end) and</span></span>
+<span id="cb33-28"><a href="#cb33-28" aria-hidden="true" tabindex="-1"></a><span class="st">  all(.shards[]; . as $s |</span></span>
+<span id="cb33-29"><a href="#cb33-29" aria-hidden="true" tabindex="-1"></a><span class="st">    (.files | type == &quot;array&quot; and length &gt; 0) and (.log | type == &quot;string&quot; and length &gt; 0) and</span></span>
+<span id="cb33-30"><a href="#cb33-30" aria-hidden="true" tabindex="-1"></a><span class="st">    .exit_code == (if any(.files[]; . as $f | $r.attempts[$f][0].outcome != &quot;PASS&quot;) then 1 else 0 end) and</span></span>
+<span id="cb33-31"><a href="#cb33-31" aria-hidden="true" tabindex="-1"></a><span class="st">    all(.files[]; . as $f | $r.attempts[$f][0].log == $s.log)) and</span></span>
+<span id="cb33-32"><a href="#cb33-32" aria-hidden="true" tabindex="-1"></a><span class="st">  all(.attempts | to_entries[]; .key as $f | .value as $a |</span></span>
+<span id="cb33-33"><a href="#cb33-33" aria-hidden="true" tabindex="-1"></a><span class="st">    ($a | type == &quot;array&quot;) and $a[0].phase == &quot;parallel&quot; and</span></span>
+<span id="cb33-34"><a href="#cb33-34" aria-hidden="true" tabindex="-1"></a><span class="st">    (if $a[0].outcome == &quot;PASS&quot; then ($a | length) == 1</span></span>
+<span id="cb33-35"><a href="#cb33-35" aria-hidden="true" tabindex="-1"></a><span class="st">     else ($a | length) == 2 and $a[1].phase == &quot;serial&quot; and $a[1].outcome == &quot;PASS&quot; and</span></span>
+<span id="cb33-36"><a href="#cb33-36" aria-hidden="true" tabindex="-1"></a><span class="st">       $a[1].deadline == $a[0].deadline and $a[1].log == $r.rerun_logs[$f] and</span></span>
+<span id="cb33-37"><a href="#cb33-37" aria-hidden="true" tabindex="-1"></a><span class="st">       $r.recovered[$f] == &quot;failed_in_parallel_passed_serially&quot; end) and</span></span>
+<span id="cb33-38"><a href="#cb33-38" aria-hidden="true" tabindex="-1"></a><span class="st">    all($a[]; .file == $f and .cleanup_ok == true and</span></span>
+<span id="cb33-39"><a href="#cb33-39" aria-hidden="true" tabindex="-1"></a><span class="st">      (.outcome == &quot;PASS&quot; or .outcome == &quot;FAIL&quot; or .outcome == &quot;TIMEOUT&quot;) and</span></span>
+<span id="cb33-40"><a href="#cb33-40" aria-hidden="true" tabindex="-1"></a><span class="st">      (.deadline | type == &quot;number&quot; and . &gt; 0 and floor == .) and</span></span>
+<span id="cb33-41"><a href="#cb33-41" aria-hidden="true" tabindex="-1"></a><span class="st">      (.elapsed_seconds | type == &quot;number&quot; and . &gt;= 0 and isfinite) and</span></span>
+<span id="cb33-42"><a href="#cb33-42" aria-hidden="true" tabindex="-1"></a><span class="st">      (.log | type == &quot;string&quot; and length &gt; 0))) and</span></span>
+<span id="cb33-43"><a href="#cb33-43" aria-hidden="true" tabindex="-1"></a><span class="st">  (if ($failed | length) &gt; 0</span></span>
+<span id="cb33-44"><a href="#cb33-44" aria-hidden="true" tabindex="-1"></a><span class="st">   then (.proposal_ids | type == &quot;array&quot; and all(.[]; type == &quot;string&quot; and test(&quot;^[a-f0-9]{32}$&quot;)) and</span></span>
+<span id="cb33-45"><a href="#cb33-45" aria-hidden="true" tabindex="-1"></a><span class="st">     length == (unique | length))</span></span>
+<span id="cb33-46"><a href="#cb33-46" aria-hidden="true" tabindex="-1"></a><span class="st">   else (has(&quot;proposal_ids&quot;) | not) end)</span></span>
+<span id="cb33-47"><a href="#cb33-47" aria-hidden="true" tabindex="-1"></a><span class="st">&#39; &quot;$SUITE_RECEIPT&quot; &gt; /dev/null</span></span>
+<span id="cb33-48"><a href="#cb33-48" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb33-49"><a href="#cb33-49" aria-hidden="true" tabindex="-1"></a><span class="st"># Check every outbox record before consuming or acknowledging any proposal.</span></span>
+<span id="cb33-50"><a href="#cb33-50" aria-hidden="true" tabindex="-1"></a><span class="st">for proposal in &quot;$SUITE_STATE&quot;/proposals/*.json; do</span></span>
+<span id="cb33-51"><a href="#cb33-51" aria-hidden="true" tabindex="-1"></a><span class="st">  [ -f &quot;$proposal&quot; ] || continue</span></span>
+<span id="cb33-52"><a href="#cb33-52" aria-hidden="true" tabindex="-1"></a><span class="st">  id=${proposal##*/}</span></span>
+<span id="cb33-53"><a href="#cb33-53" aria-hidden="true" tabindex="-1"></a><span class="st">  id=${id%.json}</span></span>
+<span id="cb33-54"><a href="#cb33-54" aria-hidden="true" tabindex="-1"></a><span class="st">  jq -e --arg id &quot;$id&quot; &#39;</span></span>
+<span id="cb33-55"><a href="#cb33-55" aria-hidden="true" tabindex="-1"></a><span class="st">    def timestamp: type == &quot;string&quot; and</span></span>
+<span id="cb33-56"><a href="#cb33-56" aria-hidden="true" tabindex="-1"></a><span class="st">      (sub(&quot;\\.[0-9]+&quot;; &quot;&quot;) | sub(&quot;\\+00:00$&quot;; &quot;Z&quot;) | fromdateiso8601 | type == &quot;number&quot;);</span></span>
+<span id="cb33-57"><a href="#cb33-57" aria-hidden="true" tabindex="-1"></a><span class="st">    .id == $id and (.id | test(&quot;^[a-f0-9]{32}$&quot;)) and</span></span>
+<span id="cb33-58"><a href="#cb33-58" aria-hidden="true" tabindex="-1"></a><span class="st">    (.file | type == &quot;string&quot; and length &gt; 0) and</span></span>
+<span id="cb33-59"><a href="#cb33-59" aria-hidden="true" tabindex="-1"></a><span class="st">    (.status == &quot;open&quot; or .status == &quot;resolved&quot;) and</span></span>
+<span id="cb33-60"><a href="#cb33-60" aria-hidden="true" tabindex="-1"></a><span class="st">    all(.shas, .run_tags; type == &quot;array&quot; and length &gt; 0 and all(.[]; type == &quot;string&quot; and length &gt; 0)) and</span></span>
+<span id="cb33-61"><a href="#cb33-61" aria-hidden="true" tabindex="-1"></a><span class="st">    (.created_at | timestamp) and</span></span>
+<span id="cb33-62"><a href="#cb33-62" aria-hidden="true" tabindex="-1"></a><span class="st">    (if .status == &quot;open&quot; then (has(&quot;resolved_at&quot;) | not) else (.resolved_at | timestamp) end)</span></span>
+<span id="cb33-63"><a href="#cb33-63" aria-hidden="true" tabindex="-1"></a><span class="st">  &#39; &quot;$proposal&quot; &gt; /dev/null</span></span>
+<span id="cb33-64"><a href="#cb33-64" aria-hidden="true" tabindex="-1"></a><span class="st">done</span></span>
+<span id="cb33-65"><a href="#cb33-65" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb33-66"><a href="#cb33-66" aria-hidden="true" tabindex="-1"></a><span class="st"># Every receipt reference must exist and identify a recovered file.</span></span>
+<span id="cb33-67"><a href="#cb33-67" aria-hidden="true" tabindex="-1"></a><span class="st">for id in $(jq -r &#39;.proposal_ids // [] | .[]&#39; &quot;$SUITE_RECEIPT&quot;); do</span></span>
+<span id="cb33-68"><a href="#cb33-68" aria-hidden="true" tabindex="-1"></a><span class="st">  jq -e --slurpfile receipt &quot;$SUITE_RECEIPT&quot; --arg id &quot;$id&quot; &#39;</span></span>
+<span id="cb33-69"><a href="#cb33-69" aria-hidden="true" tabindex="-1"></a><span class="st">    .id == $id and (.file as $f | $receipt[0].recovered | has($f))</span></span>
+<span id="cb33-70"><a href="#cb33-70" aria-hidden="true" tabindex="-1"></a><span class="st">  &#39; &quot;$SUITE_STATE/proposals/$id.json&quot; &gt; /dev/null</span></span>
+<span id="cb33-71"><a href="#cb33-71" aria-hidden="true" tabindex="-1"></a><span class="st">done</span></span>
+<span id="cb33-72"><a href="#cb33-72" aria-hidden="true" tabindex="-1"></a><span class="st">[ &quot;$SUITE_SHA&quot; = &quot;$(git rev-parse HEAD)&quot; ]</span></span>
+<span id="cb33-73"><a href="#cb33-73" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_STATUS=$(git status --porcelain)</span></span>
+<span id="cb33-74"><a href="#cb33-74" aria-hidden="true" tabindex="-1"></a><span class="st">[ -z &quot;$SUITE_STATUS&quot; ]</span></span>
+<span id="cb33-75"><a href="#cb33-75" aria-hidden="true" tabindex="-1"></a><span class="st">printf &#39;%s\n&#39; true</span></span>
+<span id="cb33-76"><a href="#cb33-76" aria-hidden="true" tabindex="-1"></a><span class="op">BASH</span></span></code></pre></div>
 <p>Accept local green <strong>only when the entire verifier prints
 <code>true</code> and exits 0</strong>, as well as the suite command
 exiting 0. Missing, invalid, failed or cancelled receipts never qualify.
@@ -946,8 +972,8 @@ track detached processes or persistent fixtures. The runner enforces the
 field.</p>
 <p>Only after verification succeeds, inspect and handle each open
 proposal, then acknowledge it with its real ID:</p>
-<div class="sourceCode" id="cb33"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb33-1"><a href="#cb33-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> tests/run_suite.py <span class="at">--state-dir</span> <span class="st">&quot;</span><span class="va">$SUITE_STATE</span><span class="st">&quot;</span> <span class="at">--project</span> <span class="st">&quot;</span><span class="va">$SUITE_PROJECT</span><span class="st">&quot;</span> <span class="at">--resolve-proposal</span> ID</span></code></pre></div>
+<div class="sourceCode" id="cb34"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb34-1"><a href="#cb34-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> tests/run_suite.py <span class="at">--state-dir</span> <span class="st">&quot;</span><span class="va">$SUITE_STATE</span><span class="st">&quot;</span> <span class="at">--project</span> <span class="st">&quot;</span><span class="va">$SUITE_PROJECT</span><span class="st">&quot;</span> <span class="at">--resolve-proposal</span> ID</span></code></pre></div>
 <p>See the <a
 href="../../tests/README.md#local-full-suite-and-serial-reruns">complete
 receipt/proposal contract</a>. Recovered green is an observed file-level
@@ -964,21 +990,21 @@ them unset in production.</p>
 resume dispatch</h3>
 <p>Run diagnostics in the same trusted environment that will launch
 workers; use app mode instead for an app-only installation:</p>
-<div class="sourceCode" id="cb34"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb34-1"><a href="#cb34-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-doctor.py <span class="at">--mode</span> background</span>
-<span id="cb34-2"><a href="#cb34-2" aria-hidden="true" tabindex="-1"></a><span class="co"># App-only alternative:</span></span>
-<span id="cb34-3"><a href="#cb34-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-doctor.py <span class="at">--mode</span> app</span>
-<span id="cb34-4"><a href="#cb34-4" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
+<div class="sourceCode" id="cb35"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb35-1"><a href="#cb35-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-doctor.py <span class="at">--mode</span> background</span>
+<span id="cb35-2"><a href="#cb35-2" aria-hidden="true" tabindex="-1"></a><span class="co"># App-only alternative:</span></span>
+<span id="cb35-3"><a href="#cb35-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-doctor.py <span class="at">--mode</span> app</span>
+<span id="cb35-4"><a href="#cb35-4" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
 <p>Resolve invalid publisher/charter policy, inaccessible state,
 inherited-profile warnings as appropriate and any interrupted-run holds.
 Do not reset unregistered or user-owned worktrees. After confirming old
 drivers have stopped and the complete asset set is installed, restart
 the installation's original launcher/scheduler. For the standard
 background launcher, use:</p>
-<div class="sourceCode" id="cb35"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb35-1"><a href="#cb35-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/start-agents.sh</span>
-<span id="cb35-2"><a href="#cb35-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
-<span id="cb35-3"><a href="#cb35-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
+<div class="sourceCode" id="cb36"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb36-1"><a href="#cb36-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/start-agents.sh</span>
+<span id="cb36-2"><a href="#cb36-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
+<span id="cb36-3"><a href="#cb36-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
 <p>For an app-only installation, resume its existing automation instead
 of starting background agents, and run <code>unpause</code> if the
 upgrade paused dispatch. Qualify a representative ticket through the
@@ -993,8 +1019,8 @@ and preserve later work and shared evidence. If enrolled, inspect and
 privately preserve the enrollment record, then explicitly unenroll with
 the trusted new helper before restoring a runtime without charter
 enforcement:</p>
-<div class="sourceCode" id="cb36"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb36-1"><a href="#cb36-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . unenroll</span></code></pre></div>
+<div class="sourceCode" id="cb37"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb37-1"><a href="#cb37-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> scripts/bureau-charter.py <span class="at">--repo</span> . unenroll</span></code></pre></div>
 <p>Follow <a href="#restore-the-pre-upgrade-installation">restore the
 pre-upgrade installation</a> to select the recorded previous source
 commit and restore the complete v3.9.2 asset/configuration/installer set
@@ -1029,19 +1055,19 @@ backup steps</a>, including <code>.bureau-install.json</code> and
 together with interfaces</strong> from each adopting repository root.
 Set <code>BUREAU_TARGET</code> to the target already installed:
 <code>claude</code>, <code>codex</code> or <code>both</code>.</p>
-<div class="sourceCode" id="cb37"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb37-1"><a href="#cb37-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_TARGET</span><span class="op">=</span>claude</span>
-<span id="cb37-2"><a href="#cb37-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
-<span id="cb37-3"><a href="#cb37-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts <span class="at">--scope</span> interfaces</span></code></pre></div>
+<div class="sourceCode" id="cb38"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb38-1"><a href="#cb38-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_TARGET</span><span class="op">=</span>claude</span>
+<span id="cb38-2"><a href="#cb38-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
+<span id="cb38-3"><a href="#cb38-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts <span class="at">--scope</span> interfaces</span></code></pre></div>
 <p>Review every conflict and preserve customizations. For each approved
 replacement, add a path-specific option such as
 <code>--overwrite scripts/merge-pipeline.sh</code> and preview again.
 Apply once there are no unresolved conflicts, including the same
 approved <code>--overwrite</code> options on apply.
 <code>--update</code> edits configuration only.</p>
-<div class="sourceCode" id="cb38"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb38-1"><a href="#cb38-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
-<span id="cb38-2"><a href="#cb38-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts <span class="at">--scope</span> interfaces <span class="at">--apply</span></span></code></pre></div></li>
+<div class="sourceCode" id="cb39"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb39-1"><a href="#cb39-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
+<span id="cb39-2"><a href="#cb39-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts <span class="at">--scope</span> interfaces <span class="at">--apply</span></span></code></pre></div></li>
 <li><p>Resync evidence writers and readers together. Older readers do
 not understand the new optional <code>reviewed_head</code> round field;
 legacy records still use matching receipts. Older approvals without the
@@ -1109,10 +1135,10 @@ backup steps</a> and use this preview for the <strong>complete scripts
 scope</strong>. Run it from the root of each adopting repository, with
 <code>BUREAU_TARGET</code> set to the target already installed:
 <code>claude</code>, <code>codex</code> or <code>both</code>.</p>
-<div class="sourceCode" id="cb39"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb39-1"><a href="#cb39-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_TARGET</span><span class="op">=</span>claude</span>
-<span id="cb39-2"><a href="#cb39-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
-<span id="cb39-3"><a href="#cb39-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts</span></code></pre></div>
+<div class="sourceCode" id="cb40"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb40-1"><a href="#cb40-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_TARGET</span><span class="op">=</span>claude</span>
+<span id="cb40-2"><a href="#cb40-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
+<span id="cb40-3"><a href="#cb40-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts</span></code></pre></div>
 <p>Include <code>.bureau-install.json</code> and <code>.gitignore</code>
 in the private backup. Review each conflict and preserve customizations.
 For each approved replacement, add a path-specific option such as
@@ -1120,9 +1146,9 @@ For each approved replacement, add a path-specific option such as
 scripts-only preview again. Apply once the preview has no unresolved
 conflicts. Include the same <code>--overwrite</code> options on
 apply.</p>
-<div class="sourceCode" id="cb40"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb40-1"><a href="#cb40-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
-<span id="cb40-2"><a href="#cb40-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts <span class="at">--apply</span></span></code></pre></div></li>
+<div class="sourceCode" id="cb41"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb41-1"><a href="#cb41-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
+<span id="cb41-2"><a href="#cb41-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> <span class="st">&quot;</span><span class="va">$BUREAU_TARGET</span><span class="st">&quot;</span> <span class="at">--scope</span> scripts <span class="at">--apply</span></span></code></pre></div></li>
 <li><p>Remove <code>qa.trivy.image_archive_command</code> from existing
 configurations, including entries set to <code>null</code>. Runtime and
 doctor reject the key even when Trivy is disabled. Semgrep and Trivy
@@ -1234,9 +1260,9 @@ decision script, workflow and policy to the default branch. Require
 <code>bureau/human-approval</code> in branch protection. The scope is
 separate from existing default scopes; preview, then apply using the
 actual loaded source skill root:</p>
-<div class="sourceCode" id="cb42"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb42-1"><a href="#cb42-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--scope</span> approval</span>
-<span id="cb42-2"><a href="#cb42-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--scope</span> approval <span class="at">--apply</span></span></code></pre></div>
+<div class="sourceCode" id="cb43"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb43-1"><a href="#cb43-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--scope</span> approval</span>
+<span id="cb43-2"><a href="#cb43-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--scope</span> approval <span class="at">--apply</span></span></code></pre></div>
 <p>The approval status is an exact-commit accident guard. Only created
 comments trigger it; edited comments do not count, a new push has no
 status, and refused commands leave statuses untouched. Doctor does not
@@ -2862,10 +2888,10 @@ native hook-name mapping and the helper guidance below.</p>
 branch, including numeric feature branches, <code>codex/*</code> and
 detached checkouts, resolve the issue's exact approved spec folder and
 always pass both variables:</p>
-<div class="sourceCode" id="cb50"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb50-1"><a href="#cb50-1" aria-hidden="true" tabindex="-1"></a><span class="va">SPECIFY_FEATURE</span><span class="op">=</span>NNN-approved-feature <span class="dt">\</span></span>
-<span id="cb50-2"><a href="#cb50-2" aria-hidden="true" tabindex="-1"></a><span class="va">SPECIFY_FEATURE_DIRECTORY</span><span class="op">=</span>specs/NNN-approved-feature <span class="dt">\</span></span>
-<span id="cb50-3"><a href="#cb50-3" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> .specify/scripts/bash/check-prerequisites.sh <span class="at">--json</span> <span class="at">--paths-only</span></span></code></pre></div>
+<div class="sourceCode" id="cb51"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb51-1"><a href="#cb51-1" aria-hidden="true" tabindex="-1"></a><span class="va">SPECIFY_FEATURE</span><span class="op">=</span>NNN-approved-feature <span class="dt">\</span></span>
+<span id="cb51-2"><a href="#cb51-2" aria-hidden="true" tabindex="-1"></a><span class="va">SPECIFY_FEATURE_DIRECTORY</span><span class="op">=</span>specs/NNN-approved-feature <span class="dt">\</span></span>
+<span id="cb51-3"><a href="#cb51-3" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> .specify/scripts/bash/check-prerequisites.sh <span class="at">--json</span> <span class="at">--paths-only</span></span></code></pre></div>
 <p>Replace both example values with the real approved feature and
 configured specs path. Use the same pair for every helper that consumes
 an existing feature. Fresh worktrees lack the ignored
@@ -2937,9 +2963,9 @@ href="stage-protocol.html">ownership/recovery protocol</a>.</li>
 conflicts</h2>
 <p>Run the helper from the refreshed source, with the adopting
 repository as the current directory:</p>
-<div class="sourceCode" id="cb51"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb51-1"><a href="#cb51-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
-<span id="cb51-2"><a href="#cb51-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> both <span class="at">--scope</span> interfaces <span class="at">--scope</span> scripts</span></code></pre></div>
+<div class="sourceCode" id="cb52"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb52-1"><a href="#cb52-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
+<span id="cb52-2"><a href="#cb52-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> both <span class="at">--scope</span> interfaces <span class="at">--scope</span> scripts</span></code></pre></div>
 <p>Preview writes nothing. Exit code <code>3</code> means at least one
 asset conflict. Even with <code>--apply</code>, <strong>one unresolved
 conflict prevents every file in that asset batch from being
@@ -2978,11 +3004,11 @@ unpacked archive or a copy inside another repository, is recorded as
 repository's commit is never used. A preview or an apply stopped by a
 conflict writes no source. The manifest stays at version <code>1</code>:
 installers without source recording still read it.</p>
-<div class="sourceCode" id="cb52"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cb52-1"><a href="#cb52-1" aria-hidden="true" tabindex="-1"></a><span class="st">&quot;sources&quot;</span><span class="er">:</span> <span class="fu">{</span></span>
-<span id="cb52-2"><a href="#cb52-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;scripts&quot;</span><span class="fu">:</span> <span class="fu">{</span><span class="dt">&quot;git&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span> <span class="dt">&quot;tag&quot;</span><span class="fu">:</span> <span class="st">&quot;v3.1.0&quot;</span><span class="fu">,</span> <span class="dt">&quot;describe&quot;</span><span class="fu">:</span> <span class="st">&quot;v3.1.0&quot;</span><span class="fu">,</span> <span class="dt">&quot;commit&quot;</span><span class="fu">:</span> <span class="st">&quot;&lt;40-character SHA&gt;&quot;</span><span class="fu">,</span> <span class="dt">&quot;dirty&quot;</span><span class="fu">:</span> <span class="kw">false</span><span class="fu">}</span></span>
-<span id="cb52-3"><a href="#cb52-3" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span><span class="er">,</span></span>
-<span id="cb52-4"><a href="#cb52-4" aria-hidden="true" tabindex="-1"></a><span class="st">&quot;sources_files_sha256&quot;</span><span class="er">:</span> <span class="st">&quot;&lt;sha256 of the files map&gt;&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb53"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cb53-1"><a href="#cb53-1" aria-hidden="true" tabindex="-1"></a><span class="st">&quot;sources&quot;</span><span class="er">:</span> <span class="fu">{</span></span>
+<span id="cb53-2"><a href="#cb53-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;scripts&quot;</span><span class="fu">:</span> <span class="fu">{</span><span class="dt">&quot;git&quot;</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span> <span class="dt">&quot;tag&quot;</span><span class="fu">:</span> <span class="st">&quot;v3.1.0&quot;</span><span class="fu">,</span> <span class="dt">&quot;describe&quot;</span><span class="fu">:</span> <span class="st">&quot;v3.1.0&quot;</span><span class="fu">,</span> <span class="dt">&quot;commit&quot;</span><span class="fu">:</span> <span class="st">&quot;&lt;40-character SHA&gt;&quot;</span><span class="fu">,</span> <span class="dt">&quot;dirty&quot;</span><span class="fu">:</span> <span class="kw">false</span><span class="fu">}</span></span>
+<span id="cb53-3"><a href="#cb53-3" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span><span class="er">,</span></span>
+<span id="cb53-4"><a href="#cb53-4" aria-hidden="true" tabindex="-1"></a><span class="st">&quot;sources_files_sha256&quot;</span><span class="er">:</span> <span class="st">&quot;&lt;sha256 of the files map&gt;&quot;</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -3045,11 +3071,11 @@ do not describe an incomplete scripts upgrade as a working new
 runtime.</li>
 </ul>
 <p>Example for a single reviewed script replacement:</p>
-<div class="sourceCode" id="cb53"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb53-1"><a href="#cb53-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
-<span id="cb53-2"><a href="#cb53-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> both <span class="at">--scope</span> interfaces <span class="at">--scope</span> scripts <span class="dt">\</span></span>
-<span id="cb53-3"><a href="#cb53-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--overwrite</span> scripts/qa-pipeline.sh</span>
-<span id="cb53-4"><a href="#cb53-4" aria-hidden="true" tabindex="-1"></a><span class="co"># After reviewing this preview, repeat the same command with --apply.</span></span></code></pre></div>
+<div class="sourceCode" id="cb54"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb54-1"><a href="#cb54-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> assets <span class="dt">\</span></span>
+<span id="cb54-2"><a href="#cb54-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--target</span> both <span class="at">--scope</span> interfaces <span class="at">--scope</span> scripts <span class="dt">\</span></span>
+<span id="cb54-3"><a href="#cb54-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--overwrite</span> scripts/qa-pipeline.sh</span>
+<span id="cb54-4"><a href="#cb54-4" aria-hidden="true" tabindex="-1"></a><span class="co"># After reviewing this preview, repeat the same command with --apply.</span></span></code></pre></div>
 <p>Other conflicts still block that example. Repeat
 <code>--overwrite</code> only for each reviewed path in the selected
 scope. There is no blanket force, skip-conflicts or automatic merge
@@ -3081,9 +3107,9 @@ migration</h2>
 <code>.bureau.json</code> or <code>.env</code>. Configuration version
 <code>2</code> is a schema version, not a Bureau release number. To
 adopt it, preview and then apply:</p>
-<div class="sourceCode" id="cb54"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb54-1"><a href="#cb54-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> migrate <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span></span>
-<span id="cb54-2"><a href="#cb54-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> migrate <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--apply</span></span></code></pre></div>
+<div class="sourceCode" id="cb55"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb55-1"><a href="#cb55-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> migrate <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span></span>
+<span id="cb55-2"><a href="#cb55-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">/scripts/bureau_install.py&quot;</span> migrate <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--apply</span></span></code></pre></div>
 <p>Migration retains existing IDs, labels, models, switches and
 extension keys. It makes the existing Claude runner default explicit
 when absent and adds <code>agents.model_compatibility: "v1"</code> when
