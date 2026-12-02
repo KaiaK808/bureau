@@ -22,7 +22,7 @@ spec.loader.exec_module(scan)
 # with the pinned 0.76.1 binary. This check needs neither a binary nor a database.
 EXCEPTIONS = '.bureau/secret-exceptions.json'
 MASK = '[REDACTED]'
-MAX_FILES, MAX_BYTES, MAX_FINDINGS = 200, 1024 * 1024, 20
+MAX_FILES, MAX_BYTES, MAX_FINDINGS = 5000, 1024 * 1024, 20
 
 
 def token(pattern):
@@ -165,20 +165,26 @@ def measure(repo, base, head, *, now=None):
         head_tree = scan.tree(repo, head)
         merge_base = scan.git(repo, 'merge-base', base, head).decode('ascii').strip()
         old_tree = scan.tree(repo, merge_base)
-        policy = scan.module('trivy')
-        rows = policy.exceptions(scan.blob(repo, base_tree, EXCEPTIONS))
-        if any('package' in row or row.get('kind', 'finding') != 'finding' for row in rows):
-            raise ValueError('secret exceptions support finding IDs and files only')
-        ignores = policy.active_exceptions(rows, now or datetime.now(timezone.utc))
         flags = ('--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--text', '--ignore-submodules=none')
         # The complete pinned head tree proves deleted paths have no additions.
         # Exclude them before path budgets, content limits or old blob reads.
         # Every remaining changed blob must produce a fully validated patch.
         names = [name for name in head_tree if old_tree.get(name) != head_tree[name]]
-        if len(names) > MAX_FILES or any(not scan.relative(name) for name in names):
-            raise ValueError('unsupported diff paths or size')
+        if any(not scan.relative(name) for name in names):
+            raise ValueError('unsupported diff paths')
+        # Bound the complete range before reading even the exception-policy blob.
+        # These limits are fixed, never supplied by the branch's environment.
+        if len(names) > MAX_FILES:
+            result['reason'] = 'changed files exceed the secret scan limit'
+            return result
+        policy = scan.module('trivy')
+        rows = policy.exceptions(scan.blob(repo, base_tree, EXCEPTIONS))
+        if any('package' in row or row.get('kind', 'finding') != 'finding' for row in rows):
+            raise ValueError('secret exceptions support finding IDs and files only')
+        ignores = policy.active_exceptions(rows, now or datetime.now(timezone.utc))
         found, count, suppressed, values = [], 0, 0, set()
-        for name in sorted(names):
+        names.sort()
+        for name in names:
             values.update(match.groupdict().get('value', match.group()) for _, match, _ in metadata_matches(name))
             before = scan.blob(repo, old_tree, name, limit=MAX_BYTES) or b''
             after = scan.blob(repo, head_tree, name, limit=MAX_BYTES) or b''

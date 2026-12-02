@@ -224,6 +224,28 @@ jq() {
             with self.subTest(output_kind=output[:1]):
                 self.assert_held_unmeasured(output)
 
+    def test_only_known_blocking_not_measured_reasons_are_preserved(self):
+        generic = 'secret scan inputs or result unavailable'
+        limit = 'changed files exceed the secret scan limit'
+        fallback = 'secret scan helper or output unavailable'
+        for reason in (generic, limit):
+            for blocking, count in ((True, 0), (False, 0), (True, 1)):
+                with self.subTest(reason=reason, blocking=blocking, count=count):
+                    result = json.loads(self.payload(bool(count)))
+                    result.update(status='not_measured', reason=reason, blocking=blocking)
+                    (blocked, note), parsed = self.run_parser(json.dumps(result))
+                    self.assertEqual(blocked, '1')
+                    expected = reason if blocking and count == 0 else fallback
+                    self.assertEqual(parsed['reason'], expected, 'not-measured reason validation changed')
+                    self.assertIn(expected, note)
+        for reason in ('unexpected reason', limit + ' ', limit + '\n', None):
+            with self.subTest(reason=reason):
+                result = json.loads(self.payload(False))
+                result.update(status='not_measured', reason=reason, blocking=True)
+                (blocked, _), parsed = self.run_parser(json.dumps(result))
+                self.assertEqual(blocked, '1')
+                self.assertEqual(parsed['reason'], fallback)
+
     def test_nonbinary_flags_are_not_measured(self):
         for flag in ('', '2', '01', 'true', ' 1', '1\n1', '0\n0', '0\n1'):
             with self.subTest(flag=flag):
