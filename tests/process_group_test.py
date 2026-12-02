@@ -550,10 +550,13 @@ class ProcessGroupTests(unittest.TestCase):
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
             return None, None
         self.child.communicate.side_effect = communicate
-        with self.provider_launcher(), patch.object(p.os, 'killpg', side_effect=denied()):
+        with self.provider_launcher(), patch.object(p.a.OwnedProcesses, 'signal', side_effect=denied()) as signalling:
             code, _, metadata = p._run(options, 'fixture', '', self.root, self.root)
+        self.assertGreater(signalling.call_count, 0)
         self.assertEqual(code, 130)
         self.assertEqual(metadata['outcome'], 'cancelled')
+        self.assertEqual(metadata['termination_uncertain'], str(denied()))
+        self.assertEqual(metadata['failure_cause'], 'human_hold')
         self.assert_handlers_restored()
 
     def test_runtime_registration_eperm_preserves_failure_and_reaps(self):
@@ -587,15 +590,15 @@ class ProcessGroupTests(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired): r.shell(self.root, 'fixture', timeout=1)
         self.assertEqual(self.child.communicate.call_count, 1)
 
-    def test_provider_timeout_with_live_descendant_stays_124(self):
+    def test_provider_timeout_signal_eperm_with_unreaped_child_stays_124(self):
         options = p.configuration('implement', {'agents': {'runner': 'claude'}}, {})
         options.update(untrusted_env='default', timeout=1)
         self.child.communicate.side_effect = subprocess.TimeoutExpired('fixture', 1)
         with self.provider_launcher(), \
-                patch.object(p.os, 'killpg', side_effect=denied()), \
-                patch.object(p.pg, 'inspect_groups', return_value={self.child.pid}), \
+                patch.object(p.a.OwnedProcesses, 'signal', side_effect=denied()) as signalling, \
                 patch.object(p.time, 'monotonic', side_effect=itertools.count(0, 2)):
             code, _, metadata = p._run(options, 'fixture', '', self.root, self.root)
+        self.assertGreater(signalling.call_count, 0)
         self.assertEqual(code, 124)
         self.assertEqual(metadata['outcome'], 'timeout')
         self.assertTrue(metadata['termination_uncertain'])
