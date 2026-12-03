@@ -277,7 +277,7 @@ class Admission:
             else:
                 ref = 'refs/bureau/admission/' + hashlib.sha256(branch.encode()).hexdigest()
                 try:
-                    r.shell(self.repo, 'git', 'fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/' + branch + ':' + ref)
+                    r.shell(self.repo, 'git', 'fetch', '--quiet', '--no-tags', '--refmap=', 'origin', '+refs/heads/' + branch + ':' + ref)
                 except subprocess.CalledProcessError as exc:
                     raise Stop(18, 'Canonical branch snapshot unavailable: ' + branch) from exc
                 head = git(self.repo, 'rev-parse', ref).decode().strip()
@@ -322,7 +322,7 @@ class Admission:
                     return 'preserved work requires reconciliation'
             base = self.config.get('repo', {}).get('base_branch', 'main')
             try:
-                r.shell(self.repo, 'git', 'fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/' + base + ':refs/bureau/admission/base')
+                r.shell(self.repo, 'git', 'fetch', '--quiet', '--no-tags', '--refmap=', 'origin', '+refs/heads/' + base + ':refs/bureau/admission/base')
             except subprocess.CalledProcessError as exc:
                 raise Stop(18, 'Migration base snapshot unavailable: ' + base) from exc
             ancestor = git(self.repo, 'merge-base', 'refs/bureau/admission/base', scope['head']).decode().strip()
