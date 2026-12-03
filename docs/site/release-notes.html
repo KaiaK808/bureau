@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f99c97d2b9ac73689096173777fe59ac1e7ae0709fba899f98d35b1ef0690a20">
+<meta name="bureau-source-sha256" content="d1efc75c395f6096bf7ca82eeb0d679b2db8ab2bd15bb4e1cc245ebb1e4ead6f">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -18,11 +18,17 @@
 <main class="bhb-main"><h1
 id="bureau-v3110--secrets-stay-on-the-machine">Bureau v3.11.0 — Secrets
 stay on the machine</h1>
-<p><strong>Release preparation · planned 2026-12-02 · source tag
-<code>v3.11.0</code> once published.</strong> v3.11.0 is a minor release
-on <a href="release-notes-v3.10.0.html">v3.10.0</a>. Tagging and
-publication remain separate maintainer operations; the planned date is
-not a publication record.</p>
+<p><strong>Published release · 2026-12-02 · source tag
+<code>v3.11.0</code>.</strong> The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.11.0">GitHub
+Release</a>, "Bureau v3.11.0 — Secrets stay on the machine", is
+published as latest on 2026-12-02. Annotated tag <code>v3.11.0</code>
+(tag object <code>57f24b51eb9bbf7e2216cf9d0231185a859a9f67</code>)
+points at merge commit
+<code>7183012e271a0e898e02f0dd553cbac58ebdbabd</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/194">#194</a>, merged on
+2026-12-02. v3.11.0 is a minor release on <a
+href="release-notes-v3.10.0.html">v3.10.0</a>.</p>
 <p>The release includes <a
 href="https://github.com/KaiaK808/bureau/pull/186">#186</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/187">#187</a>, <a
@@ -32,7 +38,7 @@ href="https://github.com/KaiaK808/bureau/pull/190">#190</a> and <a
 href="https://github.com/KaiaK808/bureau/pull/192">#192</a> in
 first-parent merge order. All content changes are merged. The <a
 href="../../CHANGELOG.md#3110---2026-12-02">changelog</a> collects all six
-unreleased fragments; #187 contains design documentation without a
+release fragments; #187 contains design documentation without a
 fragment. The locator-anchor fix belongs to #189.</p>
 <h2 id="what-changed-since-v3100">What changed since v3.10.0</h2>
 <h3 id="security">Security</h3>
@@ -243,7 +249,7 @@ pre-flight use the Python standard library and local Git, without a
 scanner binary, database or live provider.</p>
 <h2 id="upgrade-an-existing-installation">Upgrade an existing
 installation</h2>
-<p><strong>From v3.10.0, once v3.11.0 is published.</strong> Follow <a
+<p><strong>From v3.10.0.</strong> Follow <a
 href="migration.html#upgrade-from-v3100">Upgrade from v3.10.0</a> for
 source selection, drain/backup, drift comparison, complete scripts
 preview/apply, optional local log commands, refusal recovery,
@@ -333,10 +339,11 @@ separate validation result. The v3.10.0 publication facts are
 maintainer-supplied. See <a
 href="../../CHANGELOG.md#3110---2026-12-02">fragment validation</a>; these
 historical checks do not qualify the combined release.</p>
-<p>The release branch's own validation remains to be run by the
-maintainer. No combined gate suite, release CI, live endpoint, manual
-live injection sample or adopting-installation validation is claimed
-here:</p>
+<p>The maintainer-supplied release review, both gate suites, release CI,
+final candidate/tag tree comparisons and published-text pre-flight are
+recorded below. The release PR changed documentation only. No manual
+live injection sample was run for v3.11.0, and adopter qualification
+remains pending.</p>
 <table>
 <thead>
 <tr>
@@ -347,55 +354,101 @@ here:</p>
 <tbody>
 <tr>
 <td>Independent release review rounds</td>
-<td>TBD</td>
+<td>Two rounds on the release PR. Round 1 on <code>2a17110</code>
+returned CHANGES with one P2 finding: the changelog's Documentation
+section did not list #187 (design-foundation specification), so the
+release status wrongly said both documents cover every PR. Fixed in
+<code>b4896d8</code> (documentation only), which describes #187 as
+proposed functionality with no installed feature or adopter action.
+Round 2 on <code>b4896d8</code> approved with no findings, with file and
+line evidence.</td>
 </tr>
 <tr>
 <td>macOS gate suite and tested ref</td>
-<td>TBD</td>
+<td>Exactly <code>2a17110</code>, two shards: 211 of 211 (105 and 106)
+on the first pass, no reruns (2026-12-02).</td>
 </tr>
 <tr>
 <td>Remote gate suite and tested ref</td>
-<td>TBD</td>
+<td><code>openclaw-01</code>, exactly <code>2a17110</code>, two shards:
+211 of 211 (105 and 106) on the first pass, no reruns (2026-12-02).</td>
 </tr>
 <tr>
 <td>Release PR CI jobs, runs and results</td>
-<td>TBD</td>
+<td><a href="https://github.com/KaiaK808/bureau/pull/194">#194</a> at
+<code>b4896d8</code>: <code>test</code> workflow pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/46883332742">run
+46883332742</a>, passed on the first attempt.</td>
 </tr>
 <tr>
 <td>Release-branch and main push CI jobs, runs and results</td>
-<td>TBD</td>
+<td>Release-branch push at <code>b4896d8</code>: <code>test</code>
+workflow <a
+href="https://github.com/KaiaK808/bureau/actions/runs/46883322074">run
+46883322074</a>, passed on the first attempt. Main push on merge commit
+<code>7183012</code>: <code>test</code> workflow <a
+href="https://github.com/KaiaK808/bureau/actions/runs/46907451678">run
+46907451678</a>, passed on the first attempt. Content baseline main
+<code>dd7449b</code> (before the release branch): <code>test</code>
+workflow <a
+href="https://github.com/KaiaK808/bureau/actions/runs/46833371673">run
+46833371673</a>, passed on its second attempt; on the first attempt
+hosted macOS full shard 4/7 failed in the ticket kill-switch test with a
+45-second subprocess timeout, and the rerun of the failed job
+passed.</td>
 </tr>
 <tr>
 <td>Tag CI jobs, run and result</td>
-<td>TBD</td>
+<td>Tag <code>v3.11.0</code>: <code>test</code> workflow <a
+href="https://github.com/KaiaK808/bureau/actions/runs/46907480298">run
+46907480298</a>, passed on the first attempt.</td>
 </tr>
 <tr>
 <td>Final candidate/tag tested-tree comparison
 (<code>release_verify</code>)</td>
-<td>TBD</td>
+<td><code>python3 scripts/release_verify.py 2a17110 b4896d8</code>,
+<code>python3 scripts/release_verify.py 2a17110 7183012</code> and
+<code>python3 scripts/release_verify.py 2a17110 v3.11.0</code> passed:
+<code>templates/</code>, <code>tests/</code> and <code>scripts/</code>
+are tree-identical to the tested head <code>2a17110</code>;
+<code>b4896d8</code> changed documentation only.</td>
+</tr>
+<tr>
+<td>Published-text pre-flight (<code>release_preflight</code>)</td>
+<td><code>scripts/release_preflight.py</code> with private terms: 0 hits
+on the release head before merge and 0 hits on the tag.</td>
 </tr>
 <tr>
 <td>Tag object and merge commit</td>
-<td>TBD</td>
+<td>Annotated tag <code>v3.11.0</code>, tag object
+<code>57f24b51eb9bbf7e2216cf9d0231185a859a9f67</code>, on merge commit
+<code>7183012e271a0e898e02f0dd553cbac58ebdbabd</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/194">#194</a>, merged
+2026-12-02.</td>
 </tr>
 <tr>
 <td>Publication date</td>
-<td>TBD</td>
+<td><a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.11.0">GitHub
+Release</a>, "Bureau v3.11.0 — Secrets stay on the machine", published
+2026-12-02 and marked latest.</td>
 </tr>
 <tr>
 <td>Manual live injection sample and adopter qualification</td>
-<td>TBD</td>
+<td>Manual live injection sample: not run for v3.11.0. Adopter
+qualification: none recorded yet; adopting installations resync later,
+each on a separate maintainer decision.</td>
 </tr>
 </tbody>
 </table>
-<p>Before publication, record exact refs and results, run <a
-href="releases.html#verify-the-tested-release-trees">release tree
-verification</a> and the <a
+<p>The published-text pre-flight ran after the maintainer's publication
+go and before the merge; the documented order runs it before the
+publication question.</p>
+<p>See <a href="releases.html#verify-the-tested-release-trees">release
+tree verification</a> and the <a
 href="releases.html#pre-flight-the-published-text">published-text
-pre-flight</a>. This release preparation changes documentation only;
-templates, tests and scripts must remain identical to
-<code>dd7449b</code>. The manual live injection sample remains a
-separate checklist item.</p>
+pre-flight</a> for the procedures. The manual live injection sample
+remains a separate release-checklist item.</p>
 <h2 id="known-limitations">Known limitations</h2>
 <ul>
 <li>Outbound redaction detects bounded formats and exact available
