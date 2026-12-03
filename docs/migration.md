@@ -161,6 +161,16 @@ For the distinct file-limit reason, keep the hold and divide the work into indep
 
 Semgrep, Trivy and merge-charter enrollment remain opt-in with their existing configuration. Existing enrolled policy remains active; acceptance declarations remain optional and test-wrapper stage routing stays dormant. There is no design-foundation key or command to enable: that merge contains specification documents only.
 
+### Adopting-repository tests that copy single helpers
+
+Generated comments, Telegram alerts, implementation holds and the acceptance brief now pass through `bureau_redact` in `scripts/bureau-config.sh`. Tests that source the whole file need no change. A test that copies single functions out of that file, for example `post_comment`, `comment_on_branch_pr`, `alert_telegram` or `post_implementation_hold` with `sed -n '/^post_comment() {/,/^}/p'`, must now also copy `bureau_redact`, `_bureau_redact_snapshot` and `_bureau_redact_python`. It must set `_BUREAU_SCRIPTS_DIR` to the complete installed scripts directory, whose `bureau-redact.py` loads `bureau-secrets.py`, `bureau-scan.py` and `bureau-provider.py`, and keep `python3` on `PATH`. The copied callers keep needing their other existing helpers as before. Without the three redaction helpers, the directory or `python3`, a copied caller stops with a missing-command error or withholds the publication with `Secret scanner failed; publication stopped.`, so tests that expect a comment or alert fail after the resync. To find such tests, list the test files that name `bureau-config.sh`, then inspect each for function copies; a copy can span several lines, and a path held in a variable or built at run time does not match:
+
+```sh
+grep -rl 'bureau-config[.]sh' tests
+```
+
+Bureau's own test harness copies the three helpers the same way in `tests/lib/harness.sh`.
+
 ### Optional local provider-log scan and export
 
 The scripts resync installs `bureau-redact.py` and its sibling rule/scanner/provider helpers. Operators can use the commands explicitly; they do not upload logs or alter originals. Set `RUN_LOG_DIR` to the actual private provider-run directory and `EXPORT_DIR` to an existing directory outside all repository worktrees, choosing a new export destination:
