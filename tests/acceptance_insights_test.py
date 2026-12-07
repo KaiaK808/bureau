@@ -591,6 +591,7 @@ _bureau_post_comment() { post_comment "$@"; }
     def test_ci_queue_grace_and_platform_cancellation_stay_outside_failing_total(self):
         self.write_config(agents=dict(merge_ci_queued_grace_seconds=60))
         queued = self.ci_check(conclusion=None); queued['status'] = 'queued'
+        queued['started_at'] = '2025-01-01T00:00:00Z'
         job = self.ci_job(queued, [], runner_id=0, runner_name='', created_at='2026-01-01T00:00:00Z')
         now = 1767225600
         for age in (59, 60):
@@ -603,6 +604,15 @@ _bureau_post_comment() { post_comment "$@"; }
             with patch('time.time', return_value=now + 60):
                 ci, _ = self.ci_snapshot([queued], [{**job, **fields}])
             self.assertNotIn('Pending queue', ci)
+        for fields in ({}, dict(created_at=None), dict(created_at='unreadable')):
+            without_created = {key: value for key, value in job.items() if key != 'created_at'}
+            unavailable = {**without_created, **fields}
+            with self.subTest(job_timestamp=fields), patch('time.time', return_value=now + 60):
+                ci, _ = self.ci_snapshot([queued], [unavailable])
+                self.assertEqual(a.ci_cause(queued, unavailable, 60, now + 60)[0], 'unknown')
+                self.assertIn('pending=1; failing=0; failure causes: CI-caused=0, code-caused=0, unknown=0', ci)
+                self.assertNotIn('Pending queue', ci)
+                self.assertNotIn('; CI-caused; evidence:', ci)
         cancelled = self.ci_check(conclusion='cancelled', output=dict(title='The job was canceled by GitHub Actions.'))
         ci, _ = self.ci_snapshot([cancelled], [self.ci_job(cancelled, [self.ci_step(1, 'Set up job'), self.ci_step(2, 'Run tests', 'cancelled')])])
         self.assertIn('cancelled=1; failing=0; failure causes: CI-caused=0, code-caused=0, unknown=0', ci)

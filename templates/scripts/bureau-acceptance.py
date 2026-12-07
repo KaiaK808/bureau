@@ -181,7 +181,9 @@ def ci_cause(check, job, grace, now):
     if (check.get('status') == 'queued' and check.get('conclusion') is None and type(job.get('runner_id')) is int
             and job['runner_id'] == 0 and not job.get('runner_name')):
         try:
-            queued = datetime.fromisoformat((job.get('created_at') or check.get('started_at')).replace('Z', '+00:00'))
+            # Only the Actions job creation time establishes queue age. Check-run
+            # timestamps are writable by the check creator and supply no evidence.
+            queued = datetime.fromisoformat(job.get('created_at').replace('Z', '+00:00'))
             if queued.tzinfo is not None and now - queued.timestamp() >= grace:
                 return 'CI-caused', f'no runner assigned for at least {grace} seconds'
         except (ValueError, TypeError, AttributeError): pass

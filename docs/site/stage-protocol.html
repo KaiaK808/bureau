@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="3915945cf916ecabb7fbc53b105f47141f13637bdda4b7851018646025fcfd29">
+<meta name="bureau-source-sha256" content="9249b3a077df0bff273a7f7940a7e955b0d54eaa67deafd26c8b8dd8b49c9a50">
 <title>stage-protocol · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1714,11 +1714,15 @@ platform evidence, even when they exactly claim runner loss or platform
 cancellation and the app is GitHub Actions. Check names, step names,
 runner names and log text establish no cause. A cancelled job without a
 failed step stays unknown and is excluded from the failing total. A
-queued job with no runner assigned and a readable queue timestamp at
-least <code>agents.merge_ci_queued_grace_seconds</code> old is shown
-separately as pending queue evidence, labelled CI-caused. The existing
-grace setting and numeric normalization are reused; the default is 3600
-seconds. A queued job never enters <code>failing=N</code>.</li>
+queued job with no runner assigned and a readable job-level
+<code>created_at</code> from the Actions jobs API at least
+<code>agents.merge_ci_queued_grace_seconds</code> old is shown
+separately as pending queue evidence, labelled CI-caused. Missing, null
+or unparsable job creation times leave the cause unknown. Check-run
+timestamps are writable by the check creator and never establish queue
+age or any other cause. The existing grace setting and numeric
+normalization are reused; the default is 3600 seconds. A queued job
+never enters <code>failing=N</code>.</li>
 <li>Check-run and Actions jobs pages share one 90-second collection
 deadline through the bounded API helper, with pagination and one jobs
 collection per run. Jobs use
