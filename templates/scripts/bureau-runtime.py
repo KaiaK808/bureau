@@ -395,14 +395,15 @@ def recovery_pointer(repo, issue):
 
 
 def recovery_git(repo, *args):
-    """Inventory without inherited Git config, hooks, monitors or optional locks.
+    """Inventory without inherited Git config, lazy fetches or optional locks.
 
     Status can still run repository-local filter drivers configured by operators.
     """
     command = ['git', '--no-optional-locks', '-c', 'core.hooksPath=/dev/null',
                '-c', 'core.fsmonitor=false', '-C', str(repo), *args]
     env = {k: v for k, v in process_env(command).items() if not k.startswith('GIT_')}
-    env.update(GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null', GIT_CONFIG_NOSYSTEM='1', LC_ALL='C')
+    env.update(GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null', GIT_CONFIG_NOSYSTEM='1',
+               GIT_NO_LAZY_FETCH='1', LC_ALL='C')
     return subprocess.check_output(command, text=True, env=env, stderr=subprocess.PIPE, timeout=5).strip()
 
 
@@ -427,10 +428,11 @@ def recovery_report(repo, issue):
         # Preserve ordinary labels, escape every terminal control and line break.
         return ''.join(c if c.isprintable() else ascii(c)[1:-1] for c in str(value))
 
-    def quote(value):
+    def quote(value, always=False):
         value = str(value)
         if all(c.isprintable() for c in value):
-            return shlex.quote(value)
+            quoted = shlex.quote(value)
+            return "'" + value + "'" if always and quoted == value else quoted
         # Bash ANSI-C quoting keeps even newline-bearing commands on one line.
         return "$'" + ''.join(c.replace('\\', '\\\\').replace("'", "\\'") if c.isprintable()
                               else ''.join('\\%03o' % b for b in os.fsencode(c)) for c in value) + "'"
@@ -438,8 +440,13 @@ def recovery_report(repo, issue):
     def inspect(path, reason):
         failures.append('Inspect: ' + display(path) + ' (' + display(reason) + ')')
 
+    def inspect_workspace(path, reason):
+        steps['worktree'] += ['Inspect: ' + quote(path, always=True) + ' (' + display(reason) + ')',
+                              '  Save partial work, including untracked and ignored files, then move or remove '
+                              'this folder by hand after inspection.']
+
     @contextmanager
-    def unit(path, reason='unreadable record; inspect before clearing ownership'):
+    def unit(path, reason='unreadable record; inspect before clearing ownership', workspace=False):
         lengths = {kind: len(lines) for kind, lines in steps.items()}
         try:
             yield
@@ -448,7 +455,7 @@ def recovery_report(repo, issue):
             # command guidance behind. Deliberately exclude BaseException.
             for kind, length in lengths.items():
                 del steps[kind][length:]
-            inspect(path, reason)
+            (inspect_workspace if workspace else inspect)(path, reason)
 
     def read_regular(path):
         limit = 1024 * 1024
@@ -490,14 +497,6 @@ def recovery_report(repo, issue):
         except Exception:
             inspect(directory, 'unreadable record directory')
             return []
-
-    try:
-        worktree_paths = {resolve(field[len('worktree '):])
-                          for field in recovery_git(repo, 'worktree', 'list', '--porcelain', '-z').split('\0')
-                          if field.startswith('worktree ')}
-    except Exception:
-        worktree_paths = None
-        inspect(common / 'worktrees', 'Git worktree inventory unavailable; do not move directories')
 
     def valid_run(run):
         return isinstance(run, str) and re.fullmatch(r'[a-f0-9]{32}', run)
@@ -622,60 +621,41 @@ def recovery_report(repo, issue):
                                   + ' and ' + display(root / 'leases.json') + ' before release')
 
     for path, evidence in sorted(workspaces.items()):
-        with unit(path, 'workspace evidence unavailable; do not move'):
+        with unit(path, 'workspace evidence unavailable', workspace=True):
             if any(v['run_id'] in conflicting_runs for v in evidence):
+                inspect_workspace(path, 'ticket identity conflicts with current lease')
                 continue
             current = valid_leases.get('workspace:' + str(path))
             if current and current['run_id'] in live_runs:
                 continue
             if current and current['run_id'] not in runs:
-                inspect(path, 'current workspace ownership differs; inspect in place')
+                inspect_workspace(path, 'current workspace ownership differs; inspect in place')
                 continue
             if any(v['run_id'] in live_runs for v in evidence):
                 continue
             key = hashlib.sha256(str(path).encode()).hexdigest()
             marker = root / 'workers' / key
             command = 'git -C ' + quote(str(path))
-            destination = str(path) + '.saved-' + key[:12]
             if not path.is_dir():
                 if path.exists(): inspect(path, 'workspace is not a directory')
                 continue
-            plain = False
             try:
                 top = resolve(recovery_git(path, 'rev-parse', '--show-toplevel'))
+            except subprocess.CalledProcessError as exc:
+                identity = ('directory outside a Git checkout' if 'not a git repository' in (exc.stderr or '')
+                            else 'workspace Git identity unavailable')
+                inspect_workspace(path, identity)
+                continue
+            if top != path:
+                inspect_workspace(path, 'directory inside checkout ' + quote(top, always=True))
+                continue
+            try:
                 own_common = resolve(path / recovery_git(path, 'rev-parse', '--git-common-dir'))
                 gitdir = resolve(recovery_git(path, 'rev-parse', '--absolute-git-dir'))
-                if top != path:
-                    # Enclosed directories need both proofs. A ValueError never
-                    # establishes that a directory is safe to move.
-                    relative = str(path.relative_to(top))
-                    tracked = recovery_git(top, 'ls-files', '--cached', '-z', '--', ':(literal)' + relative)
-                    recovery_git(top, 'check-ignore', '--quiet', '--', relative)
-                    plain = not tracked
-            except subprocess.CalledProcessError as exc:
-                plain = 'not a git repository' in (exc.stderr or '')
-                top = None
-            if plain or top != path:
-                protected = {repo, common, resolve(Path.home()), Path('/')}
-                if worktree_paths is not None:
-                    protected.update(worktree_paths)
-                safe = not any(path == anchor or path in anchor.parents for anchor in protected)
-                if (plain and safe and leases_ok and worktree_paths is not None
-                        and not os.path.lexists(path / '.git') and not marker.exists() and not marker.is_symlink()):
-                    steps['worktree'] += ['Unregistered worktree directory (non-Git): ' + display(path),
-                                          '  After inspecting and saving files, use an unused destination: test ! -e '
-                                          + quote(destination) + ' && test ! -L ' + quote(destination)
-                                          + ' && mv -- ' + quote(path) + ' ' + quote(destination)]
-                else:
-                    inspect(path, 'workspace Git identity unavailable or directory is protected; do not move')
-                continue
-            if own_common != common:
-                steps['worktree'].append('Foreign checkout: ' + display(path) + '; inspect in place; do not move')
-                continue
-            primary = gitdir == common
-            if primary:
-                steps['worktree'].append('Primary checkout: ' + display(path) + '; inspect in place; do not move')
-            try:
+                if own_common != common:
+                    inspect_workspace(path, 'Foreign checkout; inspect in place')
+                    continue
+                primary = gitdir == common
                 head = recovery_git(path, 'rev-parse', '--verify', 'HEAD')
                 branch = recovery_git(path, 'branch', '--show-current')
                 dirty = recovery_git(path, 'status', '--porcelain', '--untracked-files=all')
@@ -690,6 +670,17 @@ def recovery_report(repo, issue):
                 related_hold = any(resolve(h['workspace']) == path for _, h in holds)
                 if clean_checkpoint and not current and not related_hold:
                     continue
+                identity = 'Primary checkout' if primary else 'Unregistered worktree'
+                if marker.exists() or marker.is_symlink():
+                    identity = 'Registered worker checkout'
+                    try:
+                        if read_regular(marker).strip() != str(gitdir):
+                            raise ValueError('worker identity mismatch')
+                    except (OSError, ValueError):
+                        inspect(marker, 'worker registration unavailable or mismatched')
+                if not leases_ok:
+                    identity += '; ownership is uncertain because leases are unreadable'
+                inspect_workspace(path, identity)
                 refs = ['HEAD']
                 for note_record in evidence:
                     saved_branch = note_record.get('reset_branch') or note_record.get('branch')
@@ -716,26 +707,8 @@ def recovery_report(repo, issue):
                         steps['commit'] += ['  Save merge history: ' + command + ' branch ' + saved + ' ' + sha,
                                             '  After inspection, publish: ' + command + ' push origin refs/heads/'
                                             + saved + ':refs/heads/' + saved]
-                if marker.exists() or marker.is_symlink():
-                    try:
-                        if read_regular(marker).strip() != str(gitdir):
-                            raise ValueError('worker identity mismatch')
-                    except (OSError, ValueError):
-                        inspect(marker, 'worker registration unavailable or mismatched; do not move')
-                    continue
-                if not primary and not leases_ok:
-                    steps['worktree'] += ['Unregistered worktree: ' + display(path),
-                                          '  Inspect: ' + display(root / 'leases.json') + ' before moving; ownership is uncertain']
-                    continue
-                if not primary:
-                    steps['worktree'] += ['Unregistered worktree: ' + display(path),
-                                          '  Inspect and save partial files, including ignored files: ' + command + ' status --short --ignored',
-                                          '  Save tracked and untracked files: ' + command + ' stash push --include-untracked --message bureau-recovered',
-                                          '  After saving files and commits, use an unused destination: git -C ' + quote(str(repo))
-                                          + ' worktree move ' + quote(str(path)) + ' ' + quote(destination),
-                                          '  Release its branch after moving: git -C ' + quote(destination) + ' checkout --detach']
             except (OSError, ValueError, subprocess.SubprocessError):
-                inspect(path, 'workspace evidence unavailable; do not move')
+                inspect_workspace(path, 'workspace evidence unavailable')
     print('Save partial work first, including untracked and ignored files.')
     print('Inspect and stop all writers manually. Clear in order: hold, lease, merge commit, worktree. This report takes no lock and may race with writers; recheck every command before use.')
     lines = [line for kind in ('hold', 'lease', 'commit', 'worktree') for line in steps[kind]]

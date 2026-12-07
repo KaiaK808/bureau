@@ -55,6 +55,7 @@ class RecoveryReportTests(unittest.TestCase):
         environment.start(); self.addCleanup(environment.stop)
         original = subprocess.Popen
         self.inventory_calls = []
+        self.inventory_envs = []
         self.launch_violations = []
         self.reporting = False
         self.shell_probe = None
@@ -74,6 +75,7 @@ class RecoveryReportTests(unittest.TestCase):
                 self.assertIn(str(self.template), env.values())
             if self.reporting:
                 self.inventory_calls.append(command)
+                self.inventory_envs.append(dict(kwargs['env']))
                 self.assertIn('--no-optional-locks', command)
                 self.assertIn('core.hooksPath=/dev/null', command)
                 self.assertIn('core.fsmonitor=false', command)
@@ -179,12 +181,10 @@ class RecoveryReportTests(unittest.TestCase):
         tree = {}
         for path in sorted(self.root.rglob('*')):
             info = path.lstat()
-            tree[str(path.relative_to(self.root))] = (stat.S_IMODE(info.st_mode), info.st_mtime_ns,
+            tree[str(path.relative_to(self.root))] = (info.st_mode, info.st_size, info.st_mtime_ns,
                 ('link', os.readlink(path)) if path.is_symlink() else
                 ('dir',) if path.is_dir() else ('file', path.read_bytes()))
-        refs = {str(repo): self.git('show-ref', '--head', repo=repo)
-                for repo in (self.repo, self.origin, self.workspace)}
-        return tree, refs
+        return tree
 
     def test_combined_leftovers_are_reported_in_order_without_writes_or_locks(self):
         hold = self.leftovers()
@@ -194,15 +194,15 @@ class RecoveryReportTests(unittest.TestCase):
             for text in (str(hold), 'rm -- ' + shlex.quote(str(hold)), str(self.store.leases), ' release ' + self.run,
                          self.merge, ' branch bureau-recovered-' + self.merge + ' ' + self.merge,
                          ' push origin refs/heads/bureau-recovered-' + self.merge, str(self.workspace),
-                         'worktree move', 'checkout --detach', 'stash push --include-untracked'):
+                         'Unregistered worktree', 'move or remove this folder by hand after inspection'):
                 self.assertIn(text, report)
             positions = [report.index(text) for text in
-                         ('Process hold:', 'Run lease:', 'Unpublished local merge commit:', 'Unregistered worktree:')]
+                         ('Process hold:', 'Run lease:', 'Unpublished local merge commit:', 'Inspect:')]
             self.assertEqual(positions, sorted(positions))
             self.assertEqual(self.snapshot(), before)
         self.assertTrue(self.inventory_calls)
 
-    def test_reported_commands_preserve_merge_and_partial_work(self):
+    def test_reported_commands_preserve_merge_and_leave_partial_work_for_inspection(self):
         hold = self.leftovers()
         report = self.report()
 
@@ -217,18 +217,25 @@ class RecoveryReportTests(unittest.TestCase):
         with patch.object(sys, 'argv', release[1:]), redirect_stdout(io.StringIO()):
             self.assertEqual(r.main(), 0)
         self.assertEqual(r.read(self.store.leases), {})
-        for label in ('Save merge history: ', 'After inspection, publish: ', 'Save tracked and untracked files: '):
+        for label in ('Save merge history: ', 'After inspection, publish: '):
             self.command(*command(label))
-        move = command('After saving files and commits, use an unused destination: ')
-        self.command(*move)
-        self.command(*command('Release its branch after moving: '))
-        saved = Path(move[-1])
-        self.assertFalse(self.workspace.exists())
-        self.assertEqual(self.git('rev-parse', 'HEAD', repo=saved), self.merge)
+        self.assertEqual(self.git('rev-parse', 'HEAD', repo=self.workspace), self.merge)
         self.assertEqual(self.git('rev-parse', 'refs/heads/bureau-recovered-' + self.merge, repo=self.origin), self.merge)
-        self.assertIn('partial', self.git('stash', 'show', '--include-untracked', '--name-only', repo=saved))
-        self.assertEqual(self.git('show', 'refs/stash^3:partial', repo=saved), 'unfinished work')
-        self.assertFalse(self.git('branch', '--show-current', repo=saved))
+        self.assertEqual((self.workspace / 'partial').read_text(), 'unfinished work\n')
+        self.assertEqual(self.git('branch', '--show-current', repo=self.workspace), 'feature')
+        self.assert_workspace_inspection(report, self.workspace)
+
+    def assert_workspace_inspection(self, report, path):
+        self.assertIn('Inspect: ', report)
+        # Ordinary paths are always quoted; hostile paths use ANSI-C quoting.
+        if all(c.isprintable() for c in str(path)):
+            quoted = shlex.quote(str(path))
+            self.assertIn(quoted if quoted != str(path) else "'" + str(path) + "'", report)
+        self.assertIn('Save partial work, including untracked and ignored files', report)
+        self.assertIn('move or remove this folder by hand after inspection', report)
+        for command in ('mv --', 'worktree move', 'worktree remove', 'checkout --detach',
+                        'stash push', ' reset ', 'clean -'):
+            self.assertNotIn(command, report)
 
     def test_fsmonitor_and_hooks_are_disabled(self):
         self.leftovers()
@@ -265,7 +272,8 @@ class RecoveryReportTests(unittest.TestCase):
         self.preserve(workspace=self.repo, reason='interrupted')
         before = self.snapshot()
         report = self.report(repo=self.workspace)
-        self.assertIn('Primary checkout: ' + str(self.repo), report)
+        self.assertIn('Primary checkout', report)
+        self.assertIn("Inspect: '" + str(self.repo) + "'", report)
         self.assertNotIn('mv --', report)
         self.assertNotIn('worktree move', report)
         self.assertEqual(self.snapshot(), before)
@@ -275,7 +283,7 @@ class RecoveryReportTests(unittest.TestCase):
         self.store.leases.write_text('{')
         before = self.snapshot()
         report = self.report()
-        for text in (str(hold), self.merge, 'Unregistered worktree:', 'Inspect: ' + str(self.store.leases)):
+        for text in (str(hold), self.merge, 'Unregistered worktree', 'Inspect: ' + str(self.store.leases)):
             self.assertIn(text, report)
         self.assertNotIn(' release ' + self.run, report)
         self.assertNotIn('rm --', report)
@@ -287,7 +295,7 @@ class RecoveryReportTests(unittest.TestCase):
         process.write_text('{')
         before = self.snapshot()
         report = self.report()
-        for text in (str(hold), 'Run lease:', self.merge, 'Unregistered worktree:', 'Inspect: ' + str(process)):
+        for text in (str(hold), 'Run lease:', self.merge, 'Unregistered worktree', 'Inspect: ' + str(process)):
             self.assertIn(text, report)
         self.assertNotIn(' release ' + self.run, report)
         self.assertNotIn('rm --', report)
@@ -321,7 +329,7 @@ class RecoveryReportTests(unittest.TestCase):
         before = self.snapshot()
         report = self.report()
         self.assertIn('No leftovers found', report)
-        for text in (str(hold), self.run, self.merge, 'Unregistered worktree:'):
+        for text in (str(hold), self.run, self.merge, 'Unregistered worktree'):
             self.assertNotIn(text, report)
         self.assertEqual(self.snapshot(), before)
 
@@ -360,7 +368,7 @@ class RecoveryReportTests(unittest.TestCase):
             self.assertNotIn(text, report)
         self.assertEqual(self.snapshot(), before)
 
-    def test_plain_directory_can_move_while_foreign_checkout_cannot(self):
+    def test_plain_directory_and_foreign_checkout_get_inspection_only(self):
         plain = self.root / 'plain directory'
         plain.mkdir(); (plain / 'partial').write_text('save this')
         self.preserve(workspace=plain, reason='interrupted')
@@ -369,11 +377,11 @@ class RecoveryReportTests(unittest.TestCase):
         self.preserve(workspace=foreign, reason='interrupted')
         before = self.snapshot()
         report = self.report()
-        self.assertIn('Foreign checkout: ' + str(foreign), report)
-        self.assertIn('mv -- ' + shlex.quote(str(plain)), report)
-        self.assertNotIn('mv -- ' + shlex.quote(str(foreign)), report)
-        self.assertNotIn('worktree move', report)
         self.assertEqual(self.snapshot(), before)
+        self.assertIn('Foreign checkout', report)
+        self.assertIn('directory outside a Git checkout', report)
+        for path in (plain, foreign):
+            self.assert_workspace_inspection(report, path)
 
     def test_broken_linked_git_file_requires_inspection_without_move(self):
         self.preserve(reason='interrupted')
@@ -386,7 +394,7 @@ class RecoveryReportTests(unittest.TestCase):
                 gitfile.write_bytes(content)
             try:
                 report = self.report()
-                self.assertIn('Inspect: ' + str(self.workspace), report)
+                self.assert_workspace_inspection(report, self.workspace)
                 self.assertNotIn('mv --', report)
                 self.assertNotIn('worktree move', report)
             finally:
@@ -401,7 +409,7 @@ class RecoveryReportTests(unittest.TestCase):
         before = self.snapshot()
         report = self.report()
         self.assertIn(self.merge, report)
-        self.assertIn('Unregistered worktree:', report)
+        self.assertIn('Unregistered worktree', report)
         self.assertEqual(self.snapshot(), before)
 
     def test_usage_and_repo_errors_are_nonzero_without_creating_state(self):
@@ -597,14 +605,14 @@ class RecoveryReportTests(unittest.TestCase):
             return original(repo, *args)
         with patch.object(r, 'recovery_git', broken):
             report = self.report()
-        self.assertIn('Inspect: ' + str(self.repo), report)
+        self.assert_workspace_inspection(report, self.repo)
         self.assertIn(self.merge, report)
-        self.assertIn('Unregistered worktree:', report)
+        self.assertIn('Unregistered worktree', report)
 
     def test_ancestor_of_checkout_is_never_moved(self):
         self.preserve(workspace=self.root, reason='interrupted')
         report = self.report()
-        self.assertIn('Inspect: ' + str(self.root), report)
+        self.assert_workspace_inspection(report, self.root)
         self.assertNotIn('mv --', report)
         self.assertNotIn('worktree move', report)
 
@@ -614,7 +622,7 @@ class RecoveryReportTests(unittest.TestCase):
         self.git('add', 'tracked'); self.git('commit', '-qm', 'track directory')
         self.preserve(workspace=tracked, reason='interrupted')
         report = self.report()
-        self.assertIn('Inspect: ' + str(tracked), report)
+        self.assert_workspace_inspection(report, tracked)
         self.assertNotIn('mv --', report)
         self.assertNotIn('worktree move', report)
 
@@ -626,41 +634,79 @@ class RecoveryReportTests(unittest.TestCase):
         with patch.object(Path, 'home', return_value=home):
             report = self.report()
         for path in (Path('/'), home):
-            self.assertIn('Inspect: ' + str(path), report)
+            self.assert_workspace_inspection(report, path)
         self.assertNotIn('mv --', report)
         self.assertNotIn('worktree move', report)
 
-    def test_enclosed_directory_requires_untracked_and_ignored_proof(self):
+    def split_index_with_old_shared_mtime(self):
+        self.git('config', 'core.splitIndex', 'true')
+        self.git('update-index', '--split-index')
+        shared = list((self.repo / '.git').glob('sharedindex.*'))
+        self.assertTrue(shared, 'fixture needs a shared index')
+        for path in shared:
+            info = path.stat()
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns - 3600 * 10**9))
+
+    def test_enclosed_directories_leave_full_git_and_worktree_snapshot_unchanged(self):
         ignored, untracked, mixed = (self.repo / name for name in ('ignored', 'untracked', 'mixed'))
         for path in (ignored, untracked, mixed):
             path.mkdir(); (path / 'data').write_text('partial')
             self.preserve(workspace=path, reason='interrupted')
         (self.repo / '.gitignore').write_text('ignored/\nmixed/\n')
         self.git('add', '-f', 'mixed/data'); self.git('commit', '-qm', 'track ignored content')
+        self.split_index_with_old_shared_mtime()
+        before = self.snapshot()
         report = self.report()
-        self.assertIn('mv -- ' + shlex.quote(str(ignored)), report)
-        for path in (untracked, mixed):
-            self.assertIn('Inspect: ' + str(path), report)
-            self.assertNotIn('mv -- ' + shlex.quote(str(path)), report)
+        self.assertEqual(self.snapshot(), before)
+        for path in (ignored, untracked, mixed):
+            self.assert_workspace_inspection(report, path)
+        self.assertFalse(any('ls-files' in call or 'check-ignore' in call or 'worktree' in call
+                             for call in self.inventory_calls), self.inventory_calls)
+
+    def test_ignored_directory_leaves_full_git_and_worktree_snapshot_unchanged(self):
+        ignored = self.repo / 'ignored'
+        ignored.mkdir(); (ignored / 'partial').write_text('save ignored work')
+        (self.repo / '.gitignore').write_text('ignored/\n')
+        self.preserve(workspace=ignored, reason='interrupted')
+        self.split_index_with_old_shared_mtime()
+        before = self.snapshot()
+        report = self.report()
+        self.assertEqual(self.snapshot(), before)
+        self.assert_workspace_inspection(report, ignored)
+
+    def test_submodule_error_text_cannot_authorize_a_move(self):
+        self.git('update-index', '--add', '--cacheinfo', '160000,' + self.merge + ',submodule')
+        enclosed = self.repo / 'submodule' / 'not a git repository'
+        enclosed.mkdir(parents=True)
+        self.preserve(workspace=enclosed, reason='interrupted')
+        before = self.snapshot()
+        report = self.report()
+        self.assertEqual(self.snapshot(), before)
+        self.assert_workspace_inspection(report, enclosed)
+        self.assertIn('directory inside checkout', report)
 
     def test_newline_path_cannot_forge_report_lines(self):
         forged = '  After inspecting and stopping every writer: rm -rf /'
-        plain = self.root / ('worker\n' + forged + '\n\x1b[2J')
+        plain = self.root / ("worker ' \\ $cash\n" + forged + '\n\x1b[2J')
         plain.mkdir(parents=True)
         self.preserve(workspace=plain, reason='interrupted')
+        before = self.snapshot()
         report = self.report()
+        self.assertEqual(self.snapshot(), before)
         self.assertNotIn(forged, report.splitlines())
         self.assertNotIn('\x1b', report)
-        self.assertIn('worker\\n', report)
-        self.assertIn('mv --', report)
-        move = next(line.strip().split(': ', 1)[1] for line in report.splitlines() if '&& mv --' in line)
-        self.shell_probe = self.root / 'move-probe.sh'
-        self.shell_probe.write_text('set -eu\n' + move + '\n')
+        self.assertIn('\\012', report)
+        self.assert_workspace_inspection(report, plain)
+        # Decode the quoted path using Bash without executing any folder action.
+        quoted = next(line[len('Inspect: '):].split(' (', 1)[0] for line in report.splitlines()
+                      if line.startswith("Inspect: $'"))
+        self.shell_probe = self.root / 'quote-probe.sh'
+        self.shell_probe.write_text('set -eu\nset -- ' + quoted + '\nprintf "%s\\0" "$@"\n')
         result = subprocess.run(['/bin/bash', str(self.shell_probe)], cwd=self.root, env=self.env,
-                                capture_output=True, text=True, timeout=5)
+                                capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(plain.exists())
-        self.assertTrue(Path(str(plain) + '.saved-' + hashlib.sha256(str(plain).encode()).hexdigest()[:12]).is_dir())
+        self.assertEqual(result.stdout, os.fsencode(plain) + b'\0')
+        self.assertTrue(plain.is_dir())
 
     def test_branch_and_merge_subject_controls_are_escaped(self):
         self.leftovers()
@@ -706,15 +752,79 @@ class RecoveryReportTests(unittest.TestCase):
             self.assertIn('timed out', error.getvalue())
             self.assertNotIn('Traceback', error.getvalue())
 
-    def test_ignored_status_guidance_lists_ignored_files(self):
+    def test_ignored_partial_work_receives_inspection_guidance(self):
         self.leftovers()
         (self.workspace / '.gitignore').write_text('ignored-partial\n')
         (self.workspace / 'ignored-partial').write_text('save ignored work')
+        before = self.snapshot()
         report = self.report()
-        line = next(line for line in report.splitlines() if 'including ignored files:' in line)
-        args = shlex.split(line.split(': ', 1)[1])
-        self.assertIn('--ignored', args)
-        self.assertIn('!! ignored-partial', self.command(*args))
+        self.assertEqual(self.snapshot(), before)
+        self.assert_workspace_inspection(report, self.workspace)
+
+    def test_every_inventory_call_disables_lazy_fetch(self):
+        self.leftovers()
+        with patch.dict(os.environ, GIT_NO_LAZY_FETCH='0'):
+            self.report()
+        self.assertTrue(self.inventory_envs)
+        for env in self.inventory_envs:
+            self.assertEqual(env.get('GIT_NO_LAZY_FETCH'), '1')
+
+    def test_sparse_promisor_missing_tree_starts_no_transport_and_writes_nothing(self):
+        for name in ('kept', 'other'):
+            folder = self.repo / name
+            folder.mkdir(); (folder / 'data').write_text(name)
+        (self.repo / '.gitignore').write_text('kept/ignored/\n')
+        self.git('add', 'kept', 'other', '.gitignore')
+        self.git('commit', '-qm', 'sparse fixture')
+        self.git('push', '-q', 'origin', 'main')
+        tree = self.git('rev-parse', 'HEAD:other')
+        self.git('sparse-checkout', 'init', '--cone', '--sparse-index')
+        self.git('sparse-checkout', 'set', 'kept')
+        self.assertIn('other/', self.git('ls-files', '--sparse').splitlines())
+        candidate = self.repo / 'kept' / 'ignored'
+        candidate.mkdir(); (candidate / 'partial').write_text('save')
+        self.preserve(workspace=candidate, reason='interrupted')
+        self.git('config', 'remote.origin.promisor', 'true')
+        self.git('config', 'remote.origin.partialclonefilter', 'blob:none')
+        object_path = self.repo / '.git' / 'objects' / tree[:2] / tree[2:]
+        self.assertTrue(object_path.is_file())
+        object_path.unlink()
+        report = self.report_without_git_children_or_writes()
+        self.assertFalse(object_path.exists())
+        self.assert_workspace_inspection(report, candidate)
+
+    def test_missing_promisor_commit_starts_no_transport_and_writes_nothing(self):
+        self.leftovers()
+        self.git('push', '-q', 'origin', 'HEAD:refs/heads/saved-merge', repo=self.workspace)
+        self.git('config', 'remote.origin.promisor', 'true')
+        self.git('config', 'remote.origin.partialclonefilter', 'blob:none')
+        object_path = self.repo / '.git' / 'objects' / self.merge[:2] / self.merge[2:]
+        self.assertTrue(object_path.is_file())
+        object_path.unlink()
+        report = self.report_without_git_children_or_writes()
+        self.assertFalse(object_path.exists())
+        self.assert_workspace_inspection(report, self.workspace)
+        self.assertIn('workspace evidence unavailable', report)
+
+    def report_without_git_children_or_writes(self):
+        # Git's own trace records children spawned inside Git, beyond Popen.
+        with tempfile.TemporaryDirectory(prefix='bureau-git-trace-') as trace_dir:
+            trace = Path(trace_dir) / 'events.json'
+            original = r.subprocess.check_output
+            def traced(command, *args, **kwargs):
+                kwargs['env'] = dict(kwargs['env'], GIT_TRACE2_EVENT=str(trace))
+                return original(command, *args, **kwargs)
+            before = self.snapshot()
+            with patch.object(r.subprocess, 'check_output', traced):
+                report = self.report()
+            events = [json.loads(line) for line in trace.read_text().splitlines()]
+            self.assertTrue(any(event.get('event') == 'start' for event in events), 'trace must be active')
+            children = [event.get('argv') for event in events if event.get('event') == 'child_start']
+            with self.subTest(evidence='Git children'):
+                self.assertEqual(children, [], 'inventory launched a Git child or transport')
+            with self.subTest(evidence='full Git and worktree snapshot'):
+                self.assertEqual(self.snapshot(), before)
+        return report
 
     def shell_pointer(self, action):
         # Reach the real refusal; suppress the ticket notification so fixtures
