@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="8bc74d621f497b07ea2d00dd668ae5fb07c1639c77b775ac760c1576f2ddb393">
+<meta name="bureau-source-sha256" content="50324cc571330f58104057e9ce61f12eedb8318570ff7d839b76d92ebb94b331">
 <title>troubleshooting · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -909,12 +909,22 @@ ownership or release refusals point to this command. No new admission
 gate or exit code is added.</p>
 <p>The report writes nothing and takes no lock. Every inventory Git call
 disables global and system configuration, hooks, fsmonitor and optional
-locks. A printed report exits 0 even when leftovers exist; usage and
+locks. Repository-local configuration still applies:
+<code>git status</code> may run filter drivers configured by the
+operator. A printed report exits 0 even when leftovers exist; usage and
 repository errors return nonzero. Independent evidence collection
-continues after a malformed or unreadable record, with its path and
-inspection guidance. Records whose ticket identity cannot be read are
-listed as uncertain; valid records for other tickets are excluded. Live
-or uncertain owners are never classified as stale, current workspace
+continues after malformed or unreadable records, invalid paths,
+out-of-range process identities and unexpected errors within a record or
+workspace, with the affected path and inspection guidance. Record and
+worker-marker reads accept only regular files of at most 1 MiB;
+symlinks, FIFOs, devices, oversized files and deeply nested JSON receive
+inspection guidance. Unsafe or unresolvable paths, including NULs and
+symlink loops, receive inspection guidance. Out-of-range process or
+group IDs remain uncertain. Display text escapes terminal controls, and
+commands containing control characters use Bash ANSI-C quoting on a
+single line. Records whose ticket identity cannot be read are listed as
+uncertain; valid records for other tickets are excluded. Live or
+uncertain owners are never classified as stale, current workspace
 ownership takes precedence over historical notes, and a validated clean
 review checkpoint with no hold or lease remains an ordinary
 checkpoint.</p>
@@ -927,11 +937,18 @@ inspection guidance, without removal commands. The existing
 Save and publish the listed merge SHAs before reconciling directories.
 Linked worktrees receive a <code>git worktree move</code> command to an
 unused saved destination, followed by branch detachment. Plain
-<code>mv</code> guidance is limited to a directory proven to be outside
-a Git checkout; primary and foreign checkouts are named explicitly for
-inspection in place. Save ignored files separately, and choose a
-different unused branch or destination if a suggested name already
-exists. The report never signals a process or clears ownership
+<code>mv</code> guidance requires a directory proven outside a Git
+checkout, or proven both untracked and ignored in its containing
+checkout. It excludes the filesystem root, the home directory, the
+repository, its common directory, every registered worktree and any
+ancestor of those protected paths. A <code>.git</code> entry, a worker
+registration, uncertain leases or an unavailable worktree inventory also
+prevents plain <code>mv</code> guidance. Primary and foreign checkouts
+are named explicitly for inspection in place. The suggested
+<code>git status --short --ignored</code> lists ignored files; save them
+separately because <code>stash --include-untracked</code> excludes them.
+Choose a different unused branch or destination if a suggested name
+already exists. The report never signals a process or clears ownership
 automatically.</p>
 <h3
 id="shepherdsh-bailed-mid-run--how-to-resume"><code>shepherd.sh</code>

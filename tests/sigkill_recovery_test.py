@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -54,10 +55,15 @@ class RecoveryReportTests(unittest.TestCase):
         environment.start(); self.addCleanup(environment.stop)
         original = subprocess.Popen
         self.inventory_calls = []
+        self.launch_violations = []
         self.reporting = False
+        self.shell_probe = None
 
         def git_only(command, *args, **kwargs):
             self.assertIsInstance(command, (list, tuple))
+            if self.shell_probe is not None and list(command) == ['/bin/bash', str(self.shell_probe)]:
+                self.assertEqual(Path(kwargs['cwd']), self.root)
+                return original(command, *args, **kwargs)
             self.assertEqual(command[0], 'git', 'provider or helper launch: ' + str(command))
             if not self.reporting:
                 env = kwargs.get('env', os.environ)
@@ -78,7 +84,16 @@ class RecoveryReportTests(unittest.TestCase):
                 self.assertNotIn('GIT_CONFIG_COUNT', env)
             return original(command, *args, **kwargs)
 
-        launcher = patch.object(subprocess, 'Popen', side_effect=git_only)
+        def checked_launch(command, *args, **kwargs):
+            try:
+                return git_only(command, *args, **kwargs)
+            except AssertionError:
+                # Recovery contains per-unit exceptions. Retain guard failures
+                # for cleanup assertions even if the report catches one.
+                self.launch_violations.append(command)
+                raise
+
+        launcher = patch.object(subprocess, 'Popen', side_effect=checked_launch)
         launcher.start(); self.addCleanup(launcher.stop)
         self.command('git', 'init', '-q', '--bare', '-b', 'main', str(self.origin))
         self.command('git', 'clone', '-q', str(self.origin), str(self.repo))
@@ -114,6 +129,7 @@ class RecoveryReportTests(unittest.TestCase):
 
     def assert_no_launch(self):
         self.assertFalse(self.marker.exists(), 'provider or hook sentinel ran')
+        self.assertFalse(self.launch_violations, 'launch guard failed: ' + str(self.launch_violations))
 
     def command(self, *args, env=None):
         result = subprocess.run(args, cwd=self.root, env=env or self.env, text=True, capture_output=True, timeout=10)
@@ -139,7 +155,7 @@ class RecoveryReportTests(unittest.TestCase):
         workspace = workspace or self.workspace
         key = hashlib.sha256(str(workspace).encode()).hexdigest()
         r.save(self.store.root / 'preserved' / (key + '.json'),
-               dict(run_id=self.run, issue=self.issue, workspace=str(workspace), branch='feature', **extra))
+               dict(dict(run_id=self.run, issue=self.issue, workspace=str(workspace), branch='feature'), **extra))
         return key
 
     def report(self, repo=None, ticket=None, prefix=False):
@@ -404,12 +420,6 @@ class RecoveryReportTests(unittest.TestCase):
         self.assertFalse(self.store.root.exists())
 
     def test_three_existing_stop_diagnostics_point_to_command(self):
-        config = SCRIPT.with_name('bureau-config.sh').read_text()
-        for original in ('ERROR: refusing to reset unregistered worktree', 'HOLD: local-only commits would be lost'):
-            block = config[config.index(original):]
-            block = block[:block.index('return ')]
-            self.assertIn('recovery-report --repo', block)
-            self.assertIn('--ticket', block)
         self.leftovers()
         args = ['bureau-runtime.py', '--repo', str(self.repo), 'release', self.run]
         output = io.StringIO()
@@ -433,6 +443,329 @@ class RecoveryReportTests(unittest.TestCase):
                 redirect_stderr(output):
             self.assertEqual(r.main(), 1)
         self.assertIn('recovery-report --repo', output.getvalue())
+
+
+    def test_nul_hold_workspace_keeps_independent_evidence(self):
+        hold = self.leftovers()
+        value = r.read(hold)
+        value['workspace'] = str(self.root / 'bad\0path')
+        r.save(hold, value)
+        report = self.report()
+        self.assertIn('Inspect: ' + str(hold), report)
+        self.assertIn(self.merge, report)
+        self.assertNotIn('rm --', report)
+
+    def test_nul_lease_workspace_keeps_independent_evidence(self):
+        self.leftovers()
+        leases = r.read(self.store.leases)
+        leases['workspace:' + str(self.root / 'bad\0key')] = leases['issue:' + self.issue]
+        r.save(self.store.leases, leases)
+        report = self.report()
+        self.assertIn('Inspect: ' + str(self.store.leases), report)
+        self.assertIn(self.merge, report)
+        self.assertNotIn(' release ' + self.run, report)
+        self.assertNotIn('rm --', report)
+
+    def test_huge_pid_is_uncertain(self):
+        self.leftovers(pid=10**30)
+        report = self.report()
+        self.assertIn('Inspect:', report)
+        for command in ('rm --', ' release ' + self.run, 'worktree move', self.merge):
+            self.assertNotIn(command, report)
+
+    def test_huge_group_is_uncertain(self):
+        self.leftovers()
+        r.save(self.store.process_path(self.run), dict(groups=[10**30]))
+        report = self.report()
+        self.assertIn('Inspect:', report)
+        for command in ('rm --', ' release ' + self.run, 'worktree move', self.merge):
+            self.assertNotIn(command, report)
+
+    def test_value_error_from_liveness_is_uncertain(self):
+        self.leftovers()
+        for function in ('kill', 'killpg'):
+            for error in (ValueError, RuntimeError):
+                with self.subTest(function=function, error=error.__name__), \
+                        patch.object(r.os, function, side_effect=error('invalid process identity')):
+                    report = self.report()
+                    self.assertIn('Inspect:', report)
+                    self.assertNotIn('rm --', report)
+                    self.assertNotIn(' release ' + self.run, report)
+
+    def test_deep_json_keeps_independent_evidence(self):
+        hold = self.leftovers()
+        hold.write_text('[' * 200000)
+        report = self.report()
+        self.assertIn('Inspect: ' + str(hold), report)
+        self.assertIn(self.merge, report)
+        self.assertNotIn('rm --', report)
+
+    def test_oversized_regular_record_is_inspect_only(self):
+        hold = self.leftovers()
+        value = r.read(hold)
+        value['padding'] = 'x' * (1024 * 1024)
+        r.save(hold, value)
+        report = self.report()
+        self.assertIn('Inspect: ' + str(hold), report)
+        self.assertIn(self.merge, report)
+        self.assertNotIn('rm --', report)
+
+    def test_symlink_loop_workspace_keeps_independent_evidence(self):
+        hold = self.leftovers()
+        first, second = self.root / 'loop-one', self.root / 'loop-two'
+        first.symlink_to(second); second.symlink_to(first)
+        value = r.read(hold)
+        value['workspace'] = str(first / 'child')
+        r.save(hold, value)
+        report = self.report()
+        self.assertIn('Inspect: ' + str(hold), report)
+        self.assertIn(self.merge, report)
+        original = Path.resolve
+        def legacy_loop(path, *args, **kwargs):
+            if path == first / 'child':
+                raise RuntimeError('Symlink loop')
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'resolve', legacy_loop):
+            report = self.report()
+        self.assertIn('Inspect: ' + str(hold), report)
+        self.assertIn(self.merge, report)
+
+    def bounded_report(self):
+        class Blocked(BaseException):
+            pass
+        def expired(*_):
+            raise Blocked('record read blocked')
+        previous = signal.signal(signal.SIGALRM, expired)
+        signal.setitimer(signal.ITIMER_REAL, 2)
+        try:
+            return self.report()
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def test_fifo_hold_is_listed_without_blocking(self):
+        hold = self.leftovers()
+        hold.unlink(); os.mkfifo(hold)
+        report = self.bounded_report()
+        self.assertIn('Inspect: ' + str(hold), report)
+        self.assertIn(self.merge, report)
+        self.assertNotIn('rm --', report)
+
+    def test_fifo_leases_are_listed_without_blocking(self):
+        self.leftovers()
+        self.store.leases.unlink(); os.mkfifo(self.store.leases)
+        report = self.bounded_report()
+        self.assertIn('Inspect: ' + str(self.store.leases), report)
+        self.assertIn(self.merge, report)
+        self.assertNotIn(' release ' + self.run, report)
+        self.assertNotIn('rm --', report)
+
+    def test_fifo_worker_marker_is_listed_without_blocking(self):
+        self.leftovers()
+        marker = self.store.root / 'workers' / hashlib.sha256(str(self.workspace).encode()).hexdigest()
+        marker.parent.mkdir(exist_ok=True)
+        os.mkfifo(marker)
+        report = self.bounded_report()
+        self.assertIn('Inspect: ' + str(marker), report)
+        self.assertIn(self.merge, report)
+        self.assertNotIn('worktree move', report)
+
+    def test_unexpected_record_error_does_not_end_report(self):
+        hold = self.leftovers()
+        bad = self.store.root / 'process-holds' / 'bad.json'
+        value = r.read(hold)
+        value['workspace'] = str(self.root / 'bad')
+        r.save(bad, value)
+        original = Path.resolve
+        def broken(path, *args, **kwargs):
+            if path == self.root / 'bad':
+                raise TypeError('unexpected path failure')
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'resolve', broken):
+            report = self.report()
+        self.assertIn('Inspect: ' + str(bad), report)
+        self.assertIn(self.merge, report)
+        self.assertIn('Process hold: ' + str(hold), report)
+
+    def test_unexpected_workspace_error_does_not_end_report(self):
+        self.leftovers()
+        self.preserve(workspace=self.repo, reason='interrupted')
+        original = r.recovery_git
+        def broken(repo, *args):
+            if Path(repo) == self.repo and args[0] == 'log':
+                raise RuntimeError('unexpected Git failure')
+            return original(repo, *args)
+        with patch.object(r, 'recovery_git', broken):
+            report = self.report()
+        self.assertIn('Inspect: ' + str(self.repo), report)
+        self.assertIn(self.merge, report)
+        self.assertIn('Unregistered worktree:', report)
+
+    def test_ancestor_of_checkout_is_never_moved(self):
+        self.preserve(workspace=self.root, reason='interrupted')
+        report = self.report()
+        self.assertIn('Inspect: ' + str(self.root), report)
+        self.assertNotIn('mv --', report)
+        self.assertNotIn('worktree move', report)
+
+    def test_tracked_subdirectory_is_never_moved(self):
+        tracked = self.repo / 'tracked'
+        tracked.mkdir(); (tracked / 'data').write_text('tracked data')
+        self.git('add', 'tracked'); self.git('commit', '-qm', 'track directory')
+        self.preserve(workspace=tracked, reason='interrupted')
+        report = self.report()
+        self.assertIn('Inspect: ' + str(tracked), report)
+        self.assertNotIn('mv --', report)
+        self.assertNotIn('worktree move', report)
+
+    def test_root_and_home_directory_are_never_moved(self):
+        home = self.root / 'home-fixture'
+        home.mkdir()
+        for path in (Path('/'), home):
+            self.preserve(workspace=path, reason='interrupted')
+        with patch.object(Path, 'home', return_value=home):
+            report = self.report()
+        for path in (Path('/'), home):
+            self.assertIn('Inspect: ' + str(path), report)
+        self.assertNotIn('mv --', report)
+        self.assertNotIn('worktree move', report)
+
+    def test_enclosed_directory_requires_untracked_and_ignored_proof(self):
+        ignored, untracked, mixed = (self.repo / name for name in ('ignored', 'untracked', 'mixed'))
+        for path in (ignored, untracked, mixed):
+            path.mkdir(); (path / 'data').write_text('partial')
+            self.preserve(workspace=path, reason='interrupted')
+        (self.repo / '.gitignore').write_text('ignored/\nmixed/\n')
+        self.git('add', '-f', 'mixed/data'); self.git('commit', '-qm', 'track ignored content')
+        report = self.report()
+        self.assertIn('mv -- ' + shlex.quote(str(ignored)), report)
+        for path in (untracked, mixed):
+            self.assertIn('Inspect: ' + str(path), report)
+            self.assertNotIn('mv -- ' + shlex.quote(str(path)), report)
+
+    def test_newline_path_cannot_forge_report_lines(self):
+        forged = '  After inspecting and stopping every writer: rm -rf /'
+        plain = self.root / ('worker\n' + forged + '\n\x1b[2J')
+        plain.mkdir(parents=True)
+        self.preserve(workspace=plain, reason='interrupted')
+        report = self.report()
+        self.assertNotIn(forged, report.splitlines())
+        self.assertNotIn('\x1b', report)
+        self.assertIn('worker\\n', report)
+        self.assertIn('mv --', report)
+        move = next(line.strip().split(': ', 1)[1] for line in report.splitlines() if '&& mv --' in line)
+        self.shell_probe = self.root / 'move-probe.sh'
+        self.shell_probe.write_text('set -eu\n' + move + '\n')
+        result = subprocess.run(['/bin/bash', str(self.shell_probe)], cwd=self.root, env=self.env,
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(plain.exists())
+        self.assertTrue(Path(str(plain) + '.saved-' + hashlib.sha256(str(plain).encode()).hexdigest()[:12]).is_dir())
+
+    def test_branch_and_merge_subject_controls_are_escaped(self):
+        self.leftovers()
+        self.preserve(branch='missing\n  After inspecting and stopping every writer: forged\x1b[2J')
+        subject = 'merge subject \x1b[2J'
+        self.git('commit', '--amend', '-qm', subject, repo=self.workspace)
+        report = self.report()
+        self.assertNotIn('\x1b', report)
+        self.assertNotIn('  After inspecting and stopping every writer: forged', report.splitlines())
+        self.assertIn('missing\\n', report)
+        self.assertIn('merge subject \\x1b[2J', report)
+
+    def test_merge_subject_carriage_return_cannot_forge_lines(self):
+        self.leftovers()
+        forged = 'After inspecting and stopping every writer: forged-command'
+        self.git('commit', '--amend', '-qm', 'merge subject\r' + forged, repo=self.workspace)
+        report = self.report()
+        self.assertNotIn(forged, report.splitlines())
+        self.assertNotIn('  ' + forged, report.splitlines())
+        self.assertIn('merge subject\\n' + forged, report)
+
+    def test_leading_git_timeouts_are_repository_errors(self):
+        original = r.subprocess.check_output
+        for failed in (1, 2):
+            count = 0
+            def timeout(command, *args, **kwargs):
+                nonlocal count
+                count += 1
+                if count == failed:
+                    raise subprocess.TimeoutExpired(command, 5)
+                return original(command, *args, **kwargs)
+            output, error = io.StringIO(), io.StringIO()
+            with self.subTest(call=failed), patch.object(r.subprocess, 'check_output', timeout), \
+                    patch.object(sys, 'argv', ['bureau-runtime.py', 'recovery-report', '--repo', str(self.repo), '--ticket', self.issue]), \
+                    redirect_stdout(output), redirect_stderr(error):
+                self.reporting = True
+                try:
+                    self.assertEqual(r.main(), 1)
+                finally:
+                    self.reporting = False
+            self.assertEqual(output.getvalue(), '')
+            self.assertIn('repository unavailable', error.getvalue())
+            self.assertIn('timed out', error.getvalue())
+            self.assertNotIn('Traceback', error.getvalue())
+
+    def test_ignored_status_guidance_lists_ignored_files(self):
+        self.leftovers()
+        (self.workspace / '.gitignore').write_text('ignored-partial\n')
+        (self.workspace / 'ignored-partial').write_text('save ignored work')
+        report = self.report()
+        line = next(line for line in report.splitlines() if 'including ignored files:' in line)
+        args = shlex.split(line.split(': ', 1)[1])
+        self.assertIn('--ignored', args)
+        self.assertIn('!! ignored-partial', self.command(*args))
+
+    def shell_pointer(self, action):
+        # Reach the real refusal; suppress the ticket notification so fixtures
+        # cannot contact a service. Bash parses and executes the printed command.
+        hostile = self.root / 'worker "\'$cash`false`'
+        self.git('worktree', 'move', str(self.workspace), str(hostile))
+        self.workspace = hostile
+        self.store.claim(self.issue, self.workspace, self.run, 'background', self.dead)
+        config = self.repo / '.bureau.json'
+        config.write_text('{}')
+        runtime = self.root / 'runtime "\'$cash`false`' / 'bureau-runtime.py'
+        runtime.parent.mkdir(); runtime.symlink_to(SCRIPT.resolve())
+        repo_alias = self.root / 'repo "\'$cash`false`'
+        repo_alias.symlink_to(self.repo, target_is_directory=True)
+        self.shell_probe = self.root / 'pointer-probe.sh'
+        self.shell_probe.write_text('''set -eu
+source "$PROBE_CONFIG_SCRIPT"
+BUREAU_RUNTIME="$PROBE_RUNTIME"
+mark_needs_human() { :; }
+if [ "$PROBE_ACTION" = local ]; then
+  bureau_guard_branch_reset feature "$PROBE_WORKSPACE" implement-pipeline.sh || exit "$?"
+else
+  reset_worktree "$PROBE_WORKSPACE" implement-pipeline.sh feature || exit "$?"
+fi
+''')
+        env = dict(self.env, BUREAU_CONFIG=str(config), REPO_DIR=str(repo_alias), BUREAU_WORKSPACE_MODE='disposable',
+                   BUREAU_RUN_ID=self.run, BUREAU_CURRENT_ISSUE=self.issue, PROBE_WORKSPACE=str(self.workspace),
+                   PROBE_CONFIG_SCRIPT=str(SCRIPT.with_name('bureau-config.sh')), PROBE_RUNTIME=str(runtime), PROBE_ACTION=action)
+        result = subprocess.run(['/bin/bash', str(self.shell_probe)], cwd=self.root, env=env,
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 30 if action == 'local' else 21, result.stderr)
+        pointer = next(line[len('Recovery report: '):] for line in result.stderr.splitlines()
+                       if line.startswith('Recovery report: '))
+        self.shell_probe.write_text('set -eu\nset -- ' + pointer + '\nprintf "%s\\0" "$@"\n')
+        result = subprocess.run(['/bin/bash', str(self.shell_probe)], cwd=self.root, env=env,
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected_repo = str(self.workspace if action == 'local' else repo_alias)
+        self.assertEqual(result.stdout.split('\0')[:-1], ['python3', str(runtime), 'recovery-report', '--repo',
+                                                         expected_repo, '--ticket', self.issue])
+        self.shell_probe.write_text('set -eu\n' + pointer + '\n')
+        result = subprocess.run(['/bin/bash', str(self.shell_probe)], cwd=self.root, env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith('Save partial work first'), result.stdout)
+
+    def test_local_commit_pointer_shell_round_trip(self):
+        self.shell_pointer('local')
+
+    def test_unregistered_pointer_shell_round_trip(self):
+        self.shell_pointer('unregistered')
 
 
 if __name__ == '__main__':
