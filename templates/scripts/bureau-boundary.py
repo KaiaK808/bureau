@@ -306,6 +306,7 @@ class Boundary:
         primary = self.run('worktree', 'list', '--porcelain', '-z').partition('\0')[0]
         if primary.startswith('worktree '): roots.append(Path(primary[len('worktree '):]))
         roots += [Path(value) for value in self.agent_temp_dirs]
+        roots += [Path('/tmp'), Path('/var/tmp'), Path(tempfile.gettempdir())]
         roots += [Path(os.environ[key]) for key in ('TMPDIR', 'TEMP', 'TMP') if os.environ.get(key)]
         return [root.resolve() for root in roots]
 
@@ -314,7 +315,8 @@ class Boundary:
             absolute = Path(os.path.abspath(path))
             resolved = Path(path).resolve(strict=True)
             # Ancestor identities cover case aliases on insensitive filesystems.
-            candidates = [absolute, resolved, *(parent.resolve() for parent in absolute.parents)]
+            candidates = [absolute, resolved, *(parent.resolve() for parent in absolute.parents),
+                          *resolved.parents]
             if any(candidate == root or root in candidate.parents or
                    (root.exists() and candidate.exists() and candidate.samefile(root))
                    for candidate in candidates for root in roots):
@@ -328,9 +330,20 @@ class Boundary:
     def capture_askpass(self):
         captured = {}
         roots = self.askpass_roots()
-        for name in ('GIT_ASKPASS', 'SSH_ASKPASS'):
-            if name not in os.environ: continue
-            value = os.environ[name]
+        helpers = {key: os.environ[key] for key in ('GIT_ASKPASS', 'SSH_ASKPASS') if key in os.environ}
+        # Select the last trusted scope value, preserving global-over-system
+        # precedence without allowing local, worktree or command scope values.
+        result = subprocess.run([self.git, '-C', str(self.repo), 'config', '--show-scope',
+                                 '--null', '--get-all', 'core.askPass'],
+                                capture_output=True, text=True, timeout=25)
+        if result.returncode not in (0, 1): raise BoundaryError(24, 'core.askPass: trusted configuration unavailable')
+        if result.returncode == 0:
+            fields = result.stdout.split('\0')
+            if fields[-1] != '' or len(fields) % 2 != 1:
+                raise BoundaryError(24, 'core.askPass: trusted configuration unreadable')
+            for scope, value in zip(fields[0:-1:2], fields[1:-1:2]):
+                if scope in ('system', 'global'): helpers['core.askPass'] = value
+        for name, value in helpers.items():
             # Accept a file or a PATH executable, never a shell expression.
             if not value:
                 captured[name] = ''
@@ -346,10 +359,18 @@ class Boundary:
             captured['SSH_ASKPASS_REQUIRE'] = os.environ['SSH_ASKPASS_REQUIRE']
         return captured
 
+    @staticmethod
+    def pinned_askpass(pin):
+        helpers = pin.get('askpass_env')
+        if not isinstance(helpers, dict):
+            raise BoundaryError(24, 'Pinned askpass configuration is stale or invalid; prepare a fresh stage')
+        return helpers
+
     def check_askpass(self, pin):
+        helpers = self.pinned_askpass(pin)
         roots = self.askpass_roots()
-        for name in ('GIT_ASKPASS', 'SSH_ASKPASS'):
-            path = pin.get('askpass_env', {}).get(name)
+        for name in ('GIT_ASKPASS', 'SSH_ASKPASS', 'core.askPass'):
+            path = helpers.get(name)
             if path: self.check_askpass_path(name, path, roots)
 
     @contextmanager
@@ -358,6 +379,7 @@ class Boundary:
         # excluding destination rewrites, pushurl and later agent config edits.
         # Publication needs local objects. Trusted history must never share them.
         # Ignore stage-selected temporary roots as well as Git repository locators.
+        askpass = self.pinned_askpass(pin)
         with tempfile.TemporaryDirectory(prefix='bureau-history-' if history else 'bureau-transport-', dir='/tmp') as scratch:
             if history and Path(scratch).resolve().is_relative_to(self.repo):
                 raise BoundaryError(24, 'Private history location is inside checkout')
@@ -373,10 +395,10 @@ class Boundary:
                                 ('core.repositoryformatversion', 'core.bare', 'core.alternaterefscommand')): continue
                 entries.append((key, value))
             mode = pin.get('hooks_mode', 'off')
-            askpass = pin.get('askpass_env', {})
             # An empty core.askPass prevents Git's SSH_ASKPASS fallback, so
             # explicitly select the captured helper when one was supplied.
-            overrides = {'core.askPass': askpass.get('GIT_ASKPASS') or askpass.get('SSH_ASKPASS', '')}
+            overrides = {'core.askPass': askpass.get('GIT_ASKPASS') or askpass.get('SSH_ASKPASS') or
+                         askpass.get('core.askPass', '')}
             if mode != 'on':
                 path = pin['operator_hooks'] if mode == 'operator' else os.devnull
                 overrides.update({'core.hooksPath': path, 'submodule.recurse':'false',

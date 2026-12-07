@@ -1,5 +1,6 @@
 """Offline command/publication contracts. All Git writes target temporary repositories."""
 import importlib.util
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -1000,9 +1001,12 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
         self.fixture(check)
 
-    @staticmethod
-    def askpass_fixture(f):
-        operator = f.root / 'operator helpers'; operator.mkdir()
+    def askpass_fixture(self, f):
+        # A trusted fixture must live outside the universal temporary roots.
+        # The simulated agent checkout remains in its separate temp directory.
+        trusted = tempfile.TemporaryDirectory(prefix='.askpass-fixture-', dir=ROOT)
+        self.addCleanup(trusted.cleanup)
+        operator = Path(trusted.name) / 'operator helpers'; operator.mkdir()
         scratch = f.root / 'agent scratch'; scratch.mkdir()
         for key in ('TMPDIR', 'TEMP', 'TMP'):
             f.env[key] = str(scratch)
@@ -1065,10 +1069,10 @@ class BoundaryTests(unittest.TestCase):
                     if selected:
                         # Resolve once, before the agent can change PATH or cwd.
                         os.environ['PATH'] = str(helper.parent) + os.pathsep + f.env['PATH']
-                        os.environ[selected] = helper.name if lookup == 'PATH' else os.path.relpath(helper, f.repo)
+                        os.environ[selected] = helper.name if lookup == 'PATH' else os.path.relpath(helper, f.repo.resolve())
                         if lookup == 'symlink':
                             nested = helper.parent / 'nested'; nested.mkdir()
-                            alias = f.root / 'helper link'; alias.symlink_to(nested, target_is_directory=True)
+                            alias = helper.parent / 'helper link'; alias.symlink_to(nested, target_is_directory=True)
                             os.environ[selected] = str(alias / '..' / helper.name)
                         os.environ['SSH_ASKPASS_REQUIRE'] = 'force'
                     self.assertEqual(f.begin(), 0)
@@ -1181,6 +1185,195 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(raw.returncode, 0, raw.stderr)
             self.assertTrue(marker.exists())
         self.fixture(check)
+
+    def test_trusted_config_askpass_authenticates_publication_and_ignores_other_scopes(self):
+        for scope in ('global', 'system'):
+            with self.subTest(scope=scope):
+                def check(f):
+                    helper, marker = self.askpass_fixture(f)
+                    config = f.root / 'trusted config'
+                    f.git('config', '--file', str(config), 'core.askPass', str(helper))
+                    os.environ['GIT_CONFIG_' + scope.upper()] = str(config)
+                    if scope == 'system': os.environ.pop('GIT_CONFIG_NOSYSTEM', None)
+                    # All three agent-influenced scopes must lose to the trusted
+                    # setting, even though Git itself gives them precedence.
+                    injected = f.repo / 'agent-askpass'
+                    injected.write_text('#!/bin/sh\nexit 99\n'); injected.chmod(0o700)
+                    if scope == 'global':
+                        system = f.root / 'system config'
+                        f.git('config', '--file', str(system), 'core.askPass', str(injected))
+                        os.environ['GIT_CONFIG_SYSTEM'] = str(system)
+                        os.environ.pop('GIT_CONFIG_NOSYSTEM', None)
+                    f.git('config', 'core.askPass', str(injected))
+                    f.git('config', 'extensions.worktreeConfig', 'true')
+                    f.git('config', '--worktree', 'core.askPass', str(injected))
+                    os.environ.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='core.askPass',
+                                      GIT_CONFIG_VALUE_0=str(injected))
+                    shim = helper.parent / 'ssh'
+                    # The offline service adapter challenges Git's credential
+                    # machinery against the actual private transport config.
+                    # SSH itself does not consult core.askPass, so hand only the
+                    # directory to the adapter; it must obtain its own token.
+                    transport_context = f.b.transport_context
+                    @contextmanager
+                    def adapter_context(pin, history=False):
+                        with transport_context(pin, history=history) as (command, env):
+                            yield command, {**env, 'FIXTURE_TRANSPORT_GITDIR':command[1].split('=', 1)[1]}
+                    f.b.transport_context = adapter_context
+                    shim.write_text('#!/bin/sh\nset -eu\n' +
+                                    'test -z "${GIT_ASKPASS-}${SSH_ASKPASS-}"\n' +
+                                    'credentials=$(printf "protocol=https\\nhost=example.invalid\\n\\n" | ' +
+                                    shlex.quote(f.real) + ' --git-dir="$FIXTURE_TRANSPORT_GITDIR" ' +
+                                    '-c credential.helper= credential fill)\n' +
+                                    'case "$credentials" in *password=fixture-token*) ;; *) exit 98 ;; esac\n' +
+                                    'for service do :; done\ncase "$service" in\n' +
+                                    'git-upload-pack\\ *|git-receive-pack\\ *) exec /bin/sh -c "$service" ;;\n' +
+                                    'esac\n')
+                    shim.chmod(0o700)
+                    os.environ.update(GIT_ALLOW_PROTOCOL='file:ssh', GIT_SSH_COMMAND=shlex.quote(str(shim)))
+                    f.git('remote', 'set-url', 'origin', 'ssh://fixture.invalid' + str(f.origin))
+                    self.assertEqual(f.begin(), 0)
+                    head = f.commit('trusted config publication')
+                    self.assertEqual(f.end(), 0)
+                    marker.unlink()
+                    self.assertEqual(f.b.publish('ticket', 'main', '', head, None), 0)
+                    self.assertEqual(f.tip('ticket'), head)
+                    self.assertEqual(f.tip('main'), f.base)
+                    self.assertTrue(marker.exists(), 'publication must authenticate through the helper')
+                    pin = json.loads(f.state.read_text())
+                    self.assertEqual(pin['askpass_env'], {'core.askPass':str(helper.resolve())})
+                    # Changes to trusted config after capture cannot replace it.
+                    f.git('config', '--file', str(config), 'core.askPass', str(injected))
+                    for history in (False, True):
+                        result = self.askpass_fill(f, pin, history)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn('password=fixture-token', result.stdout)
+                self.fixture(check)
+
+    def test_trusted_config_askpass_refuses_agent_writable_helpers(self):
+        for scope in ('global', 'system'):
+            with self.subTest(scope=scope):
+                def check(f):
+                    helper, marker = self.askpass_fixture(f)
+                    injected = f.repo / 'askpass'
+                    injected.write_bytes(helper.read_bytes()); injected.chmod(0o700)
+                    config = f.root / 'trusted config'
+                    f.git('config', '--file', str(config), 'core.askPass', str(injected))
+                    os.environ['GIT_CONFIG_' + scope.upper()] = str(config)
+                    if scope == 'system': os.environ.pop('GIT_CONFIG_NOSYSTEM', None)
+                    result = self.askpass_begin(f)
+                    self.assertEqual(result.returncode, 24, result.stderr)
+                    self.assertIn('core.askPass: helper is in an agent-writable directory', result.stderr)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 24)
+                    self.assertFalse(f.snapshot.exists())
+                    self.assertFalse(marker.exists())
+                self.fixture(check)
+
+    @staticmethod
+    def askpass_begin(f):
+        return subprocess.run([sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-boundary.py'),
+                               'begin', '--repo', str(f.repo), '--state', str(f.state),
+                               '--branch', 'ticket', '--snapshot', str(f.snapshot)],
+                              cwd=f.repo, env=os.environ.copy(), capture_output=True, text=True, timeout=15)
+
+    def test_askpass_symlink_to_checkout_subdirectory_refuses_case_variants(self):
+        def check(f):
+            helper, marker = self.askpass_fixture(f)
+            nested = f.repo / 'subdirectory'; nested.mkdir()
+            planted = nested / 'askpass'
+            planted.write_bytes(helper.read_bytes()); planted.chmod(0o700)
+            alias = f.repo.with_name(f.repo.name.upper())
+            for spelling in (f.repo, alias):
+                with self.subTest(case_variant=spelling == alias):
+                    if spelling == alias and (not alias.exists() or not alias.samefile(f.repo)):
+                        self.skipTest('Case-sensitive fixture volume: case-variant checkout alias does not identify the checkout; same-case symlink was checked')
+                    link = helper.parent / ('directory-' + str(spelling == alias))
+                    link.symlink_to(spelling / nested.name, target_is_directory=True)
+                    os.environ['GIT_ASKPASS'] = str(link / 'askpass')
+                    result = self.askpass_begin(f)
+                    self.assertEqual(result.returncode, 24, result.stderr)
+                    self.assertIn('GIT_ASKPASS: helper is in an agent-writable directory', result.stderr)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 24)
+                    self.assertFalse(f.snapshot.exists())
+                    self.assertFalse(marker.exists())
+                    f.state.unlink()
+        self.fixture(check)
+
+    def test_default_temp_askpass_roots_are_always_refused(self):
+        for inherited in (False, True):
+            with self.subTest(inherited=inherited):
+                def check(f):
+                    helper, marker = self.askpass_fixture(f)
+                    if not inherited:
+                        for key in ('TMPDIR', 'TEMP', 'TMP'): os.environ.pop(key, None)
+                    scratch = tempfile.TemporaryDirectory(prefix='askpass-temp-', dir='/tmp')
+                    self.addCleanup(scratch.cleanup)
+                    planted = Path(scratch.name) / 'askpass'
+                    planted.write_bytes(helper.read_bytes()); planted.chmod(0o700)
+                    os.environ['GIT_ASKPASS'] = str(planted)
+                    result = self.askpass_begin(f)
+                    self.assertEqual(result.returncode, 24, result.stderr)
+                    self.assertIn('GIT_ASKPASS: helper is in an agent-writable directory', result.stderr)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 24)
+                    self.assertFalse(f.snapshot.exists())
+                    self.assertFalse(marker.exists())
+                    roots = f.b.askpass_roots()
+                    for path in ('/tmp', '/var/tmp', tempfile.gettempdir()):
+                        self.assertIn(Path(path).resolve(), roots)
+                self.fixture(check)
+
+    def test_stale_or_malformed_askpass_pins_fail_closed(self):
+        for value in ('missing', None, [], 'invalid'):
+            for action in ('begin', 'confirm', 'publish', 'end'):
+                with self.subTest(value=value, action=action):
+                    def check(f):
+                        helper, _ = self.askpass_fixture(f)
+                        os.environ['SSH_ASKPASS'] = str(helper)
+                        self.assertEqual(f.begin(), 0)
+                        pin = json.loads(f.state.read_text())
+                        if value == 'missing': del pin['askpass_env']
+                        else: pin['askpass_env'] = value
+                        f.state.write_text(json.dumps(pin))
+                        saved_snapshot = f.snapshot.read_bytes()
+                        if action != 'end': f.snapshot.unlink()
+                        result = subprocess.run([sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-boundary.py'),
+                                                 action, '--repo', str(f.repo), '--state', str(f.state),
+                                                 '--branch', 'ticket', '--snapshot', str(f.snapshot),
+                                                 '--attempts', str(f.attempts), '--sha', f.base],
+                                                env=os.environ.copy(), capture_output=True, text=True, timeout=15)
+                        self.assertEqual(result.returncode, 24, result.stderr)
+                        self.assertIn('Pinned askpass configuration is stale or invalid; prepare a fresh stage', result.stderr)
+                        self.assertNotIn('Traceback', result.stderr)
+                        self.assertEqual(json.loads(f.state.read_text())['blocked'], 24)
+                        if action == 'end': self.assertEqual(f.snapshot.read_bytes(), saved_snapshot)
+                        else: self.assertFalse(f.snapshot.exists())
+                        self.assertEqual(f.tip('ticket'), f.base)
+                    self.fixture(check)
+
+    def test_pinned_askpass_disappears_or_loses_execute_permission_between_stages(self):
+        for selected in ('GIT_ASKPASS', 'SSH_ASKPASS', 'core.askPass'):
+            for change in ('missing', 'non-executable'):
+                with self.subTest(selected=selected, change=change):
+                    def check(f):
+                        helper, marker = self.askpass_fixture(f)
+                        if selected == 'core.askPass':
+                            config = f.root / 'global config'
+                            f.git('config', '--file', str(config), selected, str(helper))
+                            os.environ['GIT_CONFIG_GLOBAL'] = str(config)
+                        else: os.environ[selected] = str(helper)
+                        self.assertEqual(f.begin(), 0)
+                        self.assertEqual(f.end(), 0)
+                        f.snapshot.unlink()
+                        if change == 'missing': helper.unlink()
+                        else: helper.chmod(0o600)
+                        result = self.askpass_begin(f)
+                        self.assertEqual(result.returncode, 24, result.stderr)
+                        self.assertIn(selected + ': helper', result.stderr)
+                        self.assertEqual(json.loads(f.state.read_text())['blocked'], 24)
+                        self.assertFalse(f.snapshot.exists())
+                        self.assertFalse(marker.exists())
+                        self.assertEqual(f.tip('ticket'), f.base)
+                    self.fixture(check)
 
     def test_transport_config_preserves_values_without_secret_argv(self):
         def check(f):

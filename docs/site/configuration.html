@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="10220bb04b53f975a1e179137664ba72ef1087d2cfe11a94ba570a2cf4b12953">
+<meta name="bureau-source-sha256" content="28de8fe60427b88a373a3f1aee0ee88a6af3f1ea582e2d302f080c4dbfde5fb3">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4817,21 +4817,35 @@ all use this publisher, including implementation preservation and EXIT
 paths.</p>
 <p>At initial boundary preparation, Bureau captures
 <code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> and, when set,
-<code>SSH_ASKPASS_REQUIRE</code> from its trusted shell environment.
-Helper filenames and PATH lookups resolve to absolute executable paths
-once; later environment changes cannot replace or add helpers. A helper
-in the stage checkout, primary repository worktree, Git administrative
-directories, inherited
+<code>SSH_ASKPASS_REQUIRE</code> from its trusted shell environment. It
+also captures <code>core.askPass</code> from system and global Git
+configuration only, with global taking precedence; repository, worktree
+and command scopes cannot select this fallback. Helper filenames and
+PATH lookups resolve to absolute executable paths once; later
+environment or configuration changes cannot replace or add helpers. A
+helper in the stage checkout, primary repository worktree, Git
+administrative directories, <code>/tmp</code>, <code>/var/tmp</code>,
+Python's default temporary directory, inherited
 <code>TMPDIR</code>/<code>TEMP</code>/<code>TMP</code> roots or the
 per-pass scratch directory is refused with exit 24 before provider
-launch. Symlinks through those directories are refused too, and existing
-pins are checked against each pass's scratch directory. Keep helpers
-outside these agent-writable locations; missing or non-executable
-helpers also return 24 with the variable name and reason. Private
-transport configuration overrides <code>core.askPass</code> with the
-captured helper or an empty value, so repository-config askpass commands
-cannot supply credentials, including settings left by an earlier agent.
-Other pinned credential settings retain their existing behavior.
+launch. Default temporary roots remain refused when those environment
+variables are unset. Symlinks through those directories, including case
+aliases on case-insensitive volumes, are refused too, and existing pins
+are checked against each pass's scratch directory. Keep helpers outside
+these agent-writable locations; missing or non-executable helpers also
+return 24 with the setting name and reason, including when a pinned
+helper disappears between stages. Pins without an
+<code>askpass_env</code> mapping are stale or invalid and return 24 with
+a fresh-stage message. Private transport configuration selects the
+captured <code>GIT_ASKPASS</code>, then <code>SSH_ASKPASS</code>, then
+trusted <code>core.askPass</code>, or an empty value when none is
+available, so repository-config askpass commands cannot supply
+credentials, including settings left by an earlier agent. Repository
+<code>credential.helper</code> (including <code>!command</code> forms)
+and <code>core.sshCommand</code> retain their existing behavior; this
+change does not restrict those settings. A helper is pinned by its
+resolved path, without a content hash or owner check; same-user
+replacement outside the refused roots remains outside this boundary.
 Configuration-injection environment variables such as
 <code>GIT_CONFIG_COUNT</code>, <code>GIT_CONFIG_KEY_*</code> and
 <code>GIT_CONFIG_VALUE_*</code> remain excluded from private
