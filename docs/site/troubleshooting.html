@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="59cff2b30cc5edbf45bc6e63d3e55804a17a19df4d5e83c6d60e111a4ebb4ec1">
+<meta name="bureau-source-sha256" content="8bc74d621f497b07ea2d00dd668ae5fb07c1639c77b775ac760c1576f2ddb393">
 <title>troubleshooting · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -899,43 +899,40 @@ and outlives its terminal, as before v3.2; stop it with
 <code>kill -TERM &lt;pid&gt;</code> as above.</p>
 <h3 id="sigkill-left-a-process-hold-at-restart">SIGKILL left a process
 hold at restart</h3>
-<p>SIGKILL cannot run cleanup traps. Before a named-ticket claim, app
-prepare or dispatcher policy read, Bureau inventories unfinished process
-holds, run leases, unpublished local commits (including merges from
-main) and unregistered worktree directories associated with the ticket.
-An absent lease owner permits this report; it does not prove that
-detached descendants stopped. Live or uncertain lease owners retain
-ordinary ownership-conflict handling. Malformed or unreadable holds
-cannot exclude a ticket and appear as uncertain records in the
-report.</p>
-<p>Recovery is report-and-guide only. It never signals a PID, releases a
-hold or lease, unregisters a worker, resets commits, or moves or deletes
-files. Existing holds, leases and preservation records remain the
-durable gate; each retry regenerates one consolidated
-<code>human_hold</code> report with exit 25. No new recovery journal or
-reporting subprocess is created. Dispatcher dry runs perform the same
-read-only inventory. Cancellation during dispatcher recovery retains
-exit 130.</p>
-<p>Save partial work first, including untracked and ignored files, and
-inspect and stop every writer manually. Follow the report in order:
-clear the listed process holds after verifying their writers stopped;
-run the quoted <code>bureau-runtime.py release</code> command, which
-retains its existing owner and process-group checks; save and publish
-the listed commit SHAs; then reconcile the worktree directory. For a
-linked checkout the report gives a move to an unused saved sibling and
-branch detachment after saving files and commits. Inspect commands
-before running them; if a destination or saved branch already exists,
-preserve it and choose a different unused name. No automated release or
-descendant-liveness guarantee is provided. Dirty registered workers
-retain their ownership and registration so another ticket cannot acquire
-and reset them.</p>
-<p>After reconciling all reported paths and commits, remove
-<code>needs-human</code> if present and restart the ticket. Existing
-local-commit or worker-registration failures outside this inventory
-retain exits 30 or 21. Resync the complete scripts scope and restart
-drivers after comparing installed drift. Local bare/clone fixtures cover
-report contents and unchanged trees and refs; full-suite, cross-platform
-and live installation validation remain separate.</p>
+<p>SIGKILL cannot run cleanup traps. Save partial work first, including
+untracked and ignored files, then run
+<code>python3 scripts/bureau-runtime.py recovery-report --repo &lt;repository&gt; --ticket &lt;ticket-id&gt;</code>.
+The command inventories the selected ticket's stale process holds, run
+leases, unpublished local merge commits and unregistered worktree
+directories. Existing unregistered-worktree, local-commit and stale
+ownership or release refusals point to this command. No new admission
+gate or exit code is added.</p>
+<p>The report writes nothing and takes no lock. Every inventory Git call
+disables global and system configuration, hooks, fsmonitor and optional
+locks. A printed report exits 0 even when leftovers exist; usage and
+repository errors return nonzero. Independent evidence collection
+continues after a malformed or unreadable record, with its path and
+inspection guidance. Records whose ticket identity cannot be read are
+listed as uncertain; valid records for other tickets are excluded. Live
+or uncertain owners are never classified as stale, current workspace
+ownership takes precedence over historical notes, and a validated clean
+review checkpoint with no hold or lease remains an ordinary
+checkpoint.</p>
+<p>Inspect and stop all writers manually, then follow the listed
+commands in order: hold, lease, merge commit, worktree. The report is a
+snapshot and cannot prove that detached descendants stopped; recheck
+every command before use. Corrupt or unreadable records receive
+inspection guidance, without removal commands. The existing
+<code>release</code> command retains its owner and process-group checks.
+Save and publish the listed merge SHAs before reconciling directories.
+Linked worktrees receive a <code>git worktree move</code> command to an
+unused saved destination, followed by branch detachment. Plain
+<code>mv</code> guidance is limited to a directory proven to be outside
+a Git checkout; primary and foreign checkouts are named explicitly for
+inspection in place. Save ignored files separately, and choose a
+different unused branch or destination if a suggested name already
+exists. The report never signals a process or clears ownership
+automatically.</p>
 <h3
 id="shepherdsh-bailed-mid-run--how-to-resume"><code>shepherd.sh</code>
 bailed mid-run — how to resume</h3>

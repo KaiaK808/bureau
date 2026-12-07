@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="1d158a2b0fad7e52c24929964be7f5039ab4aed59f1bc8918a1d647c0773dca3">
+<meta name="bureau-source-sha256" content="f6fbff1e28baba4173b0008f039e036b05be2188296088c275005341f4e22eb8">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -601,25 +601,17 @@ cleanup, and makes a restarted dispatcher refuse with exit 25 and
 <code>human_hold</code>. Worker EXIT cleanup checks the same hold before
 detaching the branch or removing registration, while preserving its
 original exit. This remains durable when later writes fail. A failed
-initial hold write prevents launch. At restart, named-ticket execution,
-app prepare and dispatcher policy reads inventory ticket-bound holds,
-leases, unpublished commit SHAs and dirty or unregistered worktree
-paths. Recovery reports ordered operator commands with exit 25 and
-leaves all ownership, registration and work in place. Malformed holds
-are listed as uncertain. An absent owner cannot prove detached writers
-stopped, so this step performs no automatic release. Existing records
-keep the hold durable and retries regenerate the report without a
-recovery journal or reporting subprocess. Dispatcher dry runs write no
-recovery state, and cancellation retains 130. Save partial work and
-manually inspect and stop all writers before clearing holds, using the
-existing lease release command, saving commits and reconciling worktree
-paths in that order. See <a
-href="troubleshooting.html#sigkill-left-a-process-hold-at-restart">restart
-recovery</a>. Existing <code>dispatch-termination.json</code> holds
-still require explicit removal. Stored IDs are never signalled during
-release or reconciliation. Conflict helpers and validation leave an
-uncertain merge/index/worktree in place for the operator. Implementation
-checks the shared hold before another provider pass, hook bookkeeping or
+initial hold write prevents launch. The explicit operator command
+<code>bureau-runtime.py recovery-report --repo &lt;repository&gt; --ticket &lt;ticket-id&gt;</code>
+prints ordered inspection and recovery commands without writing records
+or taking locks. Existing stop diagnostics point to it; no automatic
+startup inventory is added. See <a
+href="troubleshooting.html#sigkill-left-a-process-hold-at-restart">recovery
+report</a>. Existing <code>dispatch-termination.json</code> holds still
+require explicit removal. Stored IDs are never signalled during release
+or reconciliation. Conflict helpers and validation leave an uncertain
+merge/index/worktree in place for the operator. Implementation checks
+the shared hold before another provider pass, hook bookkeeping or
 publication, including its EXIT push. A held timeout or cancellation
 retains 124 or 130; other uncertain outcomes use 25 with reason
 <code>human_hold</code>. Runtime registration writes an interrupted

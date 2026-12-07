@@ -159,8 +159,8 @@ def save(path, value):
 
 
 class Store:
-    def __init__(self, repo, *, root=None):
-        self.root = root if root is not None else common_for(repo) / 'bureau'
+    def __init__(self, repo):
+        self.root = common_for(repo) / 'bureau'
         self.leases = self.root / 'leases.json'
 
     @contextmanager
@@ -388,153 +388,272 @@ def linked_worktree(store, path):
     return top == path.resolve() and common == store.root.parent.resolve() and own != common
 
 
-def recovery_leftovers(repo, store, run, workspace, holds):
-    """Inventory baseline evidence in operator order without changing it."""
+def recovery_pointer(repo, issue):
+    return ('Recovery report: python3 ' + shlex.quote(str(SCRIPTS / 'bureau-runtime.py'))
+            + ' recovery-report --repo ' + shlex.quote(str(repo)) + ' --ticket ' + shlex.quote(issue or '<ticket>'))
+
+
+def recovery_git(repo, *args):
+    """Inventory only: no inherited Git configuration, hooks, monitors or locks."""
+    command = ['git', '--no-optional-locks', '-c', 'core.hooksPath=/dev/null',
+               '-c', 'core.fsmonitor=false', '-C', str(repo), *args]
+    env = {k: v for k, v in process_env(command).items() if not k.startswith('GIT_')}
+    env.update(GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null', GIT_CONFIG_NOSYSTEM='1', LC_ALL='C')
+    return subprocess.check_output(command, text=True, env=env, stderr=subprocess.PIPE, timeout=5).strip()
+
+
+def recovery_report(repo, issue):
+    """Read independent evidence without locks; never authorize recovery."""
+    repo = Path(recovery_git(repo, 'rev-parse', '--show-toplevel')).resolve()
+    common = (repo / recovery_git(repo, 'rev-parse', '--git-common-dir')).resolve()
+    root = common / 'bureau'
+    steps = dict(hold=[], lease=[], commit=[], worktree=[])
+    failures = []
     quote = shlex.quote
-    runtime = 'python3 ' + quote(str(SCRIPTS / 'bureau-runtime.py')) + ' --repo ' + quote(str(repo))
-    steps = dict(hold=[], lease=[], commit=[], worktree=[])
-    for path in sorted(holds):
-        steps['hold'] += ['Process hold (unfinished or uncertain): ' + str(path),
-                          '  After inspecting and stopping every writer, clear: rm -- ' + quote(str(path))]
-    if run:
-        steps['lease'] += ['Run lease: ' + str(store.leases) + ' (run ' + run + ')',
-                           '  After all holds are cleared and writers stopped: ' + runtime + ' release ' + quote(run)]
-    if not workspace or not Path(workspace).exists():
-        return steps
-    path = Path(workspace)
-    command = 'git -C ' + quote(str(path))
-    key = hashlib.sha256(str(path.resolve()).encode()).hexdigest()
-    unregistered = path.resolve() != repo.resolve() and not (store.root / 'workers' / key).is_file()
-    dirty = ''
+    runs, workspaces = set(), {}
+
+    def inspect(path, reason):
+        failures.append('Inspect: ' + str(path) + ' (' + reason + ')')
+
+    def record(path, missing=None):
+        try:
+            value = json.loads(path.read_text())
+            if not isinstance(value, dict):
+                raise ValueError('expected an object')
+            return value
+        except FileNotFoundError:
+            if path.is_symlink():
+                inspect(path, 'unreadable record symlink; inspect before clearing ownership')
+                return None
+            return missing
+        except (OSError, ValueError):
+            inspect(path, 'malformed or unreadable record; repair before clearing ownership')
+            return None
+
+    def records(directory):
+        try:
+            return sorted(p for p in directory.iterdir() if p.name.endswith('.json'))
+        except FileNotFoundError:
+            return []
+        except OSError:
+            inspect(directory, 'unreadable record directory')
+            return []
+
     try:
-        if Path(quiet_git(path, 'rev-parse', '--show-toplevel')).resolve() != path.resolve():
-            raise ValueError('directory is outside its original checkout')
-        branch = quiet_git(path, 'branch', '--show-current')
-        refs = ['HEAD']
-        try:
-            preserved = read(store.root / 'preserved' / (key + '.json'), {})
-            saved_branch = preserved.get('reset_branch') or preserved.get('branch')
-            if saved_branch:
-                refs.append(quiet_git(path, 'rev-parse', '--verify', 'refs/heads/' + saved_branch))
-        except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
-            steps['commit'] += ['Preserved branch inspection unavailable: ' + str(store.root / 'preserved' / (key + '.json'))]
-        commits = quiet_git(path, 'log', '--no-show-signature', '--format=%H %s', *refs, '--not', '--remotes')
-        if commits:
-            saved = 'refs/heads/bureau-recovered-' + (run or key)
-            head = quiet_git(path, 'rev-parse', '--verify', 'HEAD')
-            steps['commit'] += ['Local commits retained (including unpublished merges): ' + str(path) + '\n' + commits,
-                                '  Save HEAD: ' + command + ' branch ' + quote(saved[len('refs/heads/'):]) + ' ' + head,
-                                '  After inspection, publish the saved history: ' + command + ' push origin ' + quote(saved + ':' + saved)]
-            if len(refs) > 1 and saved_branch != branch:
-                steps['commit'] += ['  Save retained branch: ' + command + ' branch ' + quote('bureau-retained-' + (run or key)) + ' ' + refs[1]]
-        dirty = quiet_git(path, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all')
-        if dirty:
-            steps['worktree'] += ['Uncommitted files retained at ' + str(path) + ':\n' + dirty,
-                                  '  Save partial files before any recovery command: ' + command + ' stash push --include-untracked --message bureau-recovered']
-    except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
-        steps['worktree'] += ['Workspace inspection unavailable: ' + str(path), '  Inspect: ' + command + ' status --short']
-    if unregistered or dirty:
-        steps['worktree'] += [('Unregistered worktree' if unregistered else 'Dirty worker') + ' retained in place: ' + str(path),
-                              '  Inspect: ' + command + ' status --short']
-        destination = str(path) + '.saved-' + (run or key)
-        if linked_worktree(store, path):
-            steps['worktree'] += ['  After saving files and commits, clear the original path by preserving the checkout: git -C '
-                                  + quote(str(repo)) + ' worktree move ' + quote(str(path)) + ' ' + quote(destination),
-                                  '  Release its branch after moving: git -C ' + quote(destination) + ' checkout --detach']
-        elif unregistered:
-            steps['worktree'] += ['  After inspecting the directory, preserve it at an unused path: test ! -e ' + quote(destination)
-                                  + ' && test ! -L ' + quote(destination) + ' && mv -- ' + quote(str(path)) + ' ' + quote(destination)]
-    return steps
+        worktree_paths = {Path(field[len('worktree '):]).resolve()
+                          for field in recovery_git(repo, 'worktree', 'list', '--porcelain', '-z').split('\0')
+                          if field.startswith('worktree ')}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        worktree_paths = None
+        inspect(common / 'worktrees', 'Git worktree inventory unavailable; do not move directories')
 
+    def valid_run(run):
+        return isinstance(run, str) and re.fullmatch(r'[a-f0-9]{32}', run)
 
-def recover_process_holds(repo, store, issue=None):
-    """Report next-start leftovers without changing any baseline evidence.
-
-    Existing holds/leases remain the durable gate. A retry regenerates the
-    complete report from those records, without a second journal or launcher.
-    No completed join is available here, so no hold or lease is auto-released.
-    """
-    try:
-        leases = read(store.leases, {})
-        if not isinstance(leases, dict) or any(not isinstance(v, dict) for v in leases.values()):
-            raise ValueError('invalid lease records')
-    except (OSError, ValueError):
-        note('Bureau restart recovery: human_hold (25). Save partial work first.\n'
-             'Uncertain run leases: ' + str(store.leases) + '\nInspect and repair this record before retrying; no release is authorized.')
-        raise AdmissionStop(25)
-    candidates = {}
-    uncertain = []
-    for path in pg.process_holds(store.root, inactive_only=True):
+    def absent(pid, group=False):
+        if type(pid) is not int or pid <= 0:
+            return False
         try:
-            record = read(path)
-            if not isinstance(record, dict):
-                raise ValueError('invalid hold')
-            ticket, run, workspace = record.get('issue'), record.get('run_id'), record.get('workspace')
-            if ticket is not None and (not isinstance(ticket, str) or not re.fullmatch(r'[A-Z][A-Z0-9_]*-[0-9]+', ticket)):
-                raise ValueError('unknown ticket')
-            if not isinstance(run, str) or not re.fullmatch(r'[a-f0-9]{32}', run):
-                raise ValueError('unknown run')
-            leased_ticket = held_issue(leases, run)
-            if ticket and leased_ticket and ticket != leased_ticket:
-                raise ValueError('conflicting ticket identity')
-            ticket = ticket or leased_ticket
-            if not ticket or not isinstance(workspace, str) or not Path(workspace).is_absolute():
-                raise ValueError('unknown ticket or workspace')
-            if issue is None or ticket == issue:
-                candidates.setdefault((ticket, run, workspace), []).append(path)
-        except (OSError, ValueError, TypeError, AttributeError):
-            uncertain.append(path)
-    for resource, lease in leases.items():
-        if not resource.startswith('issue:'):
-            continue
-        ticket, run = resource[len('issue:'):], lease.get('run_id')
-        if issue is not None and ticket != issue:
-            continue
-        if isinstance(run, str) and re.fullmatch(r'[a-f0-9]{32}', run):
-            candidates.setdefault((ticket, run, held_workspace(leases, run)), [])
-    for path in (store.root / 'preserved').glob('*.json'):
-        try:
-            record = read(path)
-            ticket, run, workspace = record['issue'], record['run_id'], record['workspace']
-            if ((issue is None or issue == ticket) and isinstance(run, str)
-                    and re.fullmatch(r'[a-f0-9]{32}', run) and isinstance(workspace, str) and Path(workspace).is_absolute()):
-                candidates.setdefault((ticket, run, workspace), [])
-        except (OSError, ValueError, TypeError, KeyError):
+            (os.killpg if group else os.kill)(pid, 0)
+        except ProcessLookupError:
+            return True
+        except OSError:
             pass
-    steps = dict(hold=[], lease=[], commit=[], worktree=[])
-    for (ticket, run, workspace), holds in sorted(candidates.items(), key=lambda row: str(row[0])):
-        owners = [v for v in leases.values() if v.get('run_id') == run]
-        # Use the existing release command's owner check only to avoid calling
-        # live/denied ownership stale. Absence grants no recovery authority.
-        live = False
-        for owner in owners:
-            pid = owner.get('pid')
-            if type(pid) is not int or pid <= 0:
-                live = True
-                break
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                continue
-            except OSError:
-                pass
-            live = True
-            break
-        if live:
+        return False
+
+    leases = record(root / 'leases.json', {})
+    leases_ok = leases is not None
+    leases = leases or {}
+    valid_leases = {}
+    for resource, owner in leases.items():
+        if (not resource.startswith(('issue:', 'workspace:')) or not isinstance(owner, dict)
+                or not valid_run(owner.get('run_id')) or type(owner.get('pid')) is not int or owner['pid'] <= 0):
+            inspect(root / 'leases.json', 'invalid lease entry ' + resource)
+            leases_ok = False
             continue
-        actual_run = run if owners else None
-        leftovers = recovery_leftovers(repo, store, actual_run, workspace, holds)
-        for kind, lines in leftovers.items():
-            if lines:
-                steps[kind] += ['Ticket ' + ticket + ':'] + lines
-    # Identity cannot exclude a malformed record from a named ticket.
-    steps['hold'] += recovery_leftovers(repo, store, None, None, uncertain)['hold']
+        valid_leases[resource] = owner
+    owner = valid_leases.get('issue:' + issue)
+    if owner:
+        runs.add(owner['run_id'])
+    holds = []
+    notes = []
+    for kind in ('process-holds', 'preserved'):
+        for path in records(root / kind):
+            value = record(path)
+            if value is None:
+                continue
+            ticket = value.get('issue')
+            if isinstance(ticket, str) and ticket != issue:
+                continue
+            run, workspace = value.get('run_id'), value.get('workspace')
+            if (ticket != issue or not valid_run(run) or not isinstance(workspace, str)
+                    or not Path(workspace).is_absolute()):
+                inspect(path, 'ticket, run or workspace identity unavailable')
+                continue
+            runs.add(run)
+            workspaces.setdefault(Path(workspace).resolve(), []).append(value)
+            (holds if kind == 'process-holds' else notes).append((path, value))
+    foreign_runs = {owner['run_id'] for resource, owner in valid_leases.items()
+                    if resource.startswith('issue:') and resource != 'issue:' + issue}
+    conflicting_runs = runs & foreign_runs
+    if conflicting_runs:
+        inspect(root / 'leases.json', 'ticket identity conflicts with preservation or hold records; do not release')
+    runs -= conflicting_runs
+    for resource, owner in valid_leases.items():
+        if resource.startswith('workspace:') and owner['run_id'] in runs:
+            workspace = Path(resource[len('workspace:'):])
+            if workspace.is_absolute():
+                workspaces.setdefault(workspace.resolve(), [])
+            else:
+                inspect(root / 'leases.json', 'workspace identity is relative')
+
+    # Current workspace ownership wins over historical preservation notes.
+    live_runs = {v['run_id'] for v in valid_leases.values() if not absent(v['pid'])}
+    process_ok = {}
+    for run in sorted(runs):
+        path = root / 'processes' / (run + '.json')
+        value = record(path, {})
+        groups = value.get('groups', []) if value is not None else None
+        if not isinstance(groups, list) or any(type(g) is not int or g <= 0 for g in groups):
+            if value is not None:
+                inspect(path, 'invalid process groups; release prerequisite unavailable')
+            process_ok[run] = False
+        else:
+            process_ok[run] = all(absent(g, group=True) for g in groups)
+            if not process_ok[run]:
+                live_runs.add(run)
+    for path, hold in holds:
+        run = hold['run_id']
+        if run in conflicting_runs:
+            inspect(path, 'ticket identity conflicts with current lease; do not clear')
+            continue
+        current = valid_leases.get('workspace:' + str(Path(hold['workspace']).resolve()))
+        if run in live_runs or (current and current['run_id'] in live_runs):
+            continue
+        if current and current['run_id'] != run:
+            inspect(Path(hold['workspace']), 'current workspace ownership differs; inspect in place')
+            continue
+        owners = [v for v in valid_leases.values() if v['run_id'] == run]
+        steps['hold'].append('Process hold: ' + str(path))
+        if leases_ok and owners and all(absent(v['pid']) for v in owners) and process_ok.get(run):
+            steps['hold'].append('  After inspecting and stopping every writer: rm -- ' + quote(str(path)))
+        else:
+            steps['hold'].append('  Inspect: ' + str(path) + ' (writer ownership cannot be proven stopped)')
+    for run in sorted(runs - live_runs):
+        owners = [v for v in valid_leases.values() if v['run_id'] == run]
+        if not owners:
+            continue
+        steps['lease'].append('Run lease: ' + str(root / 'leases.json') + ' (run ' + run + ')')
+        if leases_ok and process_ok.get(run):
+            steps['lease'].append('  After clearing holds and confirming all writers stopped: python3 '
+                                  + quote(str(SCRIPTS / 'bureau-runtime.py')) + ' --repo ' + quote(str(repo))
+                                  + ' release ' + quote(run))
+        else:
+            steps['lease'].append('  Inspect: ' + str(root / 'processes' / (run + '.json'))
+                                  + ' and ' + str(root / 'leases.json') + ' before release')
+
+    for path, evidence in sorted(workspaces.items()):
+        if any(v['run_id'] in conflicting_runs for v in evidence):
+            continue
+        current = valid_leases.get('workspace:' + str(path))
+        if current and current['run_id'] in live_runs:
+            continue
+        if current and current['run_id'] not in runs:
+            inspect(path, 'current workspace ownership differs; inspect in place')
+            continue
+        if any(v['run_id'] in live_runs for v in evidence):
+            continue
+        key = hashlib.sha256(str(path).encode()).hexdigest()
+        marker = root / 'workers' / key
+        command = 'git -C ' + quote(str(path))
+        destination = str(path) + '.saved-' + key[:12]
+        try:
+            if not path.is_dir():
+                if path.exists(): inspect(path, 'workspace is not a directory')
+                continue
+            top = Path(recovery_git(path, 'rev-parse', '--show-toplevel')).resolve()
+            own_common = (path / recovery_git(path, 'rev-parse', '--git-common-dir')).resolve()
+            gitdir = Path(recovery_git(path, 'rev-parse', '--absolute-git-dir')).resolve()
+            if top != path:
+                # Git answered for a containing checkout. A .git entry still
+                # requires inspection, even if its identity could not be read.
+                raise ValueError('directory is inside another checkout')
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            # rev-parse can fail for corruption or permissions. Only its explicit
+            # non-repository diagnostic plus no .git entry proves a plain directory.
+            plain = (isinstance(exc, ValueError) or
+                     (isinstance(exc, subprocess.CalledProcessError) and 'not a git repository' in (exc.stderr or '')))
+            if (plain and leases_ok and worktree_paths is not None and path not in worktree_paths
+                    and not os.path.lexists(path / '.git') and not marker.exists() and not marker.is_symlink()):
+                steps['worktree'] += ['Unregistered worktree directory (non-Git): ' + str(path),
+                                      '  After inspecting and saving files, use an unused destination: test ! -e '
+                                      + quote(destination) + ' && test ! -L ' + quote(destination)
+                                      + ' && mv -- ' + quote(str(path)) + ' ' + quote(destination)]
+            else:
+                inspect(path, 'workspace Git identity unavailable; do not move')
+            continue
+        if own_common != common:
+            steps['worktree'].append('Foreign checkout: ' + str(path) + '; inspect in place; do not move')
+            continue
+        primary = gitdir == common
+        if primary:
+            steps['worktree'].append('Primary checkout: ' + str(path) + '; inspect in place; do not move')
+        try:
+            head = recovery_git(path, 'rev-parse', '--verify', 'HEAD')
+            branch = recovery_git(path, 'branch', '--show-current')
+            dirty = recovery_git(path, 'status', '--porcelain', '--untracked-files=all')
+            # Mirror the existing review-checkpoint identity/cleanliness proof.
+            checkpoint = record(root / 'review-checkpoints' / (key + '.json'), {})
+            clean_checkpoint = (not branch and not dirty and checkpoint and checkpoint.get('head') == head
+                                and checkpoint.get('git_dir') == str(gitdir) and any(
+                                    n.get('reason') == 'review-checkpoint' and n.get('issue') == issue
+                                    and n.get('branch') and note_path == root / 'preserved' / (key + '.json')
+                                    and Path(n['workspace']).resolve() == path
+                                    for note_path, n in notes))
+            related_hold = any(Path(h['workspace']).resolve() == path for _, h in holds)
+            if clean_checkpoint and not current and not related_hold:
+                continue
+            refs = ['HEAD']
+            for note_record in evidence:
+                saved_branch = note_record.get('reset_branch') or note_record.get('branch')
+                if isinstance(saved_branch, str) and saved_branch:
+                    try:
+                        refs.append(recovery_git(path, 'rev-parse', '--verify', 'refs/heads/' + saved_branch))
+                    except (OSError, subprocess.SubprocessError):
+                        inspect(path, 'preserved branch unavailable: ' + saved_branch)
+            merges = recovery_git(path, 'log', '--merges', '--no-show-signature', '--format=%H %s',
+                                  *refs, '--not', '--remotes', '--')
+            if merges:
+                steps['commit'].append('Unpublished local merge commit: ' + str(path) + '\n' + merges)
+                for sha in dict.fromkeys(line.split()[0] for line in merges.splitlines()):
+                    saved = 'bureau-recovered-' + sha
+                    steps['commit'] += ['  Save merge history: ' + command + ' branch ' + saved + ' ' + sha,
+                                        '  After inspection, publish: ' + command + ' push origin refs/heads/'
+                                        + saved + ':refs/heads/' + saved]
+            if marker.exists() or marker.is_symlink():
+                try:
+                    if marker.read_text().strip() != str(gitdir):
+                        raise ValueError('worker identity mismatch')
+                except (OSError, ValueError):
+                    inspect(marker, 'worker registration unavailable or mismatched; do not move')
+                continue
+            if not primary and not leases_ok:
+                steps['worktree'] += ['Unregistered worktree: ' + str(path),
+                                      '  Inspect: ' + str(root / 'leases.json') + ' before moving; ownership is uncertain']
+                continue
+            if not primary:
+                steps['worktree'] += ['Unregistered worktree: ' + str(path),
+                                      '  Inspect and save partial files, including ignored files: ' + command + ' status --short',
+                                      '  Save tracked and untracked files: ' + command + ' stash push --include-untracked --message bureau-recovered',
+                                      '  After saving files and commits, use an unused destination: git -C ' + quote(str(repo))
+                                      + ' worktree move ' + quote(str(path)) + ' ' + quote(destination),
+                                      '  Release its branch after moving: git -C ' + quote(destination) + ' checkout --detach']
+        except (OSError, ValueError, subprocess.SubprocessError):
+            inspect(path, 'workspace evidence unavailable; do not move')
+    print('Save partial work first, including untracked and ignored files.')
+    print('Inspect and stop all writers manually. Clear in order: hold, lease, merge commit, worktree. This report takes no lock and may race with writers; recheck every command before use.')
     lines = [line for kind in ('hold', 'lease', 'commit', 'worktree') for line in steps[kind]]
-    if lines:
-        note('Bureau restart recovery: human_hold (25). Save partial work first, including untracked and ignored files.\n'
-             'Inspect and stop all writers manually before clearing holds. Run the steps in order: hold, lease, merge commit, worktree.\n'
-             + '\n'.join(lines) + '\nExisting records retain this hold; retry regenerates the report. Then remove needs-human if present and restart the ticket.')
-        raise AdmissionStop(25)
+    print('\n'.join(lines + failures) if lines or failures else 'No leftovers found for ticket ' + issue + '.')
 
 
 def resume_steps(store, repo, run, workspace, rerun):
@@ -609,7 +728,7 @@ def report_conflict(repo, store, args, exc):
     rerun = 'Remove `needs-human` from ' + (issue or 'the ticket') + ' and rerun.'
     steps = resume_steps(store, repo, holder, workspace, rerun)
     why = resource + ' is held by run ' + holder + ', which ' + gone + '; no new run can start until it is released.'
-    note(why + '\n  To resume, from ' + str(repo) + ':\n' + render_steps(steps))
+    note(why + '\n  To resume, from ' + str(repo) + ':\n' + render_steps(steps) + '\n' + recovery_pointer(repo, issue))
     if not issue:
         return
     stage = Path(args.entry or 'exec').name
@@ -731,7 +850,6 @@ def feature_directory(repo, record):
 
 
 def prepare(repo, args, store):
-    recover_process_holds(repo, store, args.issue)
     config = read(config_for(repo))
     snapshot = issue_snapshot(repo, args.issue)
     states = config['linear']['teams'][0]['states']
@@ -955,9 +1073,6 @@ def execute(repo, args, store):
     dispatch_path = None
     dispatch_record = None
     evidence_disabled = os.environ.get('BUREAU_SPEC_CHECKPOINTS_DISABLED', '')
-
-    if not inherited:
-        recover_process_holds(repo, store, args.issue)
 
     def signal_child(signum):
         if child is not None:
@@ -1227,6 +1342,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', default='.')
     sub = parser.add_subparsers(dest='action', required=True)
+    report = sub.add_parser('recovery-report')
+    report.add_argument('--repo', default=argparse.SUPPRESS)
+    report.add_argument('--ticket', required=True)
     status = sub.add_parser('status')
     status.add_argument('--run')
     waits = sub.add_parser('waits'); waits.add_argument('--issue')
@@ -1264,7 +1382,12 @@ def main():
         parser.error('run must be the 32-character ID returned by prepare/status')
     if getattr(args, 'issue', None) and not re.fullmatch(r'[A-Z][A-Z0-9]*-[0-9]+', args.issue):
         parser.error('issue must be an identifier such as TEAM-123')
+    if args.action == 'recovery-report' and not re.fullmatch(r'[A-Z][A-Z0-9]*-[0-9]+', args.ticket):
+        parser.error('ticket must be a ticket identifier')
     try:
+        if args.action == 'recovery-report':
+            recovery_report(Path(args.repo).resolve(), args.ticket)
+            return 0
         repo = root_for(Path(args.repo).resolve()); store = Store(repo)
         evidence = e.Store(store.root)
         if args.action == 'waits':
@@ -1344,11 +1467,19 @@ def main():
     except AdmissionStop as exc:
         return exc.code
     except Conflict as exc:
-        note('bureau conflict: ' + str(exc)); return 21
+        message = 'bureau conflict: ' + str(exc)
+        if args.action == 'release':
+            try: issue = held_issue(read(store.leases, {}), args.run)
+            except (OSError, ValueError, TypeError, AttributeError): issue = None
+            message += '\n' + recovery_pointer(repo, issue)
+        note(message); return 21
     except (ValueError, OSError, subprocess.CalledProcessError, KeyError) as exc:
         if args.action in ('wait-open', 'wait-resolve', 'observe', 'observe-open', 'evidence-gate', 'evidence-pr'):
             e.warn(); return 0
-        note('bureau: ' + str(exc)); return 1
+        message = 'bureau: ' + str(exc)
+        if args.action == 'release' and 'store' in locals():
+            message += '\n' + recovery_pointer(repo, None)
+        note(message); return 1
 
 
 if __name__ == '__main__':
