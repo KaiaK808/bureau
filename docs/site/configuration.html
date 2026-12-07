@@ -1971,7 +1971,7 @@ implementation still exits 14 on a red gate, and QA red still returns to
 Build. Independent blockers survive green tests. Provider
 errors/timeouts retain their existing handling and do not authorize a
 delegated check. Existing sandbox-only reruns remain available. See <a
-href="../adr/0013-codex-gate-delegation.md">ADR 0013</a> for the boundary
+href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a> for the boundary
 and limits.</p>
 <p>Without delegation, Codex implementation and QA briefs require the
 configured test command verbatim as its own command from the repository
@@ -2872,7 +2872,7 @@ passes through such a name (<code>alias/key</code> with
 name anywhere below it or that cannot be searched completely is skipped
 with one warning line. Code running as the same user can still read
 files and other processes' environments; see <a
-href="../../SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>
 Bureau always sets <code>PYTHONDONTWRITEBYTECODE=1</code> after
 filtering, including clean mode.</td>
 </tr>
@@ -2978,7 +2978,7 @@ run their hooks either way, without the Bureau secrets. Hooks only: a
 credential helper, a filter or an fsmonitor named in the git
 configuration still runs, and <code>gh</code>'s own git calls keep their
 hooks; see <a
-href="../../SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a></td>
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a></td>
 </tr>
 <tr>
 <td><code>repo.post_implement_command</code></td>
