@@ -140,11 +140,6 @@ CI_FAILING = frozenset(('failure', 'timed_out', 'action_required', 'startup_fail
 CI_PENDING = frozenset(('queued', 'in_progress', 'waiting', 'requested', 'pending'))
 CI_RESULTS = CI_FAILING | {'success', 'neutral', 'cancelled', 'skipped', 'stale', 'pending'}
 CI_CAUSES = ('CI-caused', 'code-caused', 'unknown')
-# Exact platform messages only. Generic cancellation and log snippets prove no cause.
-PLATFORM_SIGNALS = {
-    'The runner has lost communication with the server.': 'platform reported runner communication loss',
-    'The job was canceled by GitHub Actions.': 'platform reported job cancellation',
-}
 
 
 def ci_pages(repo, host, route, key, deadline):
@@ -212,14 +207,10 @@ def ci_cause(check, job, grace, now):
                 and all(item['conclusion'] in ('success', 'skipped') for item in steps[:failed])):
             return 'code-caused', f'step {step["number"]} failed after a complete successful or skipped prefix'
         return 'unknown', 'step evidence does not establish a cause'
-    # Complete code failure evidence takes precedence. Platform attribution uses
-    # exact check fields from the bound Actions job, never step or runner names.
-    output = check.get('output'); app = check.get('app')
-    if isinstance(app, dict) and app.get('slug') == 'github-actions' and assigned and isinstance(output, dict):
-        for field in ('title', 'summary'):
-            message = output.get(field)
-            if isinstance(message, str) and message.strip() in PLATFORM_SIGNALS:
-                return 'CI-caused', PLATFORM_SIGNALS[message.strip()]
+    # A contiguous supplied list can still omit the failing tail. Check output
+    # is authored by the workflow/app, including title and summary, so it cannot
+    # establish platform provenance. Only startup_failure and the expired queue
+    # above establish CI-caused; names, text and annotations supply no evidence.
     return 'unknown', 'step evidence does not establish a cause'
 
 

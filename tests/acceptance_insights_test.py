@@ -448,11 +448,11 @@ _bureau_post_comment() { post_comment "$@"; }
         other_attempt = self.ci_job(checks[0], setup, id=9000, run_attempt=2,
                                     check_run_url='https://api.github.com/repos/test/repo/check-runs/9000')
         ci, _ = self.ci_snapshot(checks, [other_attempt, *jobs])
-        self.assertIn('failure causes: CI-caused=2, code-caused=2, unknown=1', ci)
+        self.assertIn('failure causes: CI-caused=0, code-caused=2, unknown=3', ci)
         for identifier, cause, reason in ((101, 'code-caused', 'step 3 failed after a complete successful or skipped prefix'),
                                          (102, 'code-caused', 'step 2 failed after a complete successful or skipped prefix'),
-                                         (103, 'CI-caused', 'platform reported runner communication loss'),
-                                         (104, 'CI-caused', 'platform reported job cancellation'),
+                                         (103, 'unknown', 'step evidence does not establish a cause'),
+                                         (104, 'unknown', 'step evidence does not establish a cause'),
                                          (105, 'unknown', 'step evidence unavailable')):
             line = next(line for line in ci.splitlines() if f'check run {identifier}]' in line)
             self.assertIn(f'; {cause}; evidence: {reason}', line)
@@ -478,6 +478,42 @@ _bureau_post_comment() { post_comment "$@"; }
         ci, _ = self.ci_snapshot([check], [self.ci_job(check, steps)])
         self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=1, unknown=0', ci)
         self.assertNotIn('; CI-caused; evidence:', ci)
+
+    def test_ci_truncated_failing_tail_with_platform_looking_output_is_unknown(self):
+        signals = ('The runner has lost communication with the server.',
+                   'The job was canceled by GitHub Actions.')
+        for field in ('title', 'summary'):
+            for message in signals:
+                with self.subTest(field=field, message=message):
+                    check = self.ci_check(output={field: message})
+                    job = self.ci_job(check)
+                    # Preserve matching identities and an assigned runner while
+                    # omitting the failing tail from an otherwise valid prefix.
+                    job['steps'] = job['steps'][:2]
+                    ci, _ = self.ci_snapshot([check], [job])
+                    self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=0, unknown=1', ci)
+                    self.assertIn('; unknown; evidence: step evidence does not establish a cause', ci)
+                    self.assertNotIn('; CI-caused; evidence:', ci)
+
+    def test_ci_authored_output_cannot_establish_runner_loss_or_platform_cancellation(self):
+        output = dict(title='The runner has lost communication with the server.',
+                      summary='The job was canceled by GitHub Actions.',
+                      text='The runner has lost communication with the server.',
+                      annotations=[dict(message='The job was canceled by GitHub Actions.')])
+        for conclusion in ('failure', 'timed_out', 'action_required', 'cancelled'):
+            for step_conclusion in ('success', 'skipped', 'cancelled'):
+                with self.subTest(conclusion=conclusion, step_conclusion=step_conclusion):
+                    check = self.ci_check(conclusion=conclusion, output=output)
+                    check['name'] = 'The job was canceled by GitHub Actions.'
+                    steps = [self.ci_step(1, 'The runner has lost communication with the server.', step_conclusion)]
+                    ci, _ = self.ci_snapshot([check], [self.ci_job(check, steps)])
+                    self.assertIn('; unknown; evidence: step evidence does not establish a cause', ci)
+                    self.assertNotIn('; CI-caused; evidence:', ci)
+                    if conclusion == 'cancelled':
+                        self.assertIn('cancelled=1; failing=0;', ci)
+                        self.assertIn('Cancelled (excluded from failing)', ci)
+                    else:
+                        self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=0, unknown=1', ci)
 
     def test_ci_omitted_first_step_is_unknown(self):
         check = self.ci_check()
@@ -571,7 +607,8 @@ _bureau_post_comment() { post_comment "$@"; }
         ci, _ = self.ci_snapshot([cancelled], [self.ci_job(cancelled, [self.ci_step(1, 'Set up job'), self.ci_step(2, 'Run tests', 'cancelled')])])
         self.assertIn('cancelled=1; failing=0; failure causes: CI-caused=0, code-caused=0, unknown=0', ci)
         self.assertIn('Cancelled (excluded from failing)', ci)
-        self.assertIn('; CI-caused; evidence: platform reported job cancellation', ci)
+        self.assertIn('; unknown; evidence: step evidence does not establish a cause', ci)
+        self.assertNotIn('; CI-caused; evidence:', ci)
 
     def test_ci_budget_exhaustion_preserves_counts_and_falls_back_to_unknown(self):
         checks = [self.ci_check(), self.ci_check(102)]
