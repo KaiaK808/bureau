@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import stat
 import unittest
 from unittest.mock import patch
 
@@ -73,6 +74,19 @@ class RestartRecoveryTests(unittest.TestCase):
             self.dead = child.pid
         with self.assertRaises(ProcessLookupError):
             os.kill(self.dead, 0)
+        # Fail closed at the real shared subprocess boundary. No provider or
+        # shell can run, including through an unexpectedly imported module.
+        original = subprocess.Popen
+        def local_only(command, *args, **kwargs):
+            self.assertIsInstance(command, (list, tuple))
+            self.assertEqual(command[0], 'git', 'unexpected subprocess: ' + str(command))
+            return original(command, *args, **kwargs)
+        launcher = patch.object(subprocess, 'Popen', side_effect=local_only)
+        launcher.start()
+        self.addCleanup(launcher.stop)
+        dispatch_spec = importlib.util.spec_from_file_location('recovery_dispatch', SCRIPT.with_name('bureau-dispatch.py'))
+        self.dispatch = importlib.util.module_from_spec(dispatch_spec)
+        dispatch_spec.loader.exec_module(self.dispatch)
         self.trace = patch.object(r, 'shell', side_effect=self.shell)
         self.trace.start()
         self.addCleanup(self.trace.stop)
@@ -99,129 +113,137 @@ class RestartRecoveryTests(unittest.TestCase):
             except r.AdmissionStop as exc: code = exc.code
         return code, output.getvalue()
 
-    def stale_hold(self, **updates):
-        self.store.claim(self.issue, self.workspace, self.run, 'background', self.dead)
+    def stale_hold(self, pid=None):
+        self.store.claim(self.issue, self.workspace, self.run, 'background', self.dead if pid is None else pid)
         r.save(self.store.process_path(self.run), dict(groups=[self.dead], interrupted=False))
         path = self.store.root / 'process-holds' / 'stale.json'
+        # A killed adopted runner has no stopped/join receipt at the baseline.
         r.save(path, dict(kind='outside_gate', run_id=self.run, issue=self.issue,
-                          workspace=str(self.workspace), owner_pid=self.dead, groups=[self.dead], **updates))
+                          workspace=str(self.workspace), adopted=True))
         return path
 
-    def test_next_start_reports_all_leftovers_and_preserves_live_other_ticket(self):
-        stale = self.stale_hold()
-        # Hold a different ticket's file lock throughout recovery.
+    def snapshot(self):
+        tree = {}
+        for path in sorted(self.root.rglob('*')):
+            info = path.lstat()
+            tree[str(path.relative_to(self.root))] = (stat.S_IMODE(info.st_mode), info.st_mtime_ns,
+                ('link', os.readlink(path)) if path.is_symlink() else
+                ('dir',) if path.is_dir() else ('file', path.read_bytes()))
+        refs = {str(repo): self.git('show-ref', '--head', repo=repo)
+                for repo in (self.repo, self.origin, self.workspace)}
+        return tree, refs
+
+    def assert_inventory(self, report, hold):
+        for text in ('Save partial work first', 'Process hold', str(hold), 'rm --',
+                     'Run lease', str(self.store.leases), ' release ' + self.run,
+                     'Local commits retained', self.merge, ' branch ', ' push origin ',
+                     'Unregistered worktree', str(self.workspace), 'worktree move',
+                     'checkout --detach', 'stash push --include-untracked'):
+            self.assertIn(text, report)
+        positions = [report.index(text) for text in ('Process hold', 'Run lease', 'Local commits retained', 'Unregistered worktree')]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_combined_leftovers_are_reported_without_any_disk_change(self):
+        hold = self.stale_hold()
+        before = self.snapshot()
+        for _ in range(2):
+            code, report = self.start()
+            self.assertEqual(code, 25, report)
+            self.assert_inventory(report, hold)
+            self.assertEqual(report.count('Bureau restart recovery:'), 1)
+            self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.calls, [])
+
+    def test_live_owner_control_and_dead_owner_report(self):
+        hold = self.stale_hold(pid=os.getpid())
+        before = (self.store.leases.read_bytes(), hold.read_bytes(),
+                  self.git('rev-parse', 'HEAD', repo=self.workspace), (self.workspace / 'partial').read_bytes())
+        code, report = self.start()
+        self.assertEqual(code, 21, report)
+        self.assertNotIn('restart recovery', report)
+        self.assertNotIn('Local commits retained', report)
+        self.assertEqual((self.store.leases.read_bytes(), hold.read_bytes(),
+                          self.git('rev-parse', 'HEAD', repo=self.workspace),
+                          (self.workspace / 'partial').read_bytes()), before)
+        self.assertEqual(self.calls, [])
+        # The same control becomes reportable only after its owner is absent.
+        leases = r.read(self.store.leases)
+        for value in leases.values(): value['pid'] = self.dead
+        r.save(self.store.leases, leases)
+        before = self.snapshot()
+        code, report = self.start()
+        self.assertEqual(code, 25, report)
+        self.assert_inventory(report, hold)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_malformed_hold_is_listed_with_all_other_leftovers(self):
+        hold = self.stale_hold()
+        for malformed in ('{', '[]', '{"run_id":null}', '{"issue":[],"run_id":"' + self.run + '"}'):
+            with self.subTest(malformed=malformed):
+                hold.write_text(malformed)
+                before = self.snapshot()
+                code, report = self.start()
+                self.assertEqual(code, 25, report)
+                self.assert_inventory(report, hold)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_dispatch_dry_run_cli_and_environment_write_nothing(self):
+        hold = self.stale_hold()
+        for cli, environment in ((True, '0'), (False, '1')):
+            with self.subTest(cli=cli, environment=environment), patch.dict(os.environ, BUREAU_DRY_RUN=environment):
+                args = argparse.Namespace(dry_run=cli, poll_seconds=1, max_concurrent=1)
+                dispatcher = self.dispatch.Dispatcher(self.repo, args, -1)
+                before = self.snapshot()
+                output = io.StringIO()
+                handlers = {sig: self.dispatch.signal.getsignal(sig) for sig in
+                            (self.dispatch.signal.SIGTERM, self.dispatch.signal.SIGINT, self.dispatch.signal.SIGHUP)}
+                try:
+                    with redirect_stderr(output), self.assertRaises(self.dispatch.Stop) as caught:
+                        dispatcher.run()
+                finally:
+                    for sig, handler in handlers.items(): self.dispatch.signal.signal(sig, handler)
+                self.assertEqual(caught.exception.code, 25)
+                self.assert_inventory(output.getvalue(), hold)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_dispatch_cancellation_during_report_keeps_130(self):
+        hold = self.stale_hold()
+        helpers = self.dispatch.Helpers(self.repo, self.store.root)
+        before = self.snapshot()
+        reports = []
+        def cancel(message):
+            reports.append(message)
+            helpers.stop()
+        with patch.object(self.dispatch.r, 'note', side_effect=cancel):
+            with self.assertRaises(self.dispatch.Stop) as caught:
+                helpers.call('exit 99')
+        self.assertEqual(caught.exception.code, 130)
+        self.assertTrue(helpers.stopping)
+        self.assert_inventory('\n'.join(reports), hold)
+        self.assertIsNone(helpers.child)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_other_ticket_live_hold_and_dirty_registered_worker_stay_owned(self):
+        hold = self.stale_hold()
+        marker = self.store.root / 'workers' / hashlib.sha256(str(self.workspace).encode()).hexdigest()
+        marker.parent.mkdir(parents=True)
+        marker.write_text(self.git('rev-parse', '--absolute-git-dir', repo=self.workspace))
         live = r.pg.ProcessHold(self.store.root, 'outside_gate', self.root / 'other',
                                 run_id=self.other_run, issue=self.other_issue)
         self.addCleanup(live.close)
         self.store.claim(self.other_issue, self.root / 'other', self.other_run, 'background', os.getpid())
-        live_bytes = live.path.read_bytes()
-        prior = r.read(self.store.leases)
-        marker = self.store.root / 'workers' / hashlib.sha256(str(self.workspace).encode()).hexdigest()
-        self.assertFalse(marker.exists())
+        before = self.snapshot()
         code, report = self.start()
         self.assertEqual(code, 25, report)
-        self.assertIn('Local commits retained', report)
-        self.assertIn(self.merge, report)
-        self.assertIn('Unregistered worktree retained in place: ' + str(self.workspace), report)
-        self.assertIn('Uncommitted files retained', report)
-        self.assertIn('stash push --include-untracked', report)
-        self.assertIn('worktree move', report)
-        self.assertNotIn('stage-ran', report)
-        self.assertFalse(stale.exists())
-        leases = r.read(self.store.leases)
-        self.assertFalse(any(v['run_id'] == self.run for v in leases.values()))
-        self.assertEqual(leases['issue:' + self.other_issue], prior['issue:' + self.other_issue])
-        self.assertEqual(live.path.read_bytes(), live_bytes)
-        self.assertEqual((self.workspace / 'partial').read_text(), 'unfinished work\n')
-        self.assertEqual(self.git('rev-parse', 'HEAD', repo=self.workspace), self.merge)
-        self.assertEqual(self.git('rev-parse', 'origin/feature'), self.pushed)
-        self.assertEqual(len(self.git('rev-list', '--parents', '-1', self.merge).split()), 3)
-        self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][-1], '25')
-        # A journal retains the same single report after the hold/lease are gone.
-        code, again = self.start()
-        self.assertEqual(code, 25, again)
-        self.assertIn(self.merge, again)
-        self.assertEqual(len(self.calls), 1)
-
-    def test_live_owner_is_recorded_and_nothing_is_released(self):
-        hold = r.pg.ProcessHold(self.store.root, 'outside_gate', self.workspace,
-                                run_id=self.run, issue=self.issue)
-        # Unlocking is deliberately insufficient proof of death.
-        hold.close()
-        record = r.read(hold.path)
-        self.assertEqual(record.get('owner_pid'), os.getpid())
-        self.assertIsNone(record['groups'])
-        self.store.claim(self.issue, self.workspace, self.run, 'background', os.getpid())
-        before = self.store.leases.read_bytes(), hold.path.read_bytes()
-        code, report = self.start()
-        self.assertEqual(code, 21, report)
-        self.assertEqual((self.store.leases.read_bytes(), hold.path.read_bytes()), before)
-        self.assertEqual(self.calls, [])
-        self.assertFalse((self.store.root / 'recovery-holds').exists())
-        self.assertEqual((self.workspace / 'partial').read_text(), 'unfinished work\n')
-        self.assertEqual(self.git('rev-parse', 'HEAD', repo=self.workspace), self.merge)
-
-    def test_legacy_and_launch_gap_records_report_every_obstacle_without_release(self):
-        path = self.stale_hold()
-        for variant in ('legacy', 'launch-gap', 'live-group', 'live-owner', 'denied-owner', 'runtime-launch-gap', 'missing-runtime', 'corrupt-runtime'):
-            with self.subTest(variant=variant):
-                record = r.read(path)
-                record.update(owner_pid=self.dead, groups=[self.dead])
-                if variant == 'legacy': record.pop('owner_pid')
-                if variant == 'launch-gap': record['groups'] = None
-                if variant == 'live-group': record['groups'] = [os.getpgrp()]
-                if variant in ('live-owner', 'denied-owner'): record['owner_pid'] = os.getpid()
-                r.save(self.store.process_path(self.run), dict(groups=[self.dead], interrupted=False))
-                if variant == 'runtime-launch-gap':
-                    r.save(self.store.process_path(self.run), dict(groups=[], interrupted=True))
-                if variant == 'missing-runtime': self.store.process_path(self.run).unlink()
-                if variant == 'corrupt-runtime': self.store.process_path(self.run).write_text('{')
-                r.save(path, record)
-                before = path.read_bytes(), self.store.leases.read_bytes()
-                real_probe = os.kill
-                def probe(pid, signum):
-                    if variant == 'denied-owner' and pid == os.getpid():
-                        raise PermissionError('fixture probe denied')
-                    return real_probe(pid, signum)
-                with patch.object(r.pg, 'assert_groups_stopped', side_effect=(
-                        r.pg.TerminationUncertain('live group') if variant == 'live-group' else None)), \
-                        patch.object(r.pg.os, 'kill', side_effect=probe):
-                    code, report = self.start()
-                self.assertEqual(code, 25, report)
-                for text in ('Process hold', 'Run lease', self.merge, 'Uncommitted files', 'Unregistered worktree'):
-                    self.assertIn(text, report)
-                self.assertEqual((path.read_bytes(), self.store.leases.read_bytes()), before)
-                self.assertIn('rm --', report)
-
-    def test_fully_proven_clean_registered_restart_continues(self):
-        path = self.stale_hold()
-        (self.workspace / 'partial').unlink()
-        self.git('push', '-q', 'origin', 'feature', repo=self.workspace)
-        marker = self.store.root / 'workers' / hashlib.sha256(str(self.workspace).encode()).hexdigest()
-        marker.parent.mkdir(parents=True)
-        marker.write_text(self.git('rev-parse', '--absolute-git-dir', repo=self.workspace))
-        code, report = self.start(exit_code=18)
-        self.assertEqual(code, 18, report)
-        self.assertFalse(path.exists())
-        self.assertFalse(any(v['run_id'] == self.run for v in r.read(self.store.leases).values()))
-        self.assertEqual(self.git('rev-parse', 'HEAD', repo=self.workspace), self.merge)
-        self.assertEqual(list((self.store.root / 'recovery-holds').glob('*.json')), [])
-        self.assertEqual(self.calls, [])
-
-    def test_spawn_publishes_owner_and_group_receipt(self):
-        hold = r.pg.ProcessHold(self.store.root, 'outside_gate', self.workspace,
-                                run_id=self.run, issue=self.issue)
-        try:
-            with hold.spawn([sys.executable, '-B', '-c', 'pass', str(self.root)],
-                            start_new_session=True, env=self.env) as child:
-                child.wait(timeout=5)
-                record = r.read(hold.path)
-                self.assertEqual(record['groups'], [child.pid])
-                self.assertEqual(record['owner_pid'], os.getpid())
-        finally:
-            hold.close(stopped=True)
-        self.assertFalse(hold.path.exists())
+        for text in (str(hold), self.merge, 'Dirty worker retained in place'):
+            self.assertIn(text, report)
+        self.assertNotIn(str(live.path), report)
+        self.assertNotIn(self.other_issue, report)
+        self.assertEqual(self.snapshot(), before)
+        # Another ticket cannot acquire the dirty worker for a destructive reset.
+        with self.assertRaises(r.Conflict):
+            self.store.claim(self.other_issue, self.workspace, self.other_run, 'background', os.getpid())
+        self.assertEqual(self.snapshot(), before)
 
 
 if __name__ == '__main__':

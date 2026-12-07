@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="67355b689fafa8345749cc50585909c91ce69e2e425212a8d8e86f52155defb5">
+<meta name="bureau-source-sha256" content="59cff2b30cc5edbf45bc6e63d3e55804a17a19df4d5e83c6d60e111a4ebb4ec1">
 <title>troubleshooting · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -899,41 +899,43 @@ and outlives its terminal, as before v3.2; stop it with
 <code>kill -TERM &lt;pid&gt;</code> as above.</p>
 <h3 id="sigkill-left-a-process-hold-at-restart">SIGKILL left a process
 hold at restart</h3>
-<p>SIGKILL cannot run cleanup traps. The next named-ticket start, app
-prepare or dispatcher policy read checks unfinished process holds before
-claiming or resetting a workspace. Automatic release requires matching
-ticket/workspace leases whose owner PIDs return ESRCH, an unlocked hold
-whose recorded owner PID returns ESRCH, a complete child-group receipt,
-and confirmation through the existing process-group exit checks that
-every recorded writer stopped. A reused PID, denied probe, live writer,
-legacy hold without owner/group evidence or interrupted launch
-registration stays held. Recovery never signals a stored PID or
-group.</p>
-<p>When that proof succeeds, recovery clears the hold through the shared
-join path and releases ownership through the same checks as
-<code>bureau-runtime.py release</code>. A durable journal under
-<code>&lt;git common dir&gt;/bureau/recovery-holds/</code> precedes
-release. If work remains, one <code>human_hold</code> report with exit
-25 lists the process holds, lease, local commit SHAs, uncommitted files
-and unregistered workspace, including commands for the remaining
-operator steps. Inspect every listed item before executing those
-commands. The journal keeps that report reachable on the next start even
-after the original hold and lease were released. Clear the reported
-journal only after reconciling its paths and commits, then remove
-<code>needs-human</code> and restart the ticket.</p>
-<p>An unpublished merge from main is retained and reported with other
-local commits; recovery never resets or drops it. Bureau's
-<code>preserved/</code> directory stores records, and there is no
-established parking directory for worktrees. Recovery therefore reports
-an unregistered checkout in place without moving or deleting it. For a
-linked checkout the report includes an operator command to move the
-entire worktree to a named saved sibling, followed by branch detachment
-after saving commits. Partial files and commit history remain available
-for inspection. Live ownership conflicts retain exit 21; unrelated
-local-commit and worker-registration failures retain exits 30 and 21.
-Resync the complete scripts scope and restart drivers after comparing
-installed drift. Local fake-service fixtures qualify this behavior;
-cross-platform and live installation validation remain separate.</p>
+<p>SIGKILL cannot run cleanup traps. Before a named-ticket claim, app
+prepare or dispatcher policy read, Bureau inventories unfinished process
+holds, run leases, unpublished local commits (including merges from
+main) and unregistered worktree directories associated with the ticket.
+An absent lease owner permits this report; it does not prove that
+detached descendants stopped. Live or uncertain lease owners retain
+ordinary ownership-conflict handling. Malformed or unreadable holds
+cannot exclude a ticket and appear as uncertain records in the
+report.</p>
+<p>Recovery is report-and-guide only. It never signals a PID, releases a
+hold or lease, unregisters a worker, resets commits, or moves or deletes
+files. Existing holds, leases and preservation records remain the
+durable gate; each retry regenerates one consolidated
+<code>human_hold</code> report with exit 25. No new recovery journal or
+reporting subprocess is created. Dispatcher dry runs perform the same
+read-only inventory. Cancellation during dispatcher recovery retains
+exit 130.</p>
+<p>Save partial work first, including untracked and ignored files, and
+inspect and stop every writer manually. Follow the report in order:
+clear the listed process holds after verifying their writers stopped;
+run the quoted <code>bureau-runtime.py release</code> command, which
+retains its existing owner and process-group checks; save and publish
+the listed commit SHAs; then reconcile the worktree directory. For a
+linked checkout the report gives a move to an unused saved sibling and
+branch detachment after saving files and commits. Inspect commands
+before running them; if a destination or saved branch already exists,
+preserve it and choose a different unused name. No automated release or
+descendant-liveness guarantee is provided. Dirty registered workers
+retain their ownership and registration so another ticket cannot acquire
+and reset them.</p>
+<p>After reconciling all reported paths and commits, remove
+<code>needs-human</code> if present and restart the ticket. Existing
+local-commit or worker-registration failures outside this inventory
+retain exits 30 or 21. Resync the complete scripts scope and restart
+drivers after comparing installed drift. Local bare/clone fixtures cover
+report contents and unchanged trees and refs; full-suite, cross-platform
+and live installation validation remain separate.</p>
 <h3
 id="shepherdsh-bailed-mid-run--how-to-resume"><code>shepherd.sh</code>
 bailed mid-run — how to resume</h3>

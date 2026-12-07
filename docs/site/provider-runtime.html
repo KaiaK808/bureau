@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f9f41dc1b87a68547b451ae68dd69d319d757d92a569700b1a3dd476f672b6fd">
+<meta name="bureau-source-sha256" content="1d158a2b0fad7e52c24929964be7f5039ab4aed59f1bc8918a1d647c0773dca3">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -602,16 +602,18 @@ cleanup, and makes a restarted dispatcher refuse with exit 25 and
 detaching the branch or removing registration, while preserving its
 original exit. This remains durable when later writes fail. A failed
 initial hold write prevents launch. At restart, named-ticket execution,
-app prepare and dispatcher policy reads reconcile holds with matching
-leases whose owner PIDs are provably absent. New holds record their
-owner PID and child process group with a durable unknown state across
-launch; automatic release requires an unlocked hold, absent owner,
-complete run/hold group receipts and the existing stopped-group proof.
-Legacy holds, live or reused PIDs, denied probes and interrupted launch
-registration remain held. Remaining obstacles produce one durable
-exit-25 report with exact operator steps, including unpublished commit
-SHAs and dirty or unregistered worktree paths; recovery never resets
-commits or moves/deletes a worktree. See <a
+app prepare and dispatcher policy reads inventory ticket-bound holds,
+leases, unpublished commit SHAs and dirty or unregistered worktree
+paths. Recovery reports ordered operator commands with exit 25 and
+leaves all ownership, registration and work in place. Malformed holds
+are listed as uncertain. An absent owner cannot prove detached writers
+stopped, so this step performs no automatic release. Existing records
+keep the hold durable and retries regenerate the report without a
+recovery journal or reporting subprocess. Dispatcher dry runs write no
+recovery state, and cancellation retains 130. Save partial work and
+manually inspect and stop all writers before clearing holds, using the
+existing lease release command, saving commits and reconciling worktree
+paths in that order. See <a
 href="troubleshooting.html#sigkill-left-a-process-hold-at-restart">restart
 recovery</a>. Existing <code>dispatch-termination.json</code> holds
 still require explicit removal. Stored IDs are never signalled during

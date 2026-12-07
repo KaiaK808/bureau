@@ -355,7 +355,7 @@ class Transaction:
         outcome = None
         self.child = None
         try:
-            self.child = hold.spawn(command, cwd=self.repo, env=env, stdin=subprocess.DEVNULL,
+            self.child = subprocess.Popen(command, cwd=self.repo, env=env, stdin=subprocess.DEVNULL,
                                           stdout=subprocess.PIPE if trusted else None, start_new_session=True)
             if owned: owned.attach(self.child.pid)
             timeout = provider.configuration('conflict_resolver', self.config, os.environ)['timeout'] + 30 if provider_call else 1800
