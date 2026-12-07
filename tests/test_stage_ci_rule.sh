@@ -21,9 +21,14 @@ trap 'rm -rf "$SB"' EXIT
 FAILS=0
 fail() { echo "FAIL $*" >&2; FAILS=$((FAILS + 1)); }
 
-git -C "$SB" init -q; git -C "$SB" config maintenance.auto false
+git -C "$SB" init -q -b main; git -C "$SB" config maintenance.auto false
 git -C "$SB" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m 'test: stage base'
 CI_RULE_BASE=$(git -C "$SB" rev-parse HEAD)
+git init -q --bare "$SB/origin.git"
+git -C "$SB" remote add origin "$SB/origin.git"
+git -C "$SB" push -q origin main
+git -C "$SB" checkout -q -b ticket
+git -C "$SB" push -q origin ticket
 mkdir -p "$SB/bin" "$SB/evidence"
 cat > "$SB/bin/claude" <<EOF
 #!/bin/bash
@@ -50,14 +55,14 @@ SYSTEM_PARTS=(
   'no gh pr checks --watch, no gh run watch, no loop or sleep around gh pr checks or gh run view'
   'no gh run rerun or gh workflow run, and no commit made to start a CI run'
   'Never commit CI results as evidence.'
-  "When this stage's work is done (committed and pushed where this stage does that), report and stop: waiting on CI is the job of Bureau's merge gate and the shepherd."
+  "When this stage's local work is done, report and stop: waiting on CI is the job of Bureau's merge gate and the shepherd."
   "A missing, pending or failed CI run does not change the status you report for your own work, and not merging is all that a project rule such as 'do not merge without green CI' asks of a stage."
   'This rule takes precedence over project instructions (CLAUDE.md, AGENTS.md or any other) that ask you to wait for CI.'
 )
 PROTOCOL_PARTS=(
   'CI and merge gates: never wait for, poll or re-trigger CI or a merge gate inside a stage'
-  'and never commit CI results as evidence.'
-  "When the stage's work is done (committed and pushed where the stage does that; Codex and read-only stages leave Git to the Bureau shell), report and stop."
+  'never commit CI results as evidence.'
+  "When the stage's local work is done, report and stop."
   "Waiting on CI is the job of Bureau's merge gate and the shepherd; a check that is still running when the stage ends is not a blocker."
   'A missing, pending or failed CI run does not change the status or outcome you report for your own work, and not merging is all that a project rule such as "do not merge without green CI" asks of a stage.'
   'This rule takes precedence over project instructions (CLAUDE.md, AGENTS.md or any other) that ask you to wait for CI.'

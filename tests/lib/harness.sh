@@ -119,6 +119,8 @@ PY
     -e '/^spec_admission_gate() {/,/^}/p' \
     -e '/^# ── Spec directory of a branch/,/^# ── End of spec directory of a branch/p' \
     "$REPO_ROOT/templates/scripts/bureau-config.sh" > "$SCRIPTS_DIR/real-helpers.sh" || return
+  sed -n '/^# Publication state outlives/,/^# Execute a creative pass/{ /^# Execute a creative pass/d; p; }' \
+    "$REPO_ROOT/templates/scripts/bureau-config.sh" >> "$SCRIPTS_DIR/real-helpers.sh" || return
   # Keep the real hold publisher; the lightweight stage stub supplies its key
   # without inventing an evidence attempt that the real provider never began.
   sed -n '/^post_implementation_hold() {/,/^}/p' "$REPO_ROOT/templates/scripts/bureau-config.sh" \

@@ -269,7 +269,9 @@ class WithdrawalFixture(unittest.TestCase):
     def control(self,**kw): (self.root/'control').write_text(json.dumps(kw))
     def state(self,key): (self.root/'state').write_text(STATES.get(key,key))
     def events(self): return [json.loads(l) for l in (self.root/'events').read_text().splitlines()]
-    def run_cmd(self,*cmd,timeout=45):
+    # The limit only catches a hung stage. Single worker stage calls took up to 41 s on an
+    # idle local macOS host, so 45 s failed on slower hosted macOS runners.
+    def run_cmd(self,*cmd,timeout=120):
         result=subprocess.run(cmd,cwd=self.repo,env=self.env,capture_output=True,text=True,timeout=timeout)
         self.result=result
         return result

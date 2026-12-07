@@ -36,7 +36,7 @@ while True:
     if found <= callers:
         break
     callers |= found
-assert functions['run_stage_for'][2] == {'stage', 'temp', 'rc', 'system', 'system_file', 'prompt_file', 'schema', 'gate_context', 'args', 'boundaries'}
+assert functions['run_stage_for'][2] == {'stage', 'temp', 'rc', 'system', 'system_file', 'prompt_file', 'schema', 'gate_context', 'args', 'boundaries', 'boundary_rc', 'boundary_held'}
 failures, count = [], 0
 with tempfile.TemporaryDirectory(prefix='bureau-test.shadowed-callers.') as directory:
     temp = Path(directory)
@@ -77,6 +77,9 @@ with tempfile.TemporaryDirectory(prefix='bureau-test.shadowed-callers.') as dire
     # provider invocation; the fake provider only reads its environment.
     config = (scripts / 'bureau-config.sh').read_text()
     stage = re.search(r'^run_stage_for\(\) \{\n.*?^\}', config, re.M | re.S).group()
+    # This test isolates the environment boundary, with no repository or Git transport.
+    # Real snapshot/ref parsing is exercised by the boundary and injection contracts.
+    stage += '\nbureau_agent_boundary_begin() { :; }\nbureau_agent_boundary_end() { :; }\n'
     provider = temp / 'bureau-provider.py'
     provider.write_text('import os, sys\nsys.stdout.write("\\n".join(k+"="+v for k,v in os.environ.items()))\n')
     for name in sorted(functions['run_stage_for'][2]):

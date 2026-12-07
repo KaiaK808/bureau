@@ -224,6 +224,7 @@ pr1_pass "1 the shell helper and bureau-provider.py give the same environment (d
 mkdir -p "$TMPD/keep"
 sed '/for _bue_name in \$_BUREAU_UNTRUSTED_PATHS/d' "$ENV_SH" > "$TMPD/keep/bureau-env.sh"
 sed 's/ and name not in UNTRUSTED_PATHS$//' "$PROVIDER" > "$TMPD/keep/bureau-provider.py"
+cp "$(dirname "$PROVIDER")/bureau-boundary.py" "$TMPD/keep/"
 cp "$(dirname "$PROVIDER")/bureau-evidence.py" "$TMPD/keep/"
 cp "$(dirname "$PROVIDER")/bureau-gates.py" "$TMPD/keep/"
 cp "$(dirname "$PROVIDER")/bureau-activity.py" "$TMPD/keep/"

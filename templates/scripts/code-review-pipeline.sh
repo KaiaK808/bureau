@@ -344,6 +344,7 @@ REVIEW_DIFF="$REVIEW_BASE...$REVIEW_HEAD"
 free_branch_from_other_worktrees "$BRANCH" "$(pwd)"
 git checkout -B "$BRANCH" "$REVIEW_HEAD"
 export BUREAU_PROVIDER_CONFIG_BASE="$REVIEW_BASE"
+export BUREAU_BOUNDARY_BASE_REF="$PR_BASE_REF"
 
 # Review may merge its target locally for the build check. The durable boundary
 # tracks the two fetched remote inputs, not that unpublished local merge SHA.
@@ -354,7 +355,7 @@ merge_origin_main_or_abort "$ISSUE" "Code Review" "$REVIEW_BASE" || MERGE_RC=$?
 # before diff context, reuse and specialists; an old approval cannot cover it.
 if [ -n "${BUREAU_CONFLICT_REPAIRED_HEAD:-}" ]; then
   bureau_ticket_checkpoint "$ISSUE" strict
-  git push origin "HEAD:refs/heads/$BRANCH" || exit 18
+  bureau_publish_stage HEAD || exit $?
   bureau_ticket_checkpoint "$ISSUE" strict
   REVIEW_HEAD="$BUREAU_CONFLICT_REPAIRED_HEAD"
   REVIEW_DIFF="$REVIEW_BASE...$REVIEW_HEAD"
@@ -485,7 +486,8 @@ if [ "$_secrets_rc" = 0 ] && jq -se --arg base "$REVIEW_BASE" --arg head "$REVIE
   and .findings_count == ((.findings | length) + .findings_omitted)
   and ((.status == "measured" and .reason == null and .blocking == (.findings_count > 0))
     or (.status == "not_measured" and .blocking == true and .findings_count == 0
-      and .reason == "secret scan inputs or result unavailable")))
+      and (.reason == "secret scan inputs or result unavailable"
+        or .reason == "changed files exceed the secret scan limit"))))
   ' "$REVIEW_TMP/secrets.json" >/dev/null 2>&1; then
   _secrets_flag=$(jq -r 'if .blocking then 1 else 0 end' "$REVIEW_TMP/secrets.json") || _secrets_flag=""
 fi

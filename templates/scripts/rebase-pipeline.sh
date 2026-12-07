@@ -153,6 +153,8 @@ fi
 
 echo "  Rebasing $BRANCH onto pinned origin/main..."
 bureau_ticket_checkpoint "$ISSUE" strict
+export BUREAU_BOUNDARY_OPERATION_BASE_REF=main
+bureau_publication_prepare || exit $?
 REBASE_RC=0
 REBASE_RESULT=$(mktemp) || REBASE_RESULT=""
 REBASE_RESULT_ARGS=()
@@ -165,7 +167,7 @@ rm -f "$REBASE_RESULT"
 bureau_ticket_checkpoint "$ISSUE" strict
 case "$REBASE_RC" in
   0) ;;
-  10|16|21|25|26|27|124|130) exit "$REBASE_RC" ;;
+  10|16|18|20|21|24|25|26|27|124|130) exit "$REBASE_RC" ;;
   *)
     # Advisory publication cannot bypass the hold or replace exit 17. Consume
     # any withdrawal latched inside either best-effort subshell in this parent.
@@ -178,11 +180,13 @@ esac
 
 echo "  Rebase succeeded — force-pushing with the fetched lease."
 bureau_ticket_checkpoint "$ISSUE" strict
-if git push "--force-with-lease=refs/heads/$BRANCH:$REBASE_REMOTE" origin "HEAD:refs/heads/$BRANCH"; then
+if bureau_publish_stage HEAD "$REBASE_REMOTE"; then
   bureau_ticket_checkpoint "$ISSUE" strict
   post_comment "$ISSUE" "🔄 Rebased \`$BRANCH\` onto \`main\` and pushed with the pinned lease. Routing back to Build Review for a fresh review."
   move_issue "$ISSUE" "$BUREAU_STATE_BUILD_REVIEW"
 else
+  PUBLISH_RC=$?
+  case "$PUBLISH_RC" in 17|18|20|24|25|124|130) exit "$PUBLISH_RC" ;; esac
   post_comment "$ISSUE" "❌ Rebase succeeded locally but the pinned force-with-lease was rejected. Needs human."
   mark_needs_human "$ISSUE" rebase 19 || true
   exit 19

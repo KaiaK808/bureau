@@ -16,7 +16,13 @@ SB=$(mktemp -d -t bureau-test.argv.XXXXXXXX)
 trap 'rm -rf "$SB"' EXIT
 fail() { echo "FAIL $*" >&2; exit 1; }
 
-git -C "$SB" init -q; git -C "$SB" config maintenance.auto false
+git -C "$SB" init -q -b main; git -C "$SB" config maintenance.auto false
+git -C "$SB" -c user.name=Fixture -c user.email=fixture@example.com commit -q --allow-empty -m "test: stage base"
+git init -q --bare "$SB/origin.git"
+git -C "$SB" remote add origin "$SB/origin.git"
+git -C "$SB" push -q origin main
+git -C "$SB" checkout -q -b ticket
+git -C "$SB" push -q origin ticket
 cat > "$SB/.bureau.json" <<'EOF'
 {
   "linear": {

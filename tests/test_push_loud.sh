@@ -4,7 +4,7 @@
 # hand-off; a detached HEAD still pushes to the branch.
 #
 # 1. The REAL implement stage (harness) against an origin whose pre-receive hook rejects every
-#    push: each push reports itself on stderr with git's own words, the loop still reaches its
+#    push: each push reports itself on stderr with bounded publisher diagnostics, the loop still reaches its
 #    end, and the failed end-of-run push ends the stage with 18 and hands nothing on
 #    (tests/test_post_implement_command.sh case 11 covers "only the iteration push failed").
 # 2. push_branch_loud cut from the real script, in a repo with a detached HEAD: it pushes to
@@ -23,9 +23,9 @@ assert_eq 18 "$LAST_RC" "a failed end-of-run push ends the stage with 18"
 assert_match 'terminal status=COMPLETE' "$LAST_STDOUT" "a failed iteration push did not end the loop"
 assert_match "PUSH FAILED \\(iter 1\\): branch 'test-branch' is NOT on origin — git exit [1-9]" "$LAST_STDERR" "iteration push reported"
 assert_match "PUSH FAILED \\(end of run\\)" "$LAST_STDERR" "end-of-run push retried and reported"
-assert_match 'git: .*rejected by the test hook' "$LAST_STDERR" "git's own output is shown"
+assert_match 'git: .*Pinned remote operation failed' "$LAST_STDERR" "credential-safe publisher failure is shown"
 grep -q '^move_issue' "$SANDBOX/calls.log" 2>/dev/null && fail "the ticket was handed on although origin has nothing"
-echo "PASS a rejected push is reported per attempt with branch, exit code and git's words; the loop goes on, the hand-off does not"
+echo "PASS a rejected push is reported per attempt with branch, exit code and bounded publisher diagnostics; the loop goes on, the hand-off does not"
 teardown
 
 # --- detached HEAD --------------------------------------------------------------------------
@@ -37,9 +37,11 @@ git init -q --bare "$D/origin.git"; git -C "$D/origin.git" config maintenance.au
 git init -q -b main "$D/repo"; git -C "$D/repo" config maintenance.auto false
 git -C "$D/repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 git -C "$D/repo" remote add origin "$D/origin.git"
+git -C "$D/repo" push -q origin main
+printf '{}\n' > "$D/repo/.bureau.json"
 git -C "$D/repo" checkout -q --detach
 git -C "$D/repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "work on a detached HEAD"
-(cd "$D/repo" && BRANCH=feat/x /bin/bash -c "set -euo pipefail; $FN
+(cd "$D/repo" && BRANCH=feat/x BUREAU_CONFIG="$D/repo/.bureau.json" /bin/bash -c "set -euo pipefail; source \"$REPO_ROOT/templates/scripts/bureau-config.sh\"; $FN
 push_branch_loud 'detached'") >/dev/null 2>&1
 git -C "$D/origin.git" rev-parse --verify --quiet refs/heads/feat/x >/dev/null \
   || fail "push_branch_loud did not push a detached HEAD to its branch"

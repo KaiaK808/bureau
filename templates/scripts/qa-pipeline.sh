@@ -37,6 +37,7 @@ qa_pin_base() {
   git fetch --no-tags origin "+refs/heads/$QA_BASE_REF:refs/remotes/origin/$QA_BASE_REF" || return 18
   QA_BASE=$(git rev-parse --verify "refs/remotes/origin/$QA_BASE_REF^{commit}") || return 18
   export BUREAU_PROVIDER_CONFIG_BASE="$QA_BASE"
+  export BUREAU_BOUNDARY_BASE_REF="$QA_BASE_REF"
 }
 
 qa_trivy_final() {
@@ -54,7 +55,7 @@ qa_trivy_final() {
       echo "  [DRY_RUN] would: git push origin HEAD ($BRANCH)"
     else
       bureau_ticket_checkpoint "$ISSUE"
-      git push origin HEAD || exit 18
+      bureau_publish_stage HEAD || exit $?
     fi
   fi
   qa_pin_base || exit $?
@@ -393,7 +394,7 @@ if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
   echo "  [DRY_RUN] would: git push origin HEAD ($BRANCH)"
 else
   bureau_ticket_checkpoint "$ISSUE"
-  git push origin HEAD || exit 18
+  bureau_publish_stage HEAD || exit $?
 fi
 
 echo ""

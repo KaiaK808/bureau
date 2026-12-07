@@ -506,12 +506,20 @@ Also ``code containing `@../outside.md` ``.
     def test_worktree_hash_unchanged_for_review_qa_and_done_checkpoint(self):
         output = tempfile.TemporaryDirectory(prefix='bureau-review-call-'); self.addCleanup(output.cleanup)
         out = Path(output.name).resolve()
+        origin = out / 'origin.git'
+        subprocess.run(['git','init','-q','--bare',str(origin)],check=True)
+        self.git('remote','add','origin',str(origin))
+        self.git('update-ref','refs/heads/main',self.base)
+        self.git('checkout','-q','-b','ticket')
+        self.git('push','-q','origin','main')
+        self.git('push','-q','origin','ticket')
         self.write('CLAUDE.md','BASE_CLAUDE\n'); base = self.commit('CLAUDE.md')
         self.write('CLAUDE.md','HEAD_CLAUDE\n'); self.commit('CLAUDE.md')
         self.write('.gitignore','src/CLAUDE.local.md\nignored/\n')
         self.write('src/CLAUDE.local.md','IGNORED_HEAD\n'); self.write('ignored/keep','Ignored data\n')
         self.write('untracked.txt','Untracked data\n')
         (self.repo/'linked').symlink_to('untracked.txt')
+        self.git('push','-q','origin','ticket')
         # A real provider call and the production post-provider Done latch,
         # with logs/control files external to the checkout being hashed.
         cli = self.f.bin/'claude'

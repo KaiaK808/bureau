@@ -368,7 +368,10 @@ class MergeTests(unittest.TestCase):
     def test_shadow_silence_does_not_create_a_human_hold(self):
         runner = re.search(r'^run_stage_for\(\) \{\n.*?^\}', (SCRIPTS / 'bureau-config.sh').read_text(), re.M | re.S).group(0)
         hold = self.root / 'hold'
-        script = '''bureau_ticket_checkpoint() { :; }
+        script = '''# Isolate silence routing; remote parsing has its own boundary contracts.
+bureau_agent_boundary_begin() { :; }
+bureau_agent_boundary_end() { :; }
+bureau_ticket_checkpoint() { :; }
 bureau_without_secrets() { return 25; }
 bureau_silence_hold() { : > "$HOLD_FILE"; }
 ''' + runner + '\nrun_stage_for code_review claim\n'

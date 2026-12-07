@@ -80,21 +80,22 @@ class ConflictFailureInsightsTests(unittest.TestCase):
             before = self.provider_pids.read_text()
             self.release_hold()
         result, row = self.run_hook(hook, 2)
-        expected_exit = 25 if mode == 'silence' else 17
+        expected_exit = 124 if mode == 'wall-clock' else 25 if mode == 'silence' else 17
         self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
         self.assertEqual(self.fixture.git('ls-remote', 'origin', 'refs/heads/001-task').split()[0], self.fixture.old_head)
         self.assertEqual(self.fixture.git('-C', str(self.fixture.worker), 'rev-parse', 'HEAD'), self.fixture.old_head)
         self.assertEqual(self.fixture.git('-C', str(self.fixture.worker), 'status', '--porcelain'), '')
         self.assertEqual(self.fixture.git('-C', str(self.fixture.worker), 'ls-files', '-u'), '')
         labels = json.loads(self.fixture.f.linear.read_text())['T-1']['labels']['nodes']
-        self.assertIn('needs-human', [label['name'] for label in labels])
+        self.assertEqual('needs-human' in [label['name'] for label in labels], mode != 'wall-clock')
         if mode == 'exhausted': self.assertEqual(self.provider_pids.read_text(), before)
         self.assertEqual(row['cause_class'], cause)
         if cause == 'timeout': self.assertEqual(row['timeout_kind'], mode)
 
     def successful_repair_case(self, hook):
         # First prove the failure signal is live; then allow another repair in
-        # a fresh stage and require its later failure to keep its own cause.
+        # a fresh stage. Remote mutation during repair must become a human hold;
+        # a later external-check failure must keep its own cause.
         self.config['agents']['conflict_resolver']['max_attempts'] = 2
         self.fixture.env['RESOLVER_FAILURE'] = 'unresolved'
         first, failed = self.run_hook(hook)
@@ -105,7 +106,7 @@ class ConflictFailureInsightsTests(unittest.TestCase):
             later = self.fixture.git('commit-tree', self.fixture.old_head + '^{tree}', '-p', self.fixture.old_head, '-m', 'Concurrent remote human')
             self.fixture.git('push', '-q', 'origin', later + ':refs/heads/remote-writer')
             self.fixture.env['CONFLICT_REMOTE_ADVANCE'] = later
-            expected = (19, 'other')
+            expected = (25, 'human_hold')
         else:
             checked = shlex.quote(str(self.root / 'external-check-passed'))
             self.config['repo']['test_command'] = 'if [ -f ' + checked + ' ]; then exit 1; fi; touch ' + checked
@@ -113,7 +114,11 @@ class ConflictFailureInsightsTests(unittest.TestCase):
         result, later_row = self.run_hook(hook, 2)
         self.assertEqual(result.returncode, expected[0], result.stdout + result.stderr)
         if hook == 'rebase':
-            self.assertIn('Rebase succeeded', result.stdout)
+            self.assertIn('Agent Git publication boundary held', result.stderr)
+            self.assertNotIn('Rebase succeeded', result.stdout)
+            self.assertEqual(self.fixture.git('-C', str(self.fixture.worker), 'rev-parse', 'HEAD'), self.fixture.old_head)
+            self.assertEqual(self.fixture.git('-C', str(self.fixture.worker), 'status', '--porcelain'), '')
+            self.assertEqual(self.fixture.git('-C', str(self.fixture.worker), 'ls-files', '-u'), '')
             self.assertEqual(self.fixture.git('ls-remote', 'origin', 'refs/heads/001-task').split()[0], later)
         else:
             self.assertEqual(json.loads(self.fixture.f.linear.read_text())['T-1']['state']['id'], 'build')

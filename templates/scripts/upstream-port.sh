@@ -215,7 +215,10 @@ Begin."
   fi
 
   log_step "invoking configured upstream_port runner (5min cap)"
-  if ! BUREAU_STAGE_TIMEOUT=300 run_stage_for upstream_port "$prompt" >/dev/null; then
+  local provider_rc=0
+  BUREAU_STAGE_TIMEOUT=300 run_stage_for upstream_port "$prompt" >/dev/null || provider_rc=$?
+  case "$provider_rc" in 18|20|24|25|124|130) exit "$provider_rc" ;; esac
+  if [ "$provider_rc" != 0 ]; then
     echo "==> claude invocation failed or timed out — reverting" >&2
     git reset --hard HEAD >/dev/null 2>&1 || true
     on_failure "$EXIT_CONFLICT" "llm invocation failed"
@@ -743,7 +746,9 @@ ${UPSTREAM_TITLE}
 First ~80 lines of the diff:
 ${DIFF_HEAD}"
   # Summary is optional and tool-free in Claude, read-only in Codex.
-  CLAUDE_OUT="$(BUREAU_STAGE_TIMEOUT=30 run_stage_for upstream_summary "$CLAUDE_PROMPT" 2>/dev/null || true)"
+  SUMMARY_RC=0
+  CLAUDE_OUT="$(BUREAU_STAGE_TIMEOUT=30 run_stage_for upstream_summary "$CLAUDE_PROMPT" 2>/dev/null)" || SUMMARY_RC=$?
+  case "$SUMMARY_RC" in 18|20|24|25|124|130) exit "$SUMMARY_RC" ;; esac
   if [ -n "$CLAUDE_OUT" ]; then
     PR_BODY="$(bureau_comment_projection "$CLAUDE_OUT")
 
@@ -759,10 +764,13 @@ fi
 # Step 14 — push branch.
 # --------------------------------------------------------------------------
 log_step "git push -u origin ${BRANCH}"
-if ! git push -u origin "$BRANCH" >/dev/null 2>&1; then
-  git push -u origin "$BRANCH" >&2 || true
-  on_failure "$EXIT_GH_FAILED" "git push"
-fi
+PUBLISH_RC=0
+bureau_publish_stage HEAD || PUBLISH_RC=$?
+case "$PUBLISH_RC" in
+  0) ;;
+  20|24|25|124|130) exit "$PUBLISH_RC" ;;
+  *) on_failure "$PUBLISH_RC" "pinned ticket publication" ;;
+esac
 
 # --------------------------------------------------------------------------
 # Step 15 — open draft PR.

@@ -140,9 +140,9 @@ with tempfile.TemporaryDirectory(prefix='bureau spec controls ') as scratch:
     assert stale.count(anchor)==1
     pipeline.write_text(stale.replace(anchor,''))
     rejected('spec_resume_test.py','SpecWorkerTests.test_remote_feature_advance_fast_forwards_stale_local_on_one_retry',
-             env,'non-fast-forward')
+             env,'Pinned remote operation failed (18)')
     rejected('spec_resume_test.py','SpecWorkerTests.test_diverged_feature_halts_once_needs_human_before_provider',
-             env,'1 != 25')
+             env,'18 != 25')
     print('PASS round5 control: reverting feature reconciliation broke the one-retry push and spent provider work on divergence; both guards detected it')
     pipeline.write_text(pipeline_original)
 

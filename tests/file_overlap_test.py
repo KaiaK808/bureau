@@ -215,6 +215,36 @@ class Fixture(unittest.TestCase):
         self.save()
         return states
 
+    def test_admission_snapshots_ignore_tracking_ref_locks(self):
+        issue, branch, head = self.ticket(1, ['pkg/a.py'])
+        self.g('commit', '--allow-empty', '-qm', 'advance base')
+        base_head = self.g('rev-parse', 'HEAD')
+        self.g('push', '-q', 'origin', 'main')
+        helper = load('bureau-admission.py')
+        admission = helper.Admission(self.repo, self.config)
+        with patch.dict(os.environ, self.env, clear=True):
+            for target, expected in ((branch, head), ('main', base_head)):
+                with self.subTest(target=target):
+                    scope = admission.scope(branch) if target == 'main' else None
+                    tracking = 'refs/remotes/origin/' + target
+                    private = 'refs/bureau/admission/' + (hashlib.sha256(branch.encode()).hexdigest()
+                                                          if target == branch else 'base')
+                    self.g('update-ref', tracking, self.base)
+                    lock = self.repo / self.g('rev-parse', '--git-path', tracking + '.lock')
+                    with lock.open('x') as held:
+                        held.write('held by snapshot test\n')
+                    try:
+                        if target == branch:
+                            scope = admission.scope(branch)
+                            self.assertEqual(scope['head'], head)
+                            self.assertEqual(scope['paths'], ['pkg/a.py'])
+                        else:
+                            self.assertIsNone(admission.writer_proof(issue, scope, {}))
+                        self.assertEqual(self.g('rev-parse', private), expected)
+                        self.assertEqual(self.g('rev-parse', tracking), self.base)
+                    finally:
+                        lock.unlink()
+
     def test_restack_withdrawn_worker_preflight_overrides_overlap_and_evidence(self):
         a=self.ticket(1,['pkg/a.py'],state='build'); b=self.ticket(2,['pkg/a.py'])
         states=self.withdrawal_config(); self.expect(0,self.cli('admit',b))

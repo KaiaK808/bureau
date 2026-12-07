@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b04965a88a1d6dd5c1dd616d57ff8710ab5c737bdd428c49a8eb14c43909e96f">
+<meta name="bureau-source-sha256" content="b8af7b172ac763bdc8b64163e925f4d0e182f44e5179a7620420454ab98b3f04">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -31,6 +31,20 @@ returns <code>20</code> with the existing fresh-review handoff. A
 decided ordinary blocker takes precedence over read uncertainty. Review
 publication failure is explicit and returns <code>18</code>.</p>
 <hr />
+<p>Agent Git publication boundaries reuse the existing protocol: 24
+means the command or repository boundary could not be established, and
+18 means a required remote-ref read failed, prohibiting publication. A
+denied agent Git publication or an unexplained ticket-ref change returns
+25 with <code>human_hold</code>, <code>needs-human</code>, a bounded
+reconciliation comment and the existing alert, separately from the
+silence watchdog. Timeout 124 and cancellation 130 retain their exits
+and any publication hold. A forward base advance returns 20 for fresh
+preparation, including a bypass publication of stage commits that is
+indistinguishable from an independent advance; protected-ref deletions
+and non-forward base rewrites hold with 25. Persistent bypass detection
+reports an already completed remote effect and cannot undo it. See <a
+href="configuration.html#agent-git-publication-boundary">agent Git
+publication boundary</a>.</p>
 <h2 id="exit-code-table">Exit code table</h2>
 <table>
 <thead>
@@ -163,8 +177,11 @@ use defaults). Permanent errors hold without retry.</td>
 <tr>
 <td><code>19</code></td>
 <td>rebase-rejected</td>
-<td><code>git push --force-with-lease</code> rejected</td>
-<td>Someone else pushed to the same branch concurrently</td>
+<td><code>git push --force-with-lease</code> rejected during trusted
+publication</td>
+<td>A race after the last boundary read can reject the pinned lease. A
+ticket-ref change detected during an agent pass or before publication
+instead holds with <code>25</code> and preserves the remote writer</td>
 </tr>
 <tr>
 <td><code>20</code></td>
@@ -738,13 +755,15 @@ an alert fires</li>
 (<code>agents.conflict_resolver</code>). Both unresolved merge and
 rebase conflicts end with human hold plus 17; the rebase conflict branch
 formerly returned 0 after labeling or 25 after label failure. Withdrawal
-wins after rollback: Done 0, cancellation 26 and inactive 25. Provider
-silence remains 25 with <code>timeout_kind: silence</code>,
-authentication/read/ownership failures keep their codes, and interrupted
-work remains 130. Rebase publication rejection is still 19, using a
-lease pinned to the fetched remote SHA. Implement never force-pushes.
-Admission 29 and owned Merge refresh 20 retain their existing
-meanings.</p>
+wins after rollback: Done 0, cancellation 26 and inactive 25. Resolver
+wall-clock timeout returns 124 after rollback; timeout alone adds no
+needs-human label. Provider silence remains 25 with
+<code>timeout_kind: silence</code>, authentication/read/ownership
+failures keep their codes, and interrupted work remains 130. A
+ticket-ref change during an agent pass holds with 25. Rebase lease
+rejection during trusted publication remains 19, using a lease pinned to
+the fetched remote SHA. Implement never force-pushes. Admission 29 and
+owned Merge refresh 20 retain their existing meanings.</p>
 <h2 id="local-learning-cause-classes">Local learning cause classes</h2>
 <p>Learning metadata uses <code>bureau_insight_cause</code> in
 <code>bureau-insights.sh</code>, independently of the exit vocabulary

@@ -58,11 +58,11 @@ pr3_count_pushes() {
   pr3_bin
   # Bureau's git function puts -c options (core.hooksPath, the hook switches) and, for a hook
   # name with =, --config-env before a remote subcommand (v3.2); the shim reads the subcommand
-  # after them and logs the call without them.
+  # after them, including the boundary transport repository options, and logs it without them.
   cat > "$SANDBOX/.pr3-bin/git" <<SHIM
 #!/bin/bash
 args=("\$@")
-while :; do case "\${args[0]:-}" in -c) args=("\${args[@]:2}") ;; --config-env=*) args=("\${args[@]:1}") ;; *) break ;; esac; done
+while :; do case "\${args[0]:-}" in -C|-c|--git-dir|--work-tree|--config-env) args=("\${args[@]:2}") ;; --config-env=*|--git-dir=*|--work-tree=*|--no-replace-objects|--literal-pathspecs|--no-optional-locks|--bare) args=("\${args[@]:1}") ;; *) break ;; esac; done
 sub=\${args[0]:-}
 if [ "\$sub" = push ]; then
   printf 'push\n' >> "$SANDBOX/.pr3-pushes"

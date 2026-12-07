@@ -28,10 +28,10 @@
 #  11b the end-of-run push fails twice but origin already has every commit → 0,
 #      hand-off
 #  11c hook fails and the push fails → 18, and the comment carries the hook's report
-#  11d the pushes fail and origin/<branch>..HEAD cannot be read → 18
-#  11e origin rewritten, final pushes rejected (fetch first) → fetched, 18
+#  11d the pushes fail and pinned remote confirmation cannot be read → 18
+#  11e origin rewritten during publication → hold 25
 #  11f the pushes and the fetch fail at transport level → unreadable, 18
-#  11g as 11e with a fetch refspec that covers only main → still 18
+#  11g as 11e with a fetch refspec that covers only main → still hold 25
 #  12  goal-loop path runs the hook too
 #  14  the hook gets no stdin
 #  15  hook fails and the label write fails → 25 (the hold) wins over 14
@@ -75,9 +75,16 @@ origin_subjects() { git -C "$SANDBOX/.fake-origin.git" log --format=%s test-bran
 use_old_stage() {
   local f="$SCRIPTS_DIR/implement-pipeline.sh"
   grep -q '^run_post_implement_command$' "$f" || { fail "negative control: hook call line not found"; return; }
-  grep -q 'elif ! push_branch_loud "end of run" status; then' "$f" || { fail "negative control: end-of-run push line not found"; return; }
-  sed -i.bak -e '/^run_post_implement_command$/d' \
-    -e 's/elif ! push_branch_loud "end of run" status; then/elif ! push_branch_loud "end of run"; then/' "$f"
+  python3 -B - "$f" <<'CONTROL'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1]); source = path.read_text()
+start = source.index('  elif push_branch_loud "end of run" status; then')
+end = source.index('\n# The shell gate after a Codex turn, part 2', start)
+source = source[:start] + '  elif ! push_branch_loud "end of run"; then\n    :\n  fi\nfi\n' + source[end:]
+assert source.count('\nrun_post_implement_command\n') == 1
+path.write_text(source.replace('\nrun_post_implement_command\n', '\n'))
+CONTROL
 }
 
 HOOK_OK='printf "%s %s %s\n" "$BUREAU_ISSUE" "$BUREAU_BRANCH" "$(pwd -P)" >> "$MARK"; date > generated.txt; git add generated.txt; git commit -qm "chore: regenerate derived files"'
@@ -286,7 +293,7 @@ teardown
 setup c11b
 REAL_GIT=$(command -v git)
 mkdir -p "$SANDBOX/.shim"
-printf '#!/bin/bash\na=("$@"); while :; do case "${a[0]:-}" in -c) a=("${a[@]:2}") ;; --config-env=*) a=("${a[@]:1}") ;; *) break ;; esac; done; s=${a[0]:-}\nif [ "$s" = push ]; then n=$(cat "%s/.pushes" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "%s/.pushes"; if [ "$n" -ge 2 ]; then echo "fatal: unable to access origin: Could not resolve host" >&2; exit 128; fi; fi\nexec "%s" "$@"\n' "$SANDBOX" "$SANDBOX" "$REAL_GIT" > "$SANDBOX/.shim/git"
+printf '#!/bin/bash\na=("$@"); while :; do case "${a[0]:-}" in -C|-c|--git-dir|--work-tree|--config-env) a=("${a[@]:2}") ;; --config-env=*|--git-dir=*|--work-tree=*|--no-replace-objects|--literal-pathspecs|--no-optional-locks|--bare) a=("${a[@]:1}") ;; *) break ;; esac; done; s=${a[0]:-}\nif [ "$s" = push ]; then n=$(cat "%s/.pushes" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "%s/.pushes"; if [ "$n" -ge 2 ]; then echo "fatal: unable to access origin: Could not resolve host" >&2; exit 128; fi; fi\nexec "%s" "$@"\n' "$SANDBOX" "$SANDBOX" "$REAL_GIT" > "$SANDBOX/.shim/git"
 chmod +x "$SANDBOX/.shim/git"
 PATH="$SANDBOX/.shim:$PATH" run_implement_pipeline
 check_eq 0 "$LAST_RC" "11b exit"
@@ -296,35 +303,34 @@ has 'move_issue.*state-build-review' "$(calls)" "11b hand-off"
 hasnt 'final push' "$(calls)" "11b no push-failure comment"
 teardown
 
-# 11d — the pushes fail and origin/<branch>..HEAD cannot be read: counts as missing commits → 18
+# 11d: Final pushes fail and the pinned remote confirmation read fails: no handoff, 18.
 setup c11d
 REAL_GIT=$(command -v git)
 mkdir -p "$SANDBOX/.shim"
 cat > "$SANDBOX/.shim/git" <<SHIM
 #!/bin/bash
 n=\$(cat "$SANDBOX/.pushes" 2>/dev/null || echo 0)
-a=("\$@"); while :; do case "\${a[0]:-}" in -c) a=("\${a[@]:2}") ;; --config-env=*) a=("\${a[@]:1}") ;; *) break ;; esac; done; s=\${a[0]:-}
+a=("\$@"); while :; do case "\${a[0]:-}" in -C|-c|--git-dir|--work-tree|--config-env) a=("\${a[@]:2}") ;; --config-env=*|--git-dir=*|--work-tree=*|--no-replace-objects|--literal-pathspecs|--no-optional-locks|--bare) a=("\${a[@]:1}") ;; *) break ;; esac; done; s=\${a[0]:-}
 if [ "\$s" = push ]; then n=\$((n+1)); echo "\$n" > "$SANDBOX/.pushes"; if [ "\$n" -ge 2 ]; then echo "fatal: unable to access origin" >&2; exit 128; fi; fi
-if [ "\$n" -ge 2 ] && [ "\${1:-}" = rev-list ] && [ "\${3:-}" = "origin/test-branch..HEAD" ]; then echo "fatal: bad revision" >&2; exit 128; fi
+if [ "\$n" -ge 3 ] && [ "\$s" = ls-remote ]; then echo "fatal: remote confirmation unreadable" >&2; exit 128; fi
 exec "$REAL_GIT" "\$@"
 SHIM
 chmod +x "$SANDBOX/.shim/git"
 PATH="$SANDBOX/.shim:$PATH" run_implement_pipeline
-check_eq 18 "$LAST_RC" "11d an unreadable comparison counts as commits origin lacks"
-has 'post_comment.*origin could not be read to compare' "$(calls)" "11d comment wording"
+check_eq 18 "$LAST_RC" "11d unreadable pinned confirmation cannot authorize handoff"
+has 'post_comment.*the pinned origin could not confirm this head' "$(calls)" "11d comment wording"
 has 'post_comment.*final push of `test-branch` to origin failed twice' "$(calls)" "11d comment"
 hasnt 'move_issue' "$(calls)" "11d no hand-off"
 teardown
 
 # 11e — origin's branch was rewritten after the iteration push; the final pushes are rejected
-# (fetch first). A rejected push does not update origin/<branch>, so the stage must fetch
-# before comparing: HEAD's commit is missing on origin → 18, no hand-off.
+# The next pinned read detects the ticket-ref change and holds publication with 25.
 setup c11e
 REAL_GIT=$(command -v git)
 mkdir -p "$SANDBOX/.shim"
 cat > "$SANDBOX/.shim/git" <<SHIM
 #!/bin/bash
-a=("\$@"); while :; do case "\${a[0]:-}" in -c) a=("\${a[@]:2}") ;; --config-env=*) a=("\${a[@]:1}") ;; *) break ;; esac; done; s=\${a[0]:-}
+a=("\$@"); while :; do case "\${a[0]:-}" in -C|-c|--git-dir|--work-tree|--config-env) a=("\${a[@]:2}") ;; --config-env=*|--git-dir=*|--work-tree=*|--no-replace-objects|--literal-pathspecs|--no-optional-locks|--bare) a=("\${a[@]:1}") ;; *) break ;; esac; done; s=\${a[0]:-}
 if [ "\$s" = push ]; then
   n=\$(cat "$SANDBOX/.pushes" 2>/dev/null || echo 0); n=\$((n+1)); echo "\$n" > "$SANDBOX/.pushes"
   if [ "\$n" = 2 ]; then
@@ -339,22 +345,24 @@ chmod +x "$SANDBOX/.shim/git"
 PATH="$SANDBOX/.shim:$PATH" run_implement_pipeline
 # precondition: the shim really rewrote origin (it needs a git identity, which CI has only from the env above)
 check_eq "someone else's rewrite" "$(git -C "$SANDBOX/.fake-origin.git" log -1 --format=%s test-branch)" "11e origin was rewritten"
-check_eq 18 "$LAST_RC" "11e rejected pushes against a rewritten origin"
+check_eq 25 "$LAST_RC" "11e holds publication against a rewritten origin"
 hasnt 'already has every commit' "$LAST_STDERR" "11e does not claim origin is complete"
 hasnt 'move_issue' "$(calls)" "11e no hand-off"
-has 'post_comment.*commit\(s\) missing on origin' "$(calls)" "11e comment names the missing commits"
+has 'post_comment.*publication boundary' "$(calls)" "11e comment names the boundary hold"
+has 'add_issue_label.*needs-human' "$(calls)" "11e holds for a human"
+check_eq 2 "$(cat "$SANDBOX/.pushes")" "11e never retries after detecting the rewrite"
 teardown
 
 # 11g — as 11e, in a clone whose fetch refspec covers only main (a --single-branch clone), with the
 # local origin/<branch> still at HEAD: a plain `git fetch origin <branch>` writes only FETCH_HEAD, so
-# the stale ref would claim origin has everything. The explicit refspec updates it → 18.
+# the stale ref would claim origin has everything. Pinned reads still hold with 25.
 setup c11g
 git -C "$SANDBOX" config remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"
 REAL_GIT=$(command -v git)
 mkdir -p "$SANDBOX/.shim"
 cat > "$SANDBOX/.shim/git" <<SHIM
 #!/bin/bash
-a=("\$@"); while :; do case "\${a[0]:-}" in -c) a=("\${a[@]:2}") ;; --config-env=*) a=("\${a[@]:1}") ;; *) break ;; esac; done; s=\${a[0]:-}
+a=("\$@"); while :; do case "\${a[0]:-}" in -C|-c|--git-dir|--work-tree|--config-env) a=("\${a[@]:2}") ;; --config-env=*|--git-dir=*|--work-tree=*|--no-replace-objects|--literal-pathspecs|--no-optional-locks|--bare) a=("\${a[@]:1}") ;; *) break ;; esac; done; s=\${a[0]:-}
 if [ "\$s" = push ]; then
   n=\$(cat "$SANDBOX/.pushes" 2>/dev/null || echo 0); n=\$((n+1)); echo "\$n" > "$SANDBOX/.pushes"
   if [ "\$n" = 2 ]; then
@@ -371,10 +379,12 @@ chmod +x "$SANDBOX/.shim/git"
 PATH="$SANDBOX/.shim:$PATH" run_implement_pipeline
 # precondition: the shim really rewrote origin (it needs a git identity, which CI has only from the env above)
 check_eq "someone else's rewrite" "$(git -C "$SANDBOX/.fake-origin.git" log -1 --format=%s test-branch)" "11g origin was rewritten"
-check_eq 18 "$LAST_RC" "11g rejected pushes against a rewritten origin"
+check_eq 25 "$LAST_RC" "11g holds publication against a rewritten origin"
 hasnt 'already has every commit' "$LAST_STDERR" "11g does not claim origin is complete"
 hasnt 'move_issue' "$(calls)" "11g no hand-off"
-has 'post_comment.*commit\(s\) missing on origin' "$(calls)" "11g comment names the missing commits"
+has 'post_comment.*publication boundary' "$(calls)" "11g comment names the boundary hold"
+has 'add_issue_label.*needs-human' "$(calls)" "11g holds for a human"
+check_eq 2 "$(cat "$SANDBOX/.pushes")" "11g never retries after detecting the rewrite"
 teardown
 
 # 11f — pushes and the fetch fail at transport level: origin cannot be read → 18
@@ -384,7 +394,7 @@ mkdir -p "$SANDBOX/.shim"
 cat > "$SANDBOX/.shim/git" <<SHIM
 #!/bin/bash
 n=\$(cat "$SANDBOX/.pushes" 2>/dev/null || echo 0)
-a=("\$@"); while :; do case "\${a[0]:-}" in -c) a=("\${a[@]:2}") ;; --config-env=*) a=("\${a[@]:1}") ;; *) break ;; esac; done; s=\${a[0]:-}
+a=("\$@"); while :; do case "\${a[0]:-}" in -C|-c|--git-dir|--work-tree|--config-env) a=("\${a[@]:2}") ;; --config-env=*|--git-dir=*|--work-tree=*|--no-replace-objects|--literal-pathspecs|--no-optional-locks|--bare) a=("\${a[@]:1}") ;; *) break ;; esac; done; s=\${a[0]:-}
 if [ "\$s" = push ]; then n=\$((n+1)); echo "\$n" > "$SANDBOX/.pushes"; fi
 if [ "\$n" -ge 2 ] && { [ "\$s" = push ] || [ "\$s" = fetch ]; }; then echo "fatal: unable to access origin: Could not resolve host" >&2; exit 128; fi
 exec "$REAL_GIT" "\$@"
@@ -392,7 +402,7 @@ SHIM
 chmod +x "$SANDBOX/.shim/git"
 PATH="$SANDBOX/.shim:$PATH" run_implement_pipeline
 check_eq 18 "$LAST_RC" "11f a failed fetch counts as unreadable"
-has 'post_comment.*origin could not be read to compare' "$(calls)" "11f comment wording"
+has 'post_comment.*the pinned origin could not confirm this head' "$(calls)" "11f comment wording"
 hasnt 'move_issue' "$(calls)" "11f no hand-off"
 teardown
 

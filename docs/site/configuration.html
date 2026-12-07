@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="35055a3f64200eb287a44f14a48b288be3f4ddeafc2cae9851f190b24a2915d9">
+<meta name="bureau-source-sha256" content="8ff8fb8aecb467ea72d08b1f5ffde09be06ba1763b49a153616991fbb0e3a05c">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1123,13 +1123,25 @@ completeness: they do not validate credentials, discover
 arbitrary/unprefixed secrets, decode encodings/archives/images,
 reconstruct split values or scan commit messages, intermediate commits,
 unchanged lines, untracked files or local credential stores. Only
-literal token formats in added physical lines are checked. The check
-allows 200 changed paths present in head and 1 MiB per file version
-read; non-regular inputs and unsafe paths still present in head fail
-measurement. A report retains at most 20 findings and counts omitted
-findings without releasing the floor. This is a review floor; direct
-human merges and changes after review are outside this scan and still
-require ordinary approval freshness checks.</p>
+literal token formats in added physical lines are checked.</p>
+<p>The check processes changed paths present in head in one sorted pass,
+with a fixed total limit of 5,000 paths checked after unsafe-path
+validation and before any blob read, including the exception policy. A
+range above that total returns blocking <strong>not_measured</strong>
+with reason <code>changed files exceed the secret scan limit</code>,
+zero findings and zero counts; other scan failures keep
+<code>secret scan inputs or result unavailable</code>. Each file retains
+its own blob-validated patch and the 1 MiB limit per file version read;
+each Git command retains its 15-second timeout, with no separate
+scanner-wide timeout in the review caller. Non-regular inputs and unsafe
+paths still present in head fail measurement. Limits are fixed in the
+helper and cannot be changed through environment variables, flags or
+repository settings. A report retains at most 20 findings across the
+whole range, counts omitted and suppressed findings globally, and
+redacts metadata only after the entire scan has completed. Omitted
+findings never release the floor. This is a review floor; direct human
+merges and changes after review are outside this scan and still require
+ordinary approval freshness checks.</p>
 <p><strong>Upgrade:</strong> compare installed runtime drift, resync the
 entire <code>scripts</code> scope, and restart drivers together. Update
 the secret helper and review parser together; incompatible finding
@@ -2747,9 +2759,12 @@ merge-only implement worker reuse, a nonempty valid branch name selects
 <code>origin/&lt;base_branch&gt;</code>; absent/invalid values use the
 symbolic <code>refs/remotes/origin/HEAD</code>, then
 <code>origin/main</code>. An unresolvable selected base disables the
-merge-only rule. Existing on-origin reuse needs no base. Spec workers
-still reset to committed checkpoints; other stage reset/merge policies
-are unchanged</td>
+merge-only rule. Existing on-origin reuse needs no base. A base name the
+publication boundary cannot pin (an invalid or unpinnable base) stops
+with 24 or 18 before the provider starts, and the origin/HEAD fallback
+applies only to merge-only reuse resolution. Spec workers still reset to
+committed checkpoints; other stage reset/merge policies are
+unchanged</td>
 </tr>
 <tr>
 <td><code>repo.test_command</code></td>
@@ -3297,7 +3312,10 @@ or 2), and an explicit nonblank, non-comment
 <code>model</code>, <code>sandbox</code>, <code>reasoning_effort</code>,
 <code>timeout_seconds</code> and silence-watchdog options apply through
 <code>run_stage_for conflict_resolver</code>; there is no separate
-provider integration. Invalid resolver configuration fails closed.</p>
+provider integration. Invalid resolver configuration fails closed.
+Resolver wall-clock timeout rolls back the operation and returns 124;
+timeout alone adds no needs-human label. Provider silence rolls back
+with 25 and <code>timeout_kind: silence</code>.</p>
 <div class="sourceCode" id="cb17"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
 <span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;agents&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
@@ -4705,7 +4723,192 @@ pipeline failure code means and how Telegram throttling works</li>
 (single-flight, mixed models, dry-run)</li>
 <li><a href="troubleshooting.html">Troubleshooting</a> — when things
 break</li>
-</ul></main>
+</ul>
+<h2 id="agent-git-publication-boundary">Agent Git publication
+boundary</h2>
+<p>Bureau provides Bureau-enforced command and publication boundaries,
+with detection of some bypasses. Every background Claude and Codex
+creative pass, including Claude <code>/goal</code>, receives a
+child-only Git wrapper. It denies every agent <code>push</code>,
+including a push to the ticket branch, and remote-write entry points
+such as <code>send-pack</code>. Supported Git global options are
+consumed before classifying the command; unknown options, aliases and
+unapproved external Git commands fail closed. The wrapper is mandatory
+regardless of <code>repo.untrusted_git_credentials</code>. There is no
+configuration escape hatch for agent pushes. Agents may edit locally
+and, where their stage permits it, commit. The wrapper mirrors Git's
+helper directory through a private <code>GIT_EXEC_PATH</code>, so nested
+plain <code>git</code> commands from helpers such as
+<code>submodule foreach</code> still enter the wrapper. The read-only
+exec-path query and fixed internal helpers remain available;
+executable-path overrides do not. Pack-transfer and local-operation
+helpers include <code>index-pack</code> (pack ingestion),
+<code>unpack-objects</code> (loose-object ingestion),
+<code>fetch-pack</code> (fetch negotiation), <code>upload-pack</code>
+(serving a local repository read), <code>pack-objects</code> (fetch
+responses and local gc), <code>rev-list</code> (connectivity and
+ancestry), <code>cat-file</code> (object reads),
+<code>for-each-ref</code> (ref enumeration) and
+<code>submodule--helper</code> (submodule reads and local checkout
+operations). <code>fetch-pack</code> cannot select an upload program,
+and <code>upload-pack</code> accepts only a local repository and fixed
+read-service options. The <code>remote-http</code> and
+<code>remote-https</code> helpers accept only the read protocol:
+capabilities, list, fetch, approved read options and connections to
+<code>git-upload-pack</code>. Read options include both shallow-update
+spellings and clone shallow rejection. Push, export, list-for-push,
+receive-pack connections and service-path overrides are denied; only a
+successfully accepted upload-pack connection becomes an opaque stream,
+while fallback stays filtered. <code>sh-i18n--envsubst</code> supplies
+Git script localization. Local pack construction grants no remote-write
+authority. Agent Git disables repository hooks, configured hook commands
+and fsmonitor, denies command-executing helper transports such as
+<code>ext::</code> and <code>fd::</code>, and permits only the built-in
+file, HTTP, HTTPS, Git and SSH transports. It refuses custom
+upload/receive-pack programs, remote helper and proxy commands, clone
+configuration overrides, <code>core.sshCommand</code>,
+<code>core.gitProxy</code>, <code>GIT_SSH*</code> and
+<code>GIT_PROXY_COMMAND</code>. Agent <code>git replace</code> is
+denied, and every boundary ancestry, reachability and object check
+disables replacement objects, including publication confirmation. Custom
+stages must publish from the trusted shell.</p>
+<p>Immediately before each provider launch,
+<code>bureau_agent_boundary_begin</code> pins repository identity, the
+canonical origin publication destination (including an existing single
+pushurl), the ticket branch, <code>repo.base_branch</code> (default
+<code>main</code>), the actual PR target when the stage has resolved
+one, and any additional base used by merge/rebase preparation. Research
+before branch allocation snapshots only the protected bases. Conflict
+merge/rebase preparation pins the ticket before the resolver can run on
+a detached HEAD. The helper reads the exact
+<code>refs/heads/&lt;branch&gt;</code> tips with
+<code>git ls-remote</code> using Bureau's credentials. After the
+provider and its owned children stop,
+<code>bureau_agent_boundary_end</code> reads those refs again from the
+pinned destination. Local <code>origin/*</code> refs cannot establish
+that the remote stayed unchanged. A ticket branch equal to a protected
+base is refused before launch.</p>
+<p>Bureau's shell publishers use <code>bureau_publish_stage</code> with
+an exact commit SHA and explicit
+<code>refs/heads/&lt;ticket-branch&gt;</code>. The destination and
+transport configuration are pinned outside the agent environment; later
+origin, pushurl or URL rewrite edits cannot redirect them. A private
+temporary Git directory shares the object database and preserves the
+installation's remote hook policy and credentials without changing Git
+configuration. Pinned configuration is serialized directly into its
+mode-0600 file with Git quoting, including repeated keys;
+credential-bearing values are not replayed through process arguments.
+Boundary setup disables xtrace before inspecting secrets and preserves
+the caller's tracing state. Publication disables tag following and
+submodule publication. The agent-only hook restriction is independent of
+<code>repo.remote_git_runs_hooks</code>: adopter pre-commit, post-commit
+and other hooks do not run on agent-authored commits, even when that
+setting is true or <code>"operator"</code>. Bureau's own shell commits
+retain their existing local hook behavior, and shell remote publication
+retains the configured remote hook policy. Required commit validation
+must run in the trusted shell or CI because an agent commit can skip
+those hooks. Rebase retains its explicit expected-old-head
+force-with-lease. Confirmed publication updates the local ticket
+tracking ref. Implementation failure recovery confirms the head against
+the same pinned destination; agent-moved tracking refs cannot waive a
+failed publication. Spec, Spec Review, UX, Copy, implementation, QA,
+review conflict refresh, merge base refresh, rebase and upstream port
+all use this publisher, including implementation preservation and EXIT
+paths.</p>
+<p>A denied command records a provider-owned
+<code>publication-boundary.json</code> event even when the agent ignores
+the command's failure. Denied publication or an unexplained ticket-ref
+change causes exit 25, a <code>human_hold</code> signal,
+<code>needs-human</code> (or the existing durable local hold if labeling
+fails), a bounded comment and the existing alert. Publication stays
+blocked for the stage session. Boundary state and URL-free events live
+under <code>&lt;git common dir&gt;/bureau/agent-boundaries/</code>;
+events include operation, stage, repository identity digest, target ref
+and before/after SHAs. Provider events remain beside the normal provider
+logs. This is separate from the silence watchdog. Preserve local work
+and reconcile the observed remote refs before removing the hold and
+preparing a fresh stage. Timeout 124 and cancellation 130 keep their
+exit while retaining any publication hold.</p>
+<p>Failure to establish the boundary returns 24 before agent work;
+failed remote reads return 18 and prohibit publication, including a
+failure before the first pin is complete. That session retains a failure
+marker and cannot reopen publication when the remote recovers; use fresh
+preparation in a new stage session. A known publication denial keeps
+exit 25 over a later read failure, while timeout 124 and cancellation
+130 retain precedence. An independently advanced base invalidates the
+snapshot with exit 20 and a fresh-preparation message, without an
+injection accusation or <code>needs-human</code>. Review handoff reports
+request fresh preparation where supported. Commit provenance uses
+reachability only: stage-added commits are reachable from end HEAD and
+are not reachable from start HEAD or from the protected base tips Bureau
+reads from the pinned remote at the end using its own credentials.
+Bureau fetches those exact tips for ancestry checks; object presence,
+wrapped-fetch object deltas and local tracking refs such as
+<code>origin/main</code> grant no exemption. History predating
+preparation keeps its provenance through start HEAD. End snapshots
+record end HEAD and the observed base tips. Stage-added commit IDs are
+optional evidence, computed only when HEAD or observed remote tips
+changed; unchanged passes skip this evidence fetch. Skipped or
+unavailable evidence is recorded as <code>stage_commits: null</code> and
+never changes the boundary decision. Required remote-ref reads and
+ancestry checks remain strict. A forward base advance returns 20,
+including when the stage branch gained only history reachable from that
+remote base tip; deletion or a non-forward rewrite of a protected base
+requires a human hold. A bypass push of a stage commit to the base that
+is indistinguishable from an independent base advance also returns 20.
+This is a classification limit, not proof of independent authorship;
+server-side branch protection denying direct base pushes by the
+automation identity is the backstop. Rewriting or deleting same-user
+evidence is outside this boundary. These checks prevent further Bureau
+publication; they cannot reverse a remote write that already
+happened.</p>
+<p>Trusted ancestry and reachability checks, including rewrite
+classification, optional stage evidence and publication confirmation,
+run in a fresh Bureau-owned bare Git directory under the system
+temporary directory. This directory has mode 0700 and an independent
+object store, with no links or alternates to checkout objects and no
+checkout configuration paths. It exists only during that history
+operation and is removed on success or failure. Bureau fetches complete,
+unfiltered history for the needed protected or ticket tips from the
+pinned remote using its pinned credentials; it rejects shallow history.
+Unchanged agent passes perform remote-ref reads without fetching
+history. Changed HEAD or remote tips trigger optional evidence fetching;
+changed protected bases also trigger the required ancestry fetch, and
+confirmation fetches the ticket history. Each operation gets a separate
+store, so optional local evidence cannot influence required remote
+ancestry. Unpublished stage commits and start HEAD are copied as raw,
+hash-checked commit objects for optional evidence; their parent walks
+run only in the private store, and unavailable commits leave evidence
+null. Trusted commands clear inherited Git environment variables,
+including repository, worktree, common directory, object directory,
+alternates, index, namespace, shallow file, configuration injection and
+executable-path selectors. Only the shell's protocol restriction, SSH
+selection and terminal-prompt settings are retained. They use an empty
+graft file, an empty replacement-ref namespace,
+<code>--no-replace-objects</code>,
+<code>GIT_NO_REPLACE_OBJECTS=1</code>, <code>GIT_NO_LAZY_FETCH=1</code>
+and <code>core.commitGraph=false</code>; global and system configuration
+are disabled, and hooks, fsmonitor, recursive submodule fetch and
+automatic maintenance are disabled. The pinned transport configuration
+supplies credentials without loading later checkout configuration. A
+same-user process can still discover and tamper with the temporary
+directory or evidence; filesystem isolation remains outside this
+boundary.</p>
+<p>This is not containment of arbitrary same-user code. An absolute Git
+executable, a directly invoked helper executable, or a replaced PATH or
+<code>GIT_EXEC_PATH</code> can bypass the wrapper; the after-stage
+comparison detects a persistent change to the observed refs only after
+its remote effect. A push followed by restoration between observations,
+direct SSH, another executable or clone, other refs and shared-user
+credential access remain possible. The <code>gh</code> command,
+protected paths and filesystem write scope are outside this boundary.
+Server-side base-branch protection that denies direct pushes by the
+automation identity is the stronger backstop.</p>
+<p>Upgrade by resyncing the complete <code>scripts</code> scope and
+restarting drivers. <code>--update</code> alone changes configuration
+and does not install this boundary. Move any custom stage push from the
+agent into the trusted shell. Existing remote URLs and Git configuration
+require no mutation.</p></main>
 </div>
 </body>
 </html>
