@@ -98,6 +98,10 @@ class Helpers:
     def call(self, body, *args, env=None):
         if self.stopping:
             raise Stop(130)
+        try:
+            r.recover_process_holds(self.repo, r.Store(self.repo, root=self.control_root))
+        except r.AdmissionStop as exc:
+            raise Stop(exc.code, 'human_hold: restart leftovers require the reported recovery steps') from exc
         if (self.termination_failure or self.failure_path.exists()
                 or r.pg.process_holds(self.control_root, inactive_only=True)):
             raise Stop(25, 'human_hold: inspect unfinished process holds and stop their writers before explicitly removing the holds')
@@ -108,7 +112,7 @@ class Helpers:
         hold = r.pg.ProcessHold(self.control_root, 'dispatcher_helper', self.repo)
         child = None
         try:
-            child = subprocess.Popen(command, cwd=self.repo, env=environ, text=True,
+            child = hold.spawn(command, cwd=self.repo, env=environ, text=True,
                                      stdout=subprocess.PIPE, start_new_session=True)
             self.child = child
             # A signal can arrive in Popen before its handle has been assigned.

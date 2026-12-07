@@ -159,8 +159,8 @@ def save(path, value):
 
 
 class Store:
-    def __init__(self, repo):
-        self.root = common_for(repo) / 'bureau'
+    def __init__(self, repo, *, root=None):
+        self.root = root if root is not None else common_for(repo) / 'bureau'
         self.leases = self.root / 'leases.json'
 
     @contextmanager
@@ -388,6 +388,158 @@ def linked_worktree(store, path):
     return top == path.resolve() and common == store.root.parent.resolve() and own != common
 
 
+def release_run(store, run):
+    """The operator and restart recovery use the same release checks."""
+    for lease in read(store.leases, {}).values():
+        if lease['run_id'] == run and lease.get('pid'):
+            try: os.kill(lease['pid'], 0)
+            except ProcessLookupError: pass
+            else: raise Conflict('Background owner still alive; stop it before releasing')
+    store.assert_stopped(run)
+    store.release(run)
+
+
+def recovery_leftovers(repo, store, run, workspace):
+    """Inventory every obstacle before returning a single human hold."""
+    quote = shlex.quote
+    runtime = 'python3 ' + quote(str(SCRIPTS / 'bureau-runtime.py')) + ' --repo ' + quote(str(repo))
+    lines = []
+    for path in pg.process_holds(store.root, run):
+        lines += ['Process hold (owner or writers live/unprovable): ' + str(path),
+                  '  After inspecting and stopping its writers, clear: rm -- ' + quote(str(path))]
+    if any(v.get('run_id') == run for v in read(store.leases, {}).values()):
+        lines += ['Run lease: ' + run, '  After confirming writers stopped: ' + runtime + ' release ' + run]
+    path = Path(workspace)
+    if not path.exists():
+        return lines
+    command = 'git -C ' + quote(str(path))
+    key = hashlib.sha256(str(path.resolve()).encode()).hexdigest()
+    unregistered = path.resolve() != repo.resolve() and not (store.root / 'workers' / key).is_file()
+    if unregistered:
+        # preserved/ contains records only. There is no established parking
+        # directory for checkouts, so recovery never moves or deletes one.
+        lines += ['Unregistered worktree retained in place: ' + str(path),
+                  '  Inspect: ' + command + ' status --short']
+    try:
+        if Path(quiet_git(path, 'rev-parse', '--show-toplevel')).resolve() != path.resolve():
+            raise ValueError('directory is outside its original checkout')
+        branch = quiet_git(path, 'branch', '--show-current')
+        note = read(store.root / 'preserved' / (key + '.json'), {})
+        if not branch and note.get('run_id') == run and note.get('workspace') == workspace:
+            branch = note.get('reset_branch') or note.get('branch') or ''
+        refs = ['HEAD']
+        if branch:
+            try: refs.append(quiet_git(path, 'rev-parse', '--verify', 'refs/heads/' + branch))
+            except subprocess.CalledProcessError: pass
+        commits = quiet_git(path, 'log', '--no-show-signature', '--format=%H %s', *refs, '--not', '--remotes')
+        if commits:
+            lines += ['Local commits retained (including any merge from main):\n' + commits,
+                      '  Save the interrupted HEAD: ' + command + ' branch bureau-recovered-' + run + ' HEAD']
+            if branch:
+                lines += ['  Publish the branch after inspection: ' + command + ' push origin ' + quote('refs/heads/' + branch)]
+        dirty = quiet_git(path, 'status', '--porcelain', '--untracked-files=all')
+        if dirty:
+            lines += ['Uncommitted files retained at ' + str(path) + ':\n' + dirty,
+                      '  Save tracked and untracked files: ' + command + ' stash push --include-untracked --message bureau-recovered-' + run]
+        if unregistered:
+            if linked_worktree(store, path):
+                destination = str(path) + '.saved-' + run
+                lines += ['  After saving the commits, move the entire checkout for safekeeping: git -C ' + quote(str(repo))
+                          + ' worktree move ' + quote(str(path)) + ' ' + quote(destination),
+                          '  Release its branch after moving (files remain saved): git -C ' + quote(destination) + ' checkout --detach']
+    except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError) as exc:
+        lines += ['Workspace inspection unavailable: ' + str(path) + ' (' + str(exc) + ')',
+                  '  Inspect: ' + command + ' status --short']
+    return lines
+
+
+def recover_process_holds(repo, store, issue=None):
+    """Reconcile ticket-bound holds without signalling; journal before release."""
+    candidates = {}
+    reports = []
+    for path in pg.process_holds(store.root, inactive_only=True):
+        try:
+            record = read(path, {})
+            ticket, run, target = record.get('issue'), record.get('run_id'), record.get('workspace')
+            if (not isinstance(ticket, str) or not re.fullmatch(r'[A-Z][A-Z0-9]*-[0-9]+', ticket)
+                    or not isinstance(run, str) or not re.fullmatch(r'[a-f0-9]{32}', run)
+                    or not isinstance(target, str) or not Path(target).is_absolute()):
+                continue
+            if issue is not None and ticket != issue:
+                continue
+            leases = read(store.leases, {})
+            if held_issue(leases, run) != ticket or held_workspace(leases, run) != target:
+                continue
+            owners = [v for v in leases.values() if v.get('run_id') == run]
+            if not owners or not all(pg.owner_gone(v.get('pid')) for v in owners):
+                continue
+            candidates[(ticket, run)] = dict(issue=ticket, run_id=run, workspace=target)
+        except (OSError, ValueError, AttributeError):
+            continue
+    directory = store.root / 'recovery-holds'
+    for path in directory.glob('*.json'):
+        try:
+            record = read(path)
+            if (not isinstance(record, dict) or record.get('run_id') != path.stem
+                    or not re.fullmatch(r'[a-f0-9]{32}', path.stem)
+                    or not isinstance(record.get('issue'), str)
+                    or not re.fullmatch(r'[A-Z][A-Z0-9]*-[0-9]+', record['issue'])
+                    or not isinstance(record.get('workspace'), str) or not Path(record['workspace']).is_absolute()):
+                raise ValueError('invalid recovery identity')
+            if issue is None or record['issue'] == issue:
+                candidates[(record['issue'], record['run_id'])] = record
+        except (OSError, ValueError):
+            message = ('human_hold (25): recovery journal unreadable: ' + str(path)
+                       + '\nInspect saved work before clearing it: rm -- ' + shlex.quote(str(path)))
+            note(message)
+            reports.append(message)
+    for (ticket, run), record in candidates.items():
+        target = record['workspace']
+        journal = directory / (run + '.json')
+        try:
+            save(journal, record)
+        except OSError:
+            message = ('human_hold (25): recovery journal unavailable; ownership retained: ' + str(journal)
+                       + '\n' + '\n'.join(recovery_leftovers(repo, store, run, target)))
+            note(message)
+            reports.append(message)
+            continue
+        leases = [v for v in read(store.leases, {}).values() if v.get('run_id') == run]
+        # No PID-less app claim, live/reused PID or denied probe authorizes
+        # release. Each hold also checks its lock, owner and child-group receipt.
+        if leases and all(pg.owner_gone(v.get('pid')) for v in leases):
+            try:
+                process = read(store.process_path(run), {})
+                groups = process.get('groups')
+                if (process.get('interrupted') is not False or not isinstance(groups, list) or not groups
+                        or any(type(g) is not int or g <= 0 for g in groups)):
+                    raise Conflict('Run launch or process registration is unprovable')
+                store.assert_stopped(run)
+                for path in pg.process_holds(store.root, run):
+                    pg.ProcessHold.complete_join(path, stale=True, run=run)
+                release_run(store, run)
+            except (Conflict, OSError, ValueError, AttributeError, TypeError):
+                pass
+        leftovers = recovery_leftovers(repo, store, run, target)
+        if not leftovers:
+            journal.unlink(missing_ok=True)
+            continue
+        body = ('Bureau restart recovery: human_hold (25). Work retained.\n' + '\n'.join(leftovers)
+                + '\nAfter reconciling all paths and commits, clear this recovery journal: rm -- ' + shlex.quote(str(journal))
+                + '\nThen remove needs-human and restart the same ticket.')
+        note(body)
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        if record.get('report_hash') != digest:
+            try:
+                shell(repo, 'bureau_ownership_trace', ticket, 'recovery', target, body, '25')
+                save(journal, dict(record, report_hash=digest))
+            except (OSError, subprocess.SubprocessError):
+                note('bureau: recovery report remains available locally at ' + str(journal))
+        reports.append(body)
+    if reports:
+        raise AdmissionStop(25)
+
+
 def resume_steps(store, repo, run, workspace, rerun):
     """The operator's way back after an interrupted run, as (text, [commands],
     note) steps: release the run, drop or replace its preserved worktree, rerun.
@@ -582,6 +734,7 @@ def feature_directory(repo, record):
 
 
 def prepare(repo, args, store):
+    recover_process_holds(repo, store, args.issue)
     config = read(config_for(repo))
     snapshot = issue_snapshot(repo, args.issue)
     states = config['linear']['teams'][0]['states']
@@ -805,6 +958,9 @@ def execute(repo, args, store):
     dispatch_path = None
     dispatch_record = None
     evidence_disabled = os.environ.get('BUREAU_SPEC_CHECKPOINTS_DISABLED', '')
+
+    if not inherited:
+        recover_process_holds(repo, store, args.issue)
 
     def signal_child(signum):
         if child is not None:
@@ -1168,14 +1324,7 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 finish(repo, args, store)
         elif args.action == 'release':
-            leases = read(store.leases, {})
-            for lease in leases.values():
-                if lease['run_id'] == args.run and lease.get('pid'):
-                    try: os.kill(lease['pid'], 0)
-                    except ProcessLookupError: pass
-                    else: raise Conflict('Background owner still alive; stop it before releasing')
-            store.assert_stopped(args.run)
-            store.release(args.run)
+            release_run(store, args.run)
             print(json.dumps({'released': args.run}))
         elif args.action == 'assert-owner': store.assert_owner(args.issue, Path(args.workspace), args.run)
         elif args.action == 'exec': return execute(repo, args, store)

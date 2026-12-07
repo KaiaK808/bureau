@@ -365,7 +365,7 @@ try:
     if Path(status_file + ".cancel").exists():
         outcome = 143
         sys.exit(outcome)
-    child = subprocess.Popen(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd], stdin=subprocess.DEVNULL, start_new_session=True)
+    child = hold.spawn(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd], stdin=subprocess.DEVNULL, start_new_session=True)
     for sig, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
         signal.signal(sig, lambda *_, c=code: stop(c, "signal"))
     deadline = time.monotonic() + limit

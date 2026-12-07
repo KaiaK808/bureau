@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b8af7b172ac763bdc8b64163e925f4d0e182f44e5179a7620420454ab98b3f04">
+<meta name="bureau-source-sha256" content="5d1223ba1137d38c081946fb9a1082bdccc185f5d3d8f2bf954f304493a65885">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -611,6 +611,16 @@ advisory: ticket checkpoint exits
 <code>29</code>, silence <code>25</code> with
 <code>timeout_kind: silence</code>, review floors/rounds and dispatcher
 lane outcomes retain their existing meaning.</p>
+<p>Restart recovery of unfinished process holds uses the existing
+<code>human_hold</code> exit 25 when any leftover needs inspection.
+Matching dead owners with complete stopped-writer proof release through
+the shared hold and lease paths before admission continues. One report
+inventories remaining holds, leases, local commits and dirty or
+unregistered worktrees. Live ownership conflicts remain 21, and
+local-commit or worker-registration failures outside this recovery
+retain 30 or 21. See <a
+href="troubleshooting.html#sigkill-left-a-process-hold-at-restart">SIGKILL
+recovery</a>.</p>
 <p>Exit 30 is a separate human hold, retained without a retry deadline
 in the dispatcher skip store. The shepherd halts and alerts; the queue
 reports a hold and skips the human-labeled ticket; the tick reports

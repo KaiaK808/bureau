@@ -1,0 +1,3 @@
+section: Fixed
+
+- Restart admission now reconciles process holds with provably absent owners and stopped recorded writers through the existing hold and lease release checks. Remaining holds, leases, unpublished commits and dirty or unregistered worktrees produce one durable human-hold report with recovery commands; commits and partial files remain untouched. Legacy records, launch gaps, live owners and uncertain inspection stay held. **Upgrade:** compare installed drift, resync the scripts scope and restart drivers. Validation: isolated local bare/clone fixtures and selected process tests; full-suite, cross-platform and live installation validation remain separate.

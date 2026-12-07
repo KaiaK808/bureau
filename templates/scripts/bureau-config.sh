@@ -3816,7 +3816,7 @@ _bureau_shq() {
   esac
 }
 
-# bureau_ownership_trace <issue> <stage> <worktree> <body> — needs-human on
+# bureau_ownership_trace <issue> <stage> <worktree> <body> [code]: needs-human on
 # <issue> (mark_needs_human: the label, or a local hold and an alert when it
 # cannot be written) and <body> as one comment. The comment goes out once per
 # ticket and worktree ($common/bureau/ownership-halts/<issue>.<key>, removed
@@ -3825,7 +3825,7 @@ _bureau_shq() {
 # Writes nothing for a run the runtime marked interrupted. Returns 0 unless the
 # ticket identifier is invalid or the git directory cannot be found.
 bureau_ownership_trace() {
-  local issue="$1" stage="$2" wt="$3" body="$4" common key dir label_rc=0
+  local issue="$1" stage="$2" wt="$3" body="$4" code="${5:-21}" common key dir label_rc=0
   [[ "$issue" =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] || { echo "bureau: not a ticket identifier: $issue" >&2; return 1; }
   common=$(bureau_common_dir) || return 1
   if [ -n "${BUREAU_RUN_ID:-}" ] \
@@ -3836,8 +3836,8 @@ bureau_ownership_trace() {
   key=$(printf '%s' "$wt" | shasum -a 256 | cut -d' ' -f1)
   dir="$common/bureau/ownership-halts"
   # A subshell: a Linear that stayed unusable ends mark_needs_human with 27
-  # (the hold is on disk by then), and the halt keeps its own 21.
-  ( mark_needs_human "$issue" "$stage" 21 ) || label_rc=$?
+  # (the hold is on disk by then), and the caller retains its own exit code.
+  ( mark_needs_human "$issue" "$stage" "$code" ) || label_rc=$?
   if [ -f "$dir/$issue.$key" ]; then
     echo "  the halt comment for $wt is already on $issue — not posted again" >&2
     return 0

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="088aa0a1272ec676b6ce04cb72177b1b21eb57c2117609eeade87ed260f35015">
+<meta name="bureau-source-sha256" content="67355b689fafa8345749cc50585909c91ce69e2e425212a8d8e86f52155defb5">
 <title>troubleshooting · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -897,6 +897,43 @@ new stage starts while you close them.</p></li>
 <p>A run started under <code>nohup</code> ignores the hang-up on purpose
 and outlives its terminal, as before v3.2; stop it with
 <code>kill -TERM &lt;pid&gt;</code> as above.</p>
+<h3 id="sigkill-left-a-process-hold-at-restart">SIGKILL left a process
+hold at restart</h3>
+<p>SIGKILL cannot run cleanup traps. The next named-ticket start, app
+prepare or dispatcher policy read checks unfinished process holds before
+claiming or resetting a workspace. Automatic release requires matching
+ticket/workspace leases whose owner PIDs return ESRCH, an unlocked hold
+whose recorded owner PID returns ESRCH, a complete child-group receipt,
+and confirmation through the existing process-group exit checks that
+every recorded writer stopped. A reused PID, denied probe, live writer,
+legacy hold without owner/group evidence or interrupted launch
+registration stays held. Recovery never signals a stored PID or
+group.</p>
+<p>When that proof succeeds, recovery clears the hold through the shared
+join path and releases ownership through the same checks as
+<code>bureau-runtime.py release</code>. A durable journal under
+<code>&lt;git common dir&gt;/bureau/recovery-holds/</code> precedes
+release. If work remains, one <code>human_hold</code> report with exit
+25 lists the process holds, lease, local commit SHAs, uncommitted files
+and unregistered workspace, including commands for the remaining
+operator steps. Inspect every listed item before executing those
+commands. The journal keeps that report reachable on the next start even
+after the original hold and lease were released. Clear the reported
+journal only after reconciling its paths and commits, then remove
+<code>needs-human</code> and restart the ticket.</p>
+<p>An unpublished merge from main is retained and reported with other
+local commits; recovery never resets or drops it. Bureau's
+<code>preserved/</code> directory stores records, and there is no
+established parking directory for worktrees. Recovery therefore reports
+an unregistered checkout in place without moving or deleting it. For a
+linked checkout the report includes an operator command to move the
+entire worktree to a named saved sibling, followed by branch detachment
+after saving commits. Partial files and commit history remain available
+for inspection. Live ownership conflicts retain exit 21; unrelated
+local-commit and worker-registration failures retain exits 30 and 21.
+Resync the complete scripts scope and restart drivers after comparing
+installed drift. Local fake-service fixtures qualify this behavior;
+cross-platform and live installation validation remain separate.</p>
 <h3
 id="shepherdsh-bailed-mid-run--how-to-resume"><code>shepherd.sh</code>
 bailed mid-run — how to resume</h3>

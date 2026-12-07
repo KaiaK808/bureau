@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="d7594cfe7d38797deaa60831cdecc0b689f4c580c08c1c6bfe886f483cac9bf6">
+<meta name="bureau-source-sha256" content="f9f41dc1b87a68547b451ae68dd69d319d757d92a569700b1a3dd476f672b6fd">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -601,14 +601,23 @@ cleanup, and makes a restarted dispatcher refuse with exit 25 and
 <code>human_hold</code>. Worker EXIT cleanup checks the same hold before
 detaching the branch or removing registration, while preserving its
 original exit. This remains durable when later writes fail. A failed
-initial hold write prevents launch. Stop and inspect the writers,
-reconcile saved work and explicitly remove their hold files before
-releasing the run or restarting dispatch; existing
-<code>dispatch-termination.json</code> holds also require explicit
-removal. Stored IDs are never signalled during release or
-reconciliation. Conflict helpers and validation leave an uncertain
-merge/index/worktree in place for the operator. Implementation checks
-the shared hold before another provider pass, hook bookkeeping or
+initial hold write prevents launch. At restart, named-ticket execution,
+app prepare and dispatcher policy reads reconcile holds with matching
+leases whose owner PIDs are provably absent. New holds record their
+owner PID and child process group with a durable unknown state across
+launch; automatic release requires an unlocked hold, absent owner,
+complete run/hold group receipts and the existing stopped-group proof.
+Legacy holds, live or reused PIDs, denied probes and interrupted launch
+registration remain held. Remaining obstacles produce one durable
+exit-25 report with exact operator steps, including unpublished commit
+SHAs and dirty or unregistered worktree paths; recovery never resets
+commits or moves/deletes a worktree. See <a
+href="troubleshooting.html#sigkill-left-a-process-hold-at-restart">restart
+recovery</a>. Existing <code>dispatch-termination.json</code> holds
+still require explicit removal. Stored IDs are never signalled during
+release or reconciliation. Conflict helpers and validation leave an
+uncertain merge/index/worktree in place for the operator. Implementation
+checks the shared hold before another provider pass, hook bookkeeping or
 publication, including its EXIT push. A held timeout or cancellation
 retains 124 or 130; other uncertain outcomes use 25 with reason
 <code>human_hold</code>. Runtime registration writes an interrupted

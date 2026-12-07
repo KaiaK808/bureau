@@ -37,6 +37,28 @@ def uncertain_exit(code):
     return code if code in (124, 130) else 25
 
 
+def owner_gone(pid):
+    """Only ESRCH proves absence. Reused PIDs and denied probes stay held."""
+    if type(pid) is not int or pid <= 0:
+        return False
+    try: os.kill(pid, 0)
+    except ProcessLookupError: return True
+    except OSError: pass
+    return False
+
+
+def stale_hold_stopped(record):
+    if not isinstance(record, dict) or not owner_gone(record.get('owner_pid')):
+        return False
+    # A missing receipt includes legacy records and the write-ahead spawn gap.
+    groups = record.get('groups')
+    if not isinstance(groups, list) or not groups or any(type(g) is not int or g <= 0 for g in groups):
+        return False
+    try: assert_groups_stopped(set(groups))
+    except OSError: return False
+    return True
+
+
 def hold_root(repo, env):
     """Mandatory coordination is independent of optional evidence storage."""
     common = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--git-common-dir'],
@@ -137,13 +159,14 @@ class ProcessHold:
         directory.mkdir(parents=True, exist_ok=True)
         self.path = directory / (uuid.uuid4().hex + '.json')
         pending = self.path.with_suffix('.pending')
-        self.handle = pending.open('x')
+        self.handle = pending.open('x+')
         try:
             fcntl.flock(self.handle, fcntl.LOCK_EX)
             os.chmod(pending, 0o600)
             json.dump(dict(reason='human_hold', kind=kind, workspace=str(workspace),
                            run_id=run_id if run_id is not None else os.environ.get('BUREAU_RUN_ID'),
-                           issue=issue if issue is not None else os.environ.get('BUREAU_CURRENT_ISSUE')), self.handle)
+                           issue=issue if issue is not None else os.environ.get('BUREAU_CURRENT_ISSUE'),
+                           owner_pid=os.getpid(), groups=None), self.handle)
             self.handle.flush()
             os.fsync(self.handle.fileno())
             pending.replace(self.path)
@@ -171,6 +194,7 @@ class ProcessHold:
             # Persist the claim before spawning. A crashed runner must never
             # look like an environment wrapper that returned without starting it.
             self.record['adopted'] = True
+            self.record.update(owner_pid=os.getpid(), groups=None)
             self._save_adopted()
         except BaseException:
             self.handle.close()
@@ -184,15 +208,34 @@ class ProcessHold:
         self.handle.flush()
         os.fsync(self.handle.fileno())
 
+    def spawn(self, *args, **kwargs):
+        """Keep a crash during Popen unprovable; publish groups before return."""
+        self.handle.seek(0)
+        record = json.load(self.handle)
+        record['groups'] = None
+        self.record = record
+        self._save_adopted()
+        child = subprocess.Popen(*args, **kwargs)
+        try:
+            self.record['groups'] = [child.pid] if kwargs.get('start_new_session') else None
+            self._save_adopted()
+        except BaseException:
+            # The caller has no handle yet. Join only this child on write failure.
+            try: self.cleanup(child)
+            finally: raise
+        return child
+
     @staticmethod
-    def complete_join(path):
+    def complete_join(path, stale=False, run=None):
         """After wait, remove only an unclaimed or confirmed-stopped hold."""
         path = Path(path)
         try:
             with path.open() as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 record = json.load(handle)
-                if record.get('adopted') and not record.get('stopped'):
+                if stale and (not run or record.get('run_id') != run or not stale_hold_stopped(record)):
+                    return False
+                if not stale and record.get('adopted') and not record.get('stopped'):
                     return False
                 path.unlink()
                 fd = os.open(path.parent, os.O_RDONLY)
@@ -221,7 +264,7 @@ class ProcessHold:
     def close(self, stopped=False):
         try:
             if stopped and not self.uncertain:
-                if hasattr(self, 'record'):
+                if hasattr(self, 'record') and self.record.get('adopted'):
                     # The stage still owns the wrapper join. A late runner may
                     # finish after that stage died; its receipt cannot unlink.
                     self.record['stopped'] = True

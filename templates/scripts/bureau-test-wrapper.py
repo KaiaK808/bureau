@@ -442,7 +442,7 @@ def execute(policy, command, *, repo, stdout, stderr=None, timeout=None, clock=N
         else:
             with (directory / 'prefix.stdout').open('xb') as diag_out, (directory / 'prefix.stderr').open('xb') as diag_err:
                 os.chmod(diag_out.name, 0o600); os.chmod(diag_err.name, 0o600)
-                child = subprocess.Popen(compose(policy, directory, command), cwd=repo, env=env,
+                child = hold.spawn(compose(policy, directory, command), cwd=repo, env=env,
                                          stdin=subprocess.DEVNULL, stdout=diag_out, stderr=diag_err, start_new_session=True)
                 request['pgid'] = child.pid
                 teardown_at = None

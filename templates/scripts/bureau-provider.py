@@ -802,7 +802,7 @@ def _run(options, prompt, system, repo, evidence, schema=None):
         with (evidence/'stdout.log').open('wb') as stdout, (evidence/'stderr.log').open('wb') as stderr:
             observer = options.get('_gate_observer')
             hold = pg.ProcessHold(pg.hold_root(repo, process_env(['git'])), 'provider', repo)
-            child = subprocess.Popen(command, cwd=tempdir if private_scratch else repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE if observer or owned else stdout, stderr=stderr, start_new_session=True,
+            child = hold.spawn(command, cwd=tempdir if private_scratch else repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE if observer or owned else stdout, stderr=stderr, start_new_session=True,
                                      env=child_env)
             if runner == 'codex':
                 options['_sandbox_metadata'] = dict(sandbox_effective='workspace-write' if private_scratch else options['sandbox'],
@@ -1203,7 +1203,7 @@ def outside_gate(options, repo, command, log):
         with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as output:
             # Mandatory coordination, outside prunable evidence, durable before spawn.
             hold = pg.ProcessHold(evidence_store(repo).root.parent.parent, 'outside_gate', repo)
-            child = subprocess.Popen(['/bin/bash', '--noprofile', '--norc', '-o', 'pipefail', '-c', command], cwd=repo,
+            child = hold.spawn(['/bin/bash', '--noprofile', '--norc', '-o', 'pipefail', '-c', command], cwd=repo,
                                      stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                                      env=child_env, start_new_session=True)
             if options.get('_gate_cancelled'): stop(None, None)
