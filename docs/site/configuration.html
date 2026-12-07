@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="28de8fe60427b88a373a3f1aee0ee88a6af3f1ea582e2d302f080c4dbfde5fb3">
+<meta name="bureau-source-sha256" content="477cb93218b0055a66e428878990510fd2753c888f021ca5543871582caf5a1e">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4818,9 +4818,14 @@ paths.</p>
 <p>At initial boundary preparation, Bureau captures
 <code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> and, when set,
 <code>SSH_ASKPASS_REQUIRE</code> from its trusted shell environment. It
-also captures <code>core.askPass</code> from system and global Git
-configuration only, with global taking precedence; repository, worktree
-and command scopes cannot select this fallback. Helper filenames and
+also captures <code>core.askPass</code> directly from the system and
+global Git configuration files, with global taking precedence and
+includes disabled; repository, worktree and command scopes cannot select
+this fallback. Values from <code>include</code> and
+<code>includeIf</code> files are ignored, including <code>gitdir</code>,
+<code>gitdir/i</code>, <code>onbranch</code> and <code>hasconfig</code>
+conditions. Include directives produce a boundary diagnostic while
+direct system/global settings remain available. Helper filenames and
 PATH lookups resolve to absolute executable paths once; later
 environment or configuration changes cannot replace or add helpers. A
 helper in the stage checkout, primary repository worktree, Git
@@ -4834,13 +4839,20 @@ aliases on case-insensitive volumes, are refused too, and existing pins
 are checked against each pass's scratch directory. Keep helpers outside
 these agent-writable locations; missing or non-executable helpers also
 return 24 with the setting name and reason, including when a pinned
-helper disappears between stages. Pins without an
-<code>askpass_env</code> mapping are stale or invalid and return 24 with
-a fresh-stage message. Private transport configuration selects the
-captured <code>GIT_ASKPASS</code>, then <code>SSH_ASKPASS</code>, then
-trusted <code>core.askPass</code>, or an empty value when none is
-available, so repository-config askpass commands cannot supply
-credentials, including settings left by an earlier agent. Repository
+helper disappears between stages. The <code>askpass_env</code> pin must
+be a mapping; recognized helper paths must be strings, and
+<code>SSH_ASKPASS_REQUIRE</code>, when present, must be
+<code>never</code>, <code>prefer</code> or <code>force</code>. Missing,
+null, false, non-mapping or wrongly typed records return and latch 24
+with a fresh-stage message during preparation, confirmation,
+publication, completion and status reads. An empty mapping and empty
+helper strings are valid when no helper is selected. An invalid initial
+<code>SSH_ASKPASS_REQUIRE</code> also returns and latches 24 before
+provider launch. Private transport configuration selects the captured
+<code>GIT_ASKPASS</code>, then <code>SSH_ASKPASS</code>, then trusted
+<code>core.askPass</code>, or an empty value when none is available, so
+repository-config askpass commands cannot supply credentials, including
+settings left by an earlier agent. Repository
 <code>credential.helper</code> (including <code>!command</code> forms)
 and <code>core.sshCommand</code> retain their existing behavior; this
 change does not restrict those settings. A helper is pinned by its

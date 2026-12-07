@@ -1269,6 +1269,64 @@ class BoundaryTests(unittest.TestCase):
                     self.assertFalse(marker.exists())
                 self.fixture(check)
 
+    def config_include_askpass(self, scope, condition):
+        for direct in (False, True):
+            with self.subTest(scope=scope, condition=condition, direct=direct):
+                def check(f):
+                    helper, marker = self.askpass_fixture(f)
+                    included_helper = helper.with_name('included-helper')
+                    included_marker = helper.with_name('included-calls')
+                    included_helper.write_text('#!/bin/sh\nprintf "called\\n" >> ' + shlex.quote(str(included_marker)) +
+                                               '\nprintf "included-token\\n"\n')
+                    included_helper.chmod(0o700)
+                    included = f.repo / 'included config'
+                    f.git('config', '--file', str(included), 'core.askPass', str(included_helper))
+                    config = f.root / 'trusted config'
+                    if direct: f.git('config', '--file', str(config), 'core.askPass', str(helper))
+                    selector = {'include': 'include',
+                                'gitdir': 'includeIf.gitdir:' + str(f.repo / '.git'),
+                                'gitdir/i': 'includeIf.gitdir/i:' + str(f.repo / '.git').upper(),
+                                'onbranch': 'includeIf.onbranch:ticket',
+                                'hasconfig': 'includeIf.hasconfig:remote.*.url:' + str(f.origin)}[condition]
+                    f.git('config', '--file', str(config), selector + '.path', str(included))
+                    os.environ['GIT_CONFIG_' + scope.upper()] = str(config)
+                    if scope == 'system': os.environ.pop('GIT_CONFIG_NOSYSTEM', None)
+                    # Prove the condition matches in this checkout and selects
+                    # the included helper when Git follows includes normally.
+                    selected = subprocess.run([f.real, '-C', str(f.repo), 'config', '--includes', '--get', 'core.askPass'],
+                                              env=os.environ.copy(), capture_output=True, text=True, timeout=10)
+                    self.assertEqual(selected.returncode, 0, selected.stderr)
+                    self.assertEqual(selected.stdout.strip(), str(included_helper))
+                    result = self.askpass_begin(f)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    pin = json.loads(f.state.read_text())
+                    for history in (False, True):
+                        fill = self.askpass_fill(f, pin, history)
+                        if direct:
+                            self.assertEqual(fill.returncode, 0, fill.stderr)
+                            self.assertIn('password=fixture-token', fill.stdout)
+                        else: self.assertNotEqual(fill.returncode, 0)
+                        self.assertFalse(included_marker.exists(), 'included helper must never execute')
+                    self.assertEqual(pin['askpass_env'], {'core.askPass': str(helper.resolve())} if direct else {})
+                    self.assertEqual(marker.exists(), direct)
+                    self.assertIn('ignoring ' + scope + ' include/includeIf files', result.stderr)
+                    self.assertNotIn(str(included), result.stderr)
+                    self.assertEqual(f.end(), 0)
+                    self.assertEqual(f.tip('ticket'), f.base)
+                    self.assertEqual(f.tip('main'), f.base)
+                self.fixture(check)
+
+    def test_global_gitdir_include_cannot_select_askpass(self):
+        self.config_include_askpass('global', 'gitdir')
+
+    def test_global_onbranch_include_cannot_select_askpass(self):
+        self.config_include_askpass('global', 'onbranch')
+
+    def test_other_system_and_global_includes_cannot_select_askpass(self):
+        for scope in ('global', 'system'):
+            for condition in ('include', 'gitdir/i', 'hasconfig'):
+                self.config_include_askpass(scope, condition)
+
     @staticmethod
     def askpass_begin(f):
         return subprocess.run([sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-boundary.py'),
@@ -1349,6 +1407,69 @@ class BoundaryTests(unittest.TestCase):
                         else: self.assertFalse(f.snapshot.exists())
                         self.assertEqual(f.tip('ticket'), f.base)
                     self.fixture(check)
+
+    def invalid_askpass_pin(self, value, action):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            pin = json.loads(f.state.read_text())
+            if value == 'missing': del pin['askpass_env']
+            else: pin['askpass_env'] = value
+            f.state.write_text(json.dumps(pin))
+            saved_snapshot = f.snapshot.read_bytes()
+            result = subprocess.run([sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-boundary.py'),
+                                     action, '--repo', str(f.repo), '--state', str(f.state),
+                                     '--branch', 'ticket', '--snapshot', str(f.snapshot),
+                                     '--attempts', str(f.attempts), '--sha', f.base],
+                                    env=os.environ.copy(), capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 24, result.stderr)
+            self.assertIn('Pinned askpass configuration is stale or invalid; prepare a fresh stage', result.stderr)
+            self.assertNotIn('Traceback', result.stderr)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 24)
+            self.assertEqual(f.snapshot.read_bytes(), saved_snapshot)
+            self.assertEqual(f.tip('ticket'), f.base)
+            self.assertEqual(f.tip('main'), f.base)
+        self.fixture(check)
+
+    def test_completion_rejects_malformed_askpass_records_and_latches(self):
+        for value in ({'core.askPass': 42}, None, False, 'missing'):
+            with self.subTest(value=value): self.invalid_askpass_pin(value, 'end')
+
+    def test_status_rejects_malformed_askpass_records_and_latches(self):
+        for value in ({'core.askPass': 42}, None, False, 'missing'):
+            with self.subTest(value=value): self.invalid_askpass_pin(value, 'status')
+
+    def test_askpass_path_types_are_validated_in_every_action(self):
+        for name in ('GIT_ASKPASS', 'SSH_ASKPASS', 'core.askPass'):
+            for action in ('begin', 'confirm', 'publish', 'end', 'status'):
+                with self.subTest(name=name, action=action): self.invalid_askpass_pin({name: 42}, action)
+        # Empty strings are valid absent-helper selections; other JSON types
+        # must fail even when falsey and therefore skipped by path checks.
+        for name in ('GIT_ASKPASS', 'SSH_ASKPASS', 'core.askPass'):
+            self.assertEqual(boundary.Boundary.pinned_askpass({'askpass_env': {name: ''}}), {name: ''})
+            for value in (None, False, [], {}):
+                with self.subTest(name=name, value=value):
+                    with self.assertRaises(boundary.BoundaryError) as invalid:
+                        boundary.Boundary.pinned_askpass({'askpass_env': {name: value}})
+                    self.assertEqual(invalid.exception.code, 24)
+
+    def test_ssh_askpass_require_values_are_validated_in_every_action(self):
+        for value in (42, None, False, [], {}, '', 'always'):
+            for action in ('begin', 'confirm', 'publish', 'end', 'status'):
+                with self.subTest(value=value, action=action):
+                    self.invalid_askpass_pin({'SSH_ASKPASS_REQUIRE': value}, action)
+        for value in ('never', 'prefer', 'force'):
+            self.assertEqual(boundary.Boundary.pinned_askpass({'askpass_env': {'SSH_ASKPASS_REQUIRE': value}}),
+                             {'SSH_ASKPASS_REQUIRE': value})
+
+    def test_initial_ssh_askpass_require_value_is_validated(self):
+        def check(f):
+            os.environ['SSH_ASKPASS_REQUIRE'] = 'always'
+            result = self.askpass_begin(f)
+            self.assertEqual(result.returncode, 24, result.stderr)
+            self.assertIn('Pinned askpass configuration is stale or invalid; prepare a fresh stage', result.stderr)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 24)
+            self.assertFalse(f.snapshot.exists())
+        self.fixture(check)
 
     def test_pinned_askpass_disappears_or_loses_execute_permission_between_stages(self):
         for selected in ('GIT_ASKPASS', 'SSH_ASKPASS', 'core.askPass'):

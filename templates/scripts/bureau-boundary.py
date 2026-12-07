@@ -331,18 +331,26 @@ class Boundary:
         captured = {}
         roots = self.askpass_roots()
         helpers = {key: os.environ[key] for key in ('GIT_ASKPASS', 'SSH_ASKPASS') if key in os.environ}
-        # Select the last trusted scope value, preserving global-over-system
-        # precedence without allowing local, worktree or command scope values.
-        result = subprocess.run([self.git, '-C', str(self.repo), 'config', '--show-scope',
-                                 '--null', '--get-all', 'core.askPass'],
-                                capture_output=True, text=True, timeout=25)
-        if result.returncode not in (0, 1): raise BoundaryError(24, 'core.askPass: trusted configuration unavailable')
-        if result.returncode == 0:
-            fields = result.stdout.split('\0')
-            if fields[-1] != '' or len(fields) % 2 != 1:
-                raise BoundaryError(24, 'core.askPass: trusted configuration unreadable')
-            for scope, value in zip(fields[0:-1:2], fields[1:-1:2]):
-                if scope in ('system', 'global'): helpers['core.askPass'] = value
+        # Included checkout files inherit the including file's scope. Select
+        # direct values only, preserving global-over-system precedence.
+        for scope in ('system', 'global'):
+            if scope == 'system' and os.environ.get('GIT_CONFIG_NOSYSTEM', '').lower() not in ('', '0', 'false', 'no', 'off'):
+                continue
+            result = subprocess.run([self.git, '-C', str(self.repo), 'config', '--' + scope,
+                                     '--no-includes', '--null', '--get-regexp',
+                                     r'^(core\.askpass$|include\.|includeif\.)'],
+                                    capture_output=True, text=True, timeout=25)
+            if result.returncode not in (0, 1): raise BoundaryError(24, 'core.askPass: trusted configuration unavailable')
+            if result.returncode == 0:
+                if not result.stdout.endswith('\0'):
+                    raise BoundaryError(24, 'core.askPass: trusted configuration unreadable')
+                included = False
+                for row in result.stdout[:-1].split('\0'):
+                    key, _, value = row.partition('\n')
+                    if key == 'core.askpass': helpers['core.askPass'] = value
+                    else: included = True
+                if included:
+                    print('core.askPass: ignoring ' + scope + ' include/includeIf files; only direct settings are trusted', file=sys.stderr)
         for name, value in helpers.items():
             # Accept a file or a PATH executable, never a shell expression.
             if not value:
@@ -357,12 +365,17 @@ class Boundary:
             captured[name] = self.check_askpass_path(name, path, roots)
         if 'SSH_ASKPASS_REQUIRE' in os.environ:
             captured['SSH_ASKPASS_REQUIRE'] = os.environ['SSH_ASKPASS_REQUIRE']
-        return captured
+        return self.pinned_askpass({'askpass_env': captured})
 
     @staticmethod
     def pinned_askpass(pin):
         helpers = pin.get('askpass_env')
-        if not isinstance(helpers, dict):
+        if (not isinstance(helpers, dict) or
+                any(name in helpers and not isinstance(helpers[name], str)
+                    for name in ('GIT_ASKPASS', 'SSH_ASKPASS', 'core.askPass')) or
+                ('SSH_ASKPASS_REQUIRE' in helpers and
+                 (not isinstance(helpers['SSH_ASKPASS_REQUIRE'], str) or
+                  helpers['SSH_ASKPASS_REQUIRE'] not in ('never', 'prefer', 'force')))):
             raise BoundaryError(24, 'Pinned askpass configuration is stale or invalid; prepare a fresh stage')
         return helpers
 
@@ -724,7 +737,10 @@ def execute(args):
     if args.action == 'end': return b.end(args.snapshot, args.attempts)
     if args.action == 'confirm': return b.confirms(args.branch, args.base, args.target, args.sha)
     if args.action == 'publish': return b.publish(args.branch, args.base, args.target, args.sha, args.lease)
-    return json.loads(Path(args.state).read_text()).get('blocked', 0) if Path(args.state).exists() else 0
+    if not b.state.exists(): return 0
+    pin = json.loads(b.state.read_text())
+    b.pinned_askpass(pin)
+    return pin.get('blocked', 0)
 
 
 def main():
