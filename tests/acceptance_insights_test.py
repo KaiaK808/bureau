@@ -448,9 +448,9 @@ _bureau_post_comment() { post_comment "$@"; }
         other_attempt = self.ci_job(checks[0], setup, id=9000, run_attempt=2,
                                     check_run_url='https://api.github.com/repos/test/repo/check-runs/9000')
         ci, _ = self.ci_snapshot(checks, [other_attempt, *jobs])
-        self.assertIn('failure causes: CI-caused=3, code-caused=1, unknown=1', ci)
-        for identifier, cause, reason in ((101, 'code-caused', 'test/build step 3 failed after successful setup'),
-                                         (102, 'CI-caused', 'setup step 2 failed before test/build execution'),
+        self.assertIn('failure causes: CI-caused=2, code-caused=2, unknown=1', ci)
+        for identifier, cause, reason in ((101, 'code-caused', 'step 3 failed after a complete successful or skipped prefix'),
+                                         (102, 'code-caused', 'step 2 failed after a complete successful or skipped prefix'),
                                          (103, 'CI-caused', 'platform reported runner communication loss'),
                                          (104, 'CI-caused', 'platform reported job cancellation'),
                                          (105, 'unknown', 'step evidence unavailable')):
@@ -462,24 +462,74 @@ _bureau_post_comment() { post_comment "$@"; }
     def test_ci_code_failure_never_becomes_ci_caused_from_names_or_platform_text(self):
         check = self.ci_check(output=dict(title='The runner has lost communication with the server.'))
         check['name'] = 'Setup runner cancelled platform failure'
-        for name in ('Run tests', 'Build', 'Run npm run build', 'Run pytest'):
+        for name in ('Setup', 'Install dependencies', 'Complete job', 'Runner lost', None):
             with self.subTest(name=name):
                 job = self.ci_job(check); job['steps'][2]['name'] = name
                 ci, _ = self.ci_snapshot([check], [job])
                 self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=1, unknown=0', ci)
-                self.assertIn('; code-caused; evidence: test/build step 3 failed after successful setup', ci)
+                self.assertIn('; code-caused; evidence: step 3 failed after a complete successful or skipped prefix', ci)
+                self.assertNotIn('; CI-caused; evidence:', ci)
+
+    def test_ci_setup_named_assertion_failure_is_code_caused(self):
+        check = self.ci_check()
+        # The project assertion runs in a step whose display name claims setup.
+        steps = [self.ci_step(1, 'Set up job'), self.ci_step(2, 'Setup', 'failure'),
+                 self.ci_step(3, 'Run tests', 'skipped')]
+        ci, _ = self.ci_snapshot([check], [self.ci_job(check, steps)])
+        self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=1, unknown=0', ci)
+        self.assertNotIn('; CI-caused; evidence:', ci)
+
+    def test_ci_omitted_first_step_is_unknown(self):
+        check = self.ci_check()
+        for failed_name in ('Run tests', 'Install dependencies'):
+            with self.subTest(failed_name=failed_name):
+                steps = [self.ci_step(2, 'Setup'), self.ci_step(3, failed_name, 'failure'),
+                         self.ci_step(4, 'Run tests', 'skipped')]
+                ci, _ = self.ci_snapshot([check], [self.ci_job(check, steps)])
+                self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=0, unknown=1', ci)
+
+    def test_ci_omitted_interior_step_is_unknown(self):
+        check = self.ci_check()
+        for failed_name in ('Run tests', 'Install dependencies'):
+            with self.subTest(failed_name=failed_name):
+                steps = [self.ci_step(1, 'Set up job'), self.ci_step(3, failed_name, 'failure'),
+                         self.ci_step(4, 'Run tests', 'skipped')]
+                ci, _ = self.ci_snapshot([check], [self.ci_job(check, steps)])
+                self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=0, unknown=1', ci)
+
+    def test_ci_code_attribution_requires_runner_and_known_prefix(self):
+        check = self.ci_check()
+        for runner in (None, 0, -1, True, '9'):
+            with self.subTest(runner=runner):
+                ci, _ = self.ci_snapshot([check], [self.ci_job(check, runner_id=runner)])
+                self.assertIn('failure causes: CI-caused=0, code-caused=0, unknown=1', ci)
+        for fields in (dict(status=None), dict(status='in_progress'), dict(conclusion=None),
+                       dict(conclusion='unknown'), dict(conclusion='cancelled'), dict(conclusion='timed_out')):
+            with self.subTest(fields=fields):
+                job = self.ci_job(check)
+                job['steps'][1].update(fields)
+                ci, _ = self.ci_snapshot([check], [job])
+                self.assertIn('failure causes: CI-caused=0, code-caused=0, unknown=1', ci)
+
+    def test_ci_complete_success_or_skipped_prefix_needs_no_step_names(self):
+        check = self.ci_check()
+        variants = [[self.ci_step(1, 'Setup', 'failure')],
+                    [self.ci_step(1, 'Run tests', 'skipped'), self.ci_step(2, 'Setup', 'failure')],
+                    [self.ci_step(1, None), self.ci_step(2, None, 'failure')]]
+        for steps in variants:
+            with self.subTest(steps=steps):
+                ci, _ = self.ci_snapshot([check], [self.ci_job(check, list(reversed(steps)))])
+                self.assertIn('failure causes: CI-caused=0, code-caused=1, unknown=0', ci)
                 self.assertNotIn('; CI-caused; evidence:', ci)
 
     def test_ci_unknown_for_ambiguous_steps_generic_cancellation_and_unbound_jobs(self):
         check = self.ci_check()
         base = self.ci_job(check)
-        variants = [dict(steps=None), dict(steps=[]), dict(steps=[self.ci_step(1, 'Run tests', 'failure')]),
-                    dict(steps=[self.ci_step(1, 'Set up job'), self.ci_step(2, 'Custom command', 'failure')]),
-                    dict(steps=[self.ci_step(1, 'Install dependencies', 'failure'), self.ci_step(2, 'Run tests', 'failure')]),
+        variants = [dict(steps=None), dict(steps=[]),
+                    dict(steps=[self.ci_step(1, 'Run tests', 'timed_out')]),
+                    dict(steps=[self.ci_step(1, 'Setup', 'cancelled'), self.ci_step(2, 'Run tests', 'failure')]),
                     dict(steps=[self.ci_step(1, 'Set up job'), self.ci_step(1, 'Run tests', 'failure')]),
-                    dict(steps=[self.ci_step(1, 'Run tests'), self.ci_step(2, 'Install dependencies', 'failure')]),
-                    dict(steps=[self.ci_step(1, 'Custom validation'), self.ci_step(2, 'Install dependencies', 'failure'), self.ci_step(3, 'Run tests', 'skipped')]),
-                    dict(steps=[self.ci_step(1, 'Set up job'), self.ci_step(2, 'Install dependencies', 'failure'), self.ci_step(3, 'Custom validation'), self.ci_step(4, 'Run tests', 'skipped')]),
+                    dict(steps=[self.ci_step(1, 'Setup'), {**self.ci_step(2, 'Run tests', 'failure'), 'status': 'in_progress'}]),
                     dict(head_sha=self.base), dict(check_run_url='https://api.github.com/repos/other/repo/check-runs/101'),
                     dict(run_id=51), dict(id=999), dict(conclusion='cancelled'), dict(status='in_progress')]
         for fields in variants:
@@ -562,7 +612,7 @@ _bureau_post_comment() { post_comment "$@"; }
         self.cli(PR7_BAD_TICKET_LOOKUP='1')
         first = (self.repo/'pr-comment').read_text()
         self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=1, unknown=0', first)
-        self.assertIn('; code-caused; evidence: test/build step 3 failed after successful setup', first)
+        self.assertIn('; code-caused; evidence: step 3 failed after a complete successful or skipped prefix', first)
         self.assertEqual(len((self.repo/'ci-queries').read_text().splitlines()), 2)
         # A retry cannot reclassify the already frozen PR/HEAD from newer job data.
         (self.repo/'ci-job-pages').write_text('unreadable')

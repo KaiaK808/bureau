@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="3dc7ea6d7ed229f7a2630a876a69803b72021d9eaa0f8308b8c0c7d4344febc8">
+<meta name="bureau-source-sha256" content="7de50180f03c4a04e5046af7c065f721cc2c986402ca157458f67fc946f688f0">
 <title>stage-protocol · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1693,19 +1693,26 @@ check per name/app.</li>
 when its numeric ID is available and a fixed evidence reason.
 <code>startup_failure</code> is CI-caused directly. Otherwise job
 evidence must match the pinned HEAD, run ID, job ID, check-run URL,
-status and conclusion. Ordered completed steps establish CI-caused when
-a recognized setup step fails before any test/build execution and later
-test/build steps are skipped; they establish code-caused when a
-recognized test/build step fails after successful setup and all
-preceding steps succeeded. Recognized names cover explicit test/build
-labels, setup/checkout/dependency labels, common runtime setup names and
-standard Actions checkout/setup invocations. Unrecognized or ambiguous
-roles, mixed failures, missing steps and mismatched jobs stay unknown. A
-failed test/build step takes precedence over platform messages.</li>
-<li>Runner loss or platform cancellation requires a matching Actions
-job, completed step evidence without a failed step, an assigned runner
-and an exact explicit platform message in the GitHub Actions check
-output title or summary. Generic cancellation, check names, runner names
+status and conclusion. Code-caused requires an assigned runner and a
+complete execution prefix through the first failed step: step numbers
+are contiguous from 1, each step has completed with a known conclusion,
+every preceding step concluded <code>success</code> or
+<code>skipped</code>, and the first failed step concluded
+<code>failure</code>. A first failed step concluding
+<code>timed_out</code> stays unknown. Step names have no role in either
+class. A step named <code>Setup</code> can contain a project assertion;
+its name alone establishes no cause, and it receives code-caused only
+with the same complete prefix and runner evidence. Missing first or
+interior steps, duplicate numbers, unknown prefix statuses, conflicting
+evidence and mismatched jobs stay unknown. Complete code failure
+evidence takes precedence over platform messages.</li>
+<li>CI-caused is limited to platform signals independent of step names:
+<code>startup_failure</code>, an expired runner queue, or explicit
+runner loss or platform cancellation. Runner loss or platform
+cancellation requires a matching Actions job, complete numbered and
+completed step evidence without a failed step, an assigned runner and an
+exact explicit platform message in the GitHub Actions check output title
+or summary. Generic cancellation, check names, step names, runner names
 and log text establish no cause. Cancelled checks may carry this
 separate attribution without entering the failing total. A queued job
 with no runner assigned and a readable queue timestamp at least

@@ -140,11 +140,6 @@ CI_FAILING = frozenset(('failure', 'timed_out', 'action_required', 'startup_fail
 CI_PENDING = frozenset(('queued', 'in_progress', 'waiting', 'requested', 'pending'))
 CI_RESULTS = CI_FAILING | {'success', 'neutral', 'cancelled', 'skipped', 'stale', 'pending'}
 CI_CAUSES = ('CI-caused', 'code-caused', 'unknown')
-SETUP_STEPS = frozenset(('set up job', 'checkout', 'checkout code', 'check out code',
-                         'setup', 'set up', 'install dependencies', 'restore dependencies', 'restore cache'))
-CODE_STEPS = frozenset(('test', 'tests', 'run tests', 'run test suite', 'unit tests', 'run unit tests',
-                        'integration tests', 'run integration tests', 'build', 'build project', 'run build',
-                        'run npm test', 'run npm run build', 'run pytest'))
 # Exact platform messages only. Generic cancellation and log snippets prove no cause.
 PLATFORM_SIGNALS = {
     'The runner has lost communication with the server.': 'platform reported runner communication loss',
@@ -169,18 +164,6 @@ def ci_pages(repo, host, route, key, deadline):
     if total is not None and (type(total) is not int or total != len(rows)): raise ValueError('incomplete CI pages')
     if not all(isinstance(row, dict) for row in rows): raise ValueError('invalid CI row')
     return rows
-
-
-def step_role(name):
-    if not isinstance(name, str): return None
-    name = ' '.join(name.casefold().split())
-    if name in CODE_STEPS: return 'code'
-    if name == 'complete job' or re.fullmatch(r'post run actions/(?:checkout|setup-(?:node|python|java|go|ruby|dotnet))@[^ ]+', name):
-        return 'cleanup'
-    if (name in SETUP_STEPS or re.fullmatch(r'(?:set up|setup) (?:node(?:\.js)?|python|java|go|ruby|dotnet)(?: [0-9][a-z0-9.*+-]*)?', name)
-            or re.fullmatch(r'run actions/(?:checkout|setup-(?:node|python|java|go|ruby|dotnet))@[^ ]+', name)):
-        return 'setup'
-    return None
 
 
 def ci_job(check, jobs, host, owner, name, head, run, job_id):
@@ -209,28 +192,30 @@ def ci_cause(check, job, grace, now):
         except (ValueError, TypeError, AttributeError): pass
     steps = job.get('steps')
     if not isinstance(steps, list) or not steps: return 'unknown', 'step evidence unavailable'
-    if any(not isinstance(step, dict) or type(step.get('number')) is not int or step['number'] <= 0
-           or step.get('status') != 'completed' or step.get('conclusion') not in
-           ('success', 'failure', 'timed_out', 'skipped', 'cancelled') for step in steps):
+    if any(not isinstance(step, dict) or type(step.get('number')) is not int or step['number'] <= 0 for step in steps):
         return 'unknown', 'incomplete step evidence'
     steps = sorted(steps, key=lambda step: step['number'])
     if len({step['number'] for step in steps}) != len(steps): return 'unknown', 'ambiguous step order'
-    failed = [i for i, step in enumerate(steps) if step['conclusion'] in ('failure', 'timed_out')]
-    if len(failed) == 1:
-        index = failed[0]; step = steps[index]; before = steps[:index]; after = steps[index + 1:]
-        if all(item['conclusion'] == 'success' for item in before):
-            if step_role(step.get('name')) == 'code' and any(step_role(item.get('name')) == 'setup' for item in before):
-                return 'code-caused', f'test/build step {step["number"]} failed after successful setup'
-            if (step_role(step.get('name')) == 'setup'
-                    and all(step_role(item.get('name')) == 'setup' for item in before)
-                    and any(step_role(item.get('name')) == 'code' for item in after)
-                    and all(item['conclusion'] == 'skipped' or step_role(item.get('name')) == 'cleanup' for item in after)):
-                return 'CI-caused', f'setup step {step["number"]} failed before test/build execution'
-    # A failed code step takes precedence above; a generic failure/cancellation
-    # or a runner name alone can never establish platform attribution.
+    failed = next((i for i, step in enumerate(steps) if step.get('conclusion') in ('failure', 'timed_out')), None)
+    # Only the whole execution prefix can prove a code failure. Display names
+    # convey no semantics, and a missing number can conceal an earlier failure.
+    prefix = steps if failed is None else steps[:failed + 1]
+    if [step['number'] for step in prefix] != list(range(1, len(prefix) + 1)):
+        return 'unknown', 'incomplete step evidence'
+    if any(step.get('status') != 'completed' or step.get('conclusion') not in
+           ('success', 'failure', 'timed_out', 'skipped', 'cancelled') for step in prefix):
+        return 'unknown', 'incomplete step evidence'
+    assigned = type(job.get('runner_id')) is int and job['runner_id'] > 0
+    if failed is not None:
+        step = steps[failed]
+        if (assigned and step['conclusion'] == 'failure'
+                and all(item['conclusion'] in ('success', 'skipped') for item in steps[:failed])):
+            return 'code-caused', f'step {step["number"]} failed after a complete successful or skipped prefix'
+        return 'unknown', 'step evidence does not establish a cause'
+    # Complete code failure evidence takes precedence. Platform attribution uses
+    # exact check fields from the bound Actions job, never step or runner names.
     output = check.get('output'); app = check.get('app')
-    if (not failed and isinstance(app, dict) and app.get('slug') == 'github-actions'
-            and type(job.get('runner_id')) is int and job['runner_id'] > 0 and isinstance(output, dict)):
+    if isinstance(app, dict) and app.get('slug') == 'github-actions' and assigned and isinstance(output, dict):
         for field in ('title', 'summary'):
             message = output.get(field)
             if isinstance(message, str) and message.strip() in PLATFORM_SIGNALS:
