@@ -2100,6 +2100,97 @@ p.Path.open=refuse_transcript_read
                 child_env = json.loads((self.root/'claude-env.json').read_text())
                 self.assertEqual(child_env.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'), '1', 'auto-memory guard missing')
 
+    def test_claude_advisor_is_disabled_by_default_for_every_stage(self):
+        self.env.pop('CLAUDE_CODE_DISABLE_ADVISOR_TOOL', None)
+        self.config.write_text('{"agents":{"runner":"claude"}}')
+        for stage, phase in (('spec', None), ('spec_review', None), ('ux', None), ('copy', None),
+                             ('implement', None), ('qa', None), ('code_review', 'correctness'),
+                             ('code_review', 'finding_verifier'), ('merge', None), ('rebase', None),
+                             ('research', None), ('conflict_resolver', None), ('upstream_summary', None)):
+            with self.subTest(stage=stage, phase=phase):
+                extra = ['--phase', phase] if phase else []
+                self.run_provider('--stage', stage, *extra)
+                child = json.loads((self.root/'claude-env.json').read_text())
+                self.assertEqual(child.get('CLAUDE_CODE_DISABLE_ADVISOR_TOOL'), '1', 'advisor guard missing')
+
+    def test_claude_advisor_off_overrides_parent_after_filtering_and_headroom(self):
+        wrapper = self.bin/'headroom'
+        wrapper.write_text('#!/bin/sh\nshift 3\nexec claude "$@"\n'); wrapper.chmod(0o755)
+        for policy, wrapped, inherited in (('default', False, '0'), ('default', True, ''),
+                                           ('clean', False, '0'), ('clean', True, 'false')):
+            with self.subTest(policy=policy, wrapped=wrapped, inherited=inherited):
+                self.config.write_text(json.dumps({'agents':{'runner':'claude', 'headroom_wrap':wrapped,
+                    'implement':{'advisor_enabled':False}}, 'repo':{'untrusted_env':policy}}))
+                self.run_provider(CLAUDE_CODE_DISABLE_ADVISOR_TOOL=inherited, CLAUDE_FAKE_ROOT=str(self.root))
+                for capture in ('claude-env.json', 'claude-auth-env.json'):
+                    child = json.loads((self.root/capture).read_text())
+                    self.assertEqual(child.get('CLAUDE_CODE_DISABLE_ADVISOR_TOOL'), '1', 'advisor guard missing')
+
+    def test_claude_advisor_enabled_only_for_the_configured_stage(self):
+        wrapper = self.bin/'headroom'
+        wrapper.write_text('#!/bin/sh\nshift 3\nexec claude "$@"\n'); wrapper.chmod(0o755)
+        for policy, wrapped in (('default', False), ('clean', True)):
+            self.config.write_text(json.dumps({'agents':{'runner':'claude', 'headroom_wrap':wrapped,
+                'implement':{'advisor_enabled':True}}, 'repo':{'untrusted_env':policy}}))
+            for stage in ('implement', 'research'):
+                with self.subTest(policy=policy, wrapped=wrapped, stage=stage):
+                    self.run_provider('--stage', stage, CLAUDE_CODE_DISABLE_ADVISOR_TOOL='1',
+                                      CLAUDE_FAKE_ROOT=str(self.root))
+                    for capture in ('claude-env.json', 'claude-auth-env.json'):
+                        child = json.loads((self.root/capture).read_text())
+                        if stage == 'implement':
+                            self.assertFalse('CLAUDE_CODE_DISABLE_ADVISOR_TOOL' in child, 'enabled stage retained advisor disable variable')
+                        else: self.assertEqual(child.get('CLAUDE_CODE_DISABLE_ADVISOR_TOOL'), '1')
+
+    def test_claude_advisor_checkout_and_pr_head_cannot_enable_it(self):
+        origin = self.root/'origin.git'
+        checkout = self.root/'checkout'
+        subprocess.run(['git', 'clone', '-q', '--bare', str(self.root), str(origin)], check=True)
+        git_maintenance.disable(origin)
+        subprocess.run(['git', 'clone', '-q', *git_maintenance.CLONE_CONFIG, str(origin), str(checkout)], check=True)
+        self.repo = checkout
+        self.config.write_text(json.dumps({'agents':{'runner':'claude', 'implement':{'model':'trusted-model'}}}))
+        proposed = checkout/'.bureau.json'
+        for source in ('pr-head', 'checkout'):
+            with self.subTest(source=source):
+                config = {'agents':{'runner':'claude',
+                    'implement':{'model':'proposed-model', 'advisor_enabled':source == 'pr-head'}}}
+                proposed.write_text(json.dumps(config))
+                subprocess.run(['git', '-C', str(checkout), 'add', '.bureau.json'], check=True)
+                subprocess.run(['git', '-C', str(checkout), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                                'commit', '-qm', 'test: proposed configuration'], check=True)
+                if source == 'checkout':
+                    config['agents']['implement']['advisor_enabled'] = True
+                    proposed.write_text(json.dumps(config))
+                self.run_provider(BUREAU_CONFIG=str(proposed), CLAUDE_CODE_DISABLE_ADVISOR_TOOL='0')
+                child = json.loads((self.root/'claude-env.json').read_text())
+                self.assertEqual(child.get('CLAUDE_CODE_DISABLE_ADVISOR_TOOL'), '1', 'advisor guard missing')
+                argv = json.loads((self.root/'argv.json').read_text())
+                self.assertEqual(argv[argv.index('--model')+1], 'trusted-model')
+
+    def test_claude_advisor_invalid_values_are_configuration_errors(self):
+        for value in (None, 'true', 'false', '', 0, 1, [], {}):
+            with self.subTest(value=value):
+                self.config.write_text(json.dumps({'agents':{'runner':'claude', 'implement':{'advisor_enabled':value}}}))
+                result = self.run_provider(code=22)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('Bureau provider: agents.implement.advisor_enabled must be a boolean', result.stderr)
+                self.assertFalse((self.root/'claude-auth-env.json').exists(), 'invalid config reached authentication')
+                self.assertFalse((self.root/'argv.json').exists(), 'invalid config launched a stage')
+
+    def test_codex_advisor_environment_is_unchanged(self):
+        for configured in (False, True, 'invalid'):
+            for inherited in (None, '0', '1'):
+                with self.subTest(configured=configured, inherited=inherited):
+                    self.config.write_text(json.dumps({'agents':{'runner':'codex', 'implement':{'advisor_enabled':configured}}}))
+                    self.env.pop('CLAUDE_CODE_DISABLE_ADVISOR_TOOL', None)
+                    env = {} if inherited is None else {'CLAUDE_CODE_DISABLE_ADVISOR_TOOL':inherited}
+                    self.run_provider(**env)
+                    child = json.loads((self.root/'codex-env.json').read_text())
+                    if inherited is None:
+                        self.assertFalse('CLAUDE_CODE_DISABLE_ADVISOR_TOOL' in child, 'Codex gained advisor disable variable')
+                    else: self.assertEqual(child.get('CLAUDE_CODE_DISABLE_ADVISOR_TOOL'), inherited)
+
     def claude_argv(self,config,**env):
         self.config.write_text(json.dumps(config))
         (self.root/'argv.json').unlink(missing_ok=True)
@@ -2219,10 +2310,10 @@ p.Path.open=refuse_transcript_read
                 child,login=self.claude_envs(config,**env)
                 self.assertEqual(child['CLAUDE_CONFIG_DIR'],str(expected))
                 self.assertEqual(login['CLAUDE_CONFIG_DIR'],str(expected))
-                # Profile selection and the mandatory memory guard are child-only.
+                # Profile selection and the mandatory environment guards are child-only.
                 self.assertEqual({k:v for k,v in child.items() if k!='CLAUDE_CONFIG_DIR'},
                                  {**{k:v for k,v in p.untrusted_env({**self.env,**env},'default','claude').items() if k!='CLAUDE_CONFIG_DIR'},
-                                  'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'1'})
+                                  'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'1', 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL':'1'})
                 self.assertEqual(p.configuration('implement',config,{**self.env,**env})['config_dir'],str(expected))
                 # Claude writes its transcript under that directory, and result.json names it there.
                 _,metadata=self.evidence()
@@ -2274,7 +2365,7 @@ p.Path.open=refuse_transcript_read
         child,login=self.claude_envs(config)
         self.assertNotIn('CLAUDE_CONFIG_DIR',child); self.assertNotIn('CLAUDE_CONFIG_DIR',login)
         self.assertEqual(child,{**p.untrusted_env({**self.env,'FAKE_ROOT':self.env['FAKE_ROOT']},'default','claude'),
-                                'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'1'})
+                                'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'1', 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL':'1'})
         # An empty override is no override, as for the other BUREAU_ overrides.
         child,_=self.claude_envs(config,BUREAU_CLAUDE_CONFIG_DIR='')
         self.assertNotIn('CLAUDE_CONFIG_DIR',child)
