@@ -184,7 +184,7 @@ chmod +x "$SANDBOX/.fake-origin.git/hooks/pre-receive"
 pr3_run_implement
 check_eq 18 "$LAST_RC" "11 exit"
 check_eq 2 "$(pr3_pushes)" "11 the end-of-run push and its retry"
-has 'post_comment.*final push of `test-branch` to origin failed twice \(3 commit\(s\) missing on origin\)' "$(calls)" "11 comment names the missing commits"
+has 'post_comment.*final push of `test-branch` to origin failed twice \(the pinned origin could not confirm this head\)' "$(calls)" "11 comment names the failed pinned confirmation"
 hasnt 'move_issue' "$(calls)" "11 no hand-off"
 hasnt $'^gh\tpr\tready' "$(gh_log)" "11 PR not marked ready"
 hasnt '^  pushed ' "$LAST_STDOUT" "11 no push is confirmed"

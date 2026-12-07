@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="1d266dcec5587fc4b44efdcb74bda8fc24950b0ca1708a83458136f6a9c0b8b0">
+<meta name="bureau-source-sha256" content="515e88c5e2d276bb6fab9c258556c20840b3afc0b645be429f1a634233f11968">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1123,13 +1123,25 @@ completeness: they do not validate credentials, discover
 arbitrary/unprefixed secrets, decode encodings/archives/images,
 reconstruct split values or scan commit messages, intermediate commits,
 unchanged lines, untracked files or local credential stores. Only
-literal token formats in added physical lines are checked. The check
-allows 200 changed paths present in head and 1 MiB per file version
-read; non-regular inputs and unsafe paths still present in head fail
-measurement. A report retains at most 20 findings and counts omitted
-findings without releasing the floor. This is a review floor; direct
-human merges and changes after review are outside this scan and still
-require ordinary approval freshness checks.</p>
+literal token formats in added physical lines are checked.</p>
+<p>The check processes changed paths present in head in one sorted pass,
+with a fixed total limit of 5,000 paths checked after unsafe-path
+validation and before any blob read, including the exception policy. A
+range above that total returns blocking <strong>not_measured</strong>
+with reason <code>changed files exceed the secret scan limit</code>,
+zero findings and zero counts; other scan failures keep
+<code>secret scan inputs or result unavailable</code>. Each file retains
+its own blob-validated patch and the 1 MiB limit per file version read;
+each Git command retains its 15-second timeout, with no separate
+scanner-wide timeout in the review caller. Non-regular inputs and unsafe
+paths still present in head fail measurement. Limits are fixed in the
+helper and cannot be changed through environment variables, flags or
+repository settings. A report retains at most 20 findings across the
+whole range, counts omitted and suppressed findings globally, and
+redacts metadata only after the entire scan has completed. Omitted
+findings never release the floor. This is a review floor; direct human
+merges and changes after review are outside this scan and still require
+ordinary approval freshness checks.</p>
 <p><strong>Upgrade:</strong> compare installed runtime drift, resync the
 entire <code>scripts</code> scope, and restart drivers together. Update
 the secret helper and review parser together; incompatible finding
@@ -2747,9 +2759,12 @@ merge-only implement worker reuse, a nonempty valid branch name selects
 <code>origin/&lt;base_branch&gt;</code>; absent/invalid values use the
 symbolic <code>refs/remotes/origin/HEAD</code>, then
 <code>origin/main</code>. An unresolvable selected base disables the
-merge-only rule. Existing on-origin reuse needs no base. Spec workers
-still reset to committed checkpoints; other stage reset/merge policies
-are unchanged</td>
+merge-only rule. Existing on-origin reuse needs no base. A base name the
+publication boundary cannot pin (an invalid or unpinnable base) stops
+with 24 or 18 before the provider starts, and the origin/HEAD fallback
+applies only to merge-only reuse resolution. Spec workers still reset to
+committed checkpoints; other stage reset/merge policies are
+unchanged</td>
 </tr>
 <tr>
 <td><code>repo.test_command</code></td>
@@ -3297,7 +3312,10 @@ or 2), and an explicit nonblank, non-comment
 <code>model</code>, <code>sandbox</code>, <code>reasoning_effort</code>,
 <code>timeout_seconds</code> and silence-watchdog options apply through
 <code>run_stage_for conflict_resolver</code>; there is no separate
-provider integration. Invalid resolver configuration fails closed.</p>
+provider integration. Invalid resolver configuration fails closed.
+Resolver wall-clock timeout rolls back the operation and returns 124;
+timeout alone adds no needs-human label. Provider silence rolls back
+with 25 and <code>timeout_kind: silence</code>.</p>
 <div class="sourceCode" id="cb17"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
 <span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;agents&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>

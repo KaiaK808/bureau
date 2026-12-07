@@ -18,6 +18,7 @@ import uuid
 from unittest.mock import Mock, patch
 
 import git_maintenance
+from runtime_fixture import copy_provider_support, without_boundary
 from selected_cases import selected_cases
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -29,13 +30,8 @@ if CODEX_TMP_PREFIX != 'bureau-codex-':
     isolated = tempfile.TemporaryDirectory(prefix='bureau-pr7-provider-source-')
     atexit.register(isolated.cleanup)
     shutil.copy(SCRIPT.with_name('bureau-doctor.py'), isolated.name)
-    shutil.copy(SCRIPT.with_name('bureau-evidence.py'), isolated.name)
-    shutil.copy(SCRIPT.with_name('bureau-gates.py'), isolated.name)
+    copy_provider_support(SCRIPT.parent, isolated.name)
     shutil.copy(SCRIPT.with_name('bureau-review-config.py'), isolated.name)
-    shutil.copy(SCRIPT.with_name('bureau-activity.py'), isolated.name)
-    shutil.copy(SCRIPT.with_name('bureau-ticket.py'), isolated.name)
-    shutil.copy(SCRIPT.with_name('bureau-process.py'), isolated.name)
-    shutil.copy(SCRIPT.with_name('bureau-insights.sh'), isolated.name)
     source = SCRIPT.read_text().replace("prefix='bureau-codex-'", 'prefix=' + repr(CODEX_TMP_PREFIX))
     SCRIPT = Path(isolated.name) / SCRIPT.name; SCRIPT.write_text(source)
 spec=importlib.util.spec_from_file_location('provider',SCRIPT)
@@ -2191,6 +2187,10 @@ p.Path.open=refuse_transcript_read
     def recorded_env(self,name):
         return json.loads((self.root/name).read_text())
 
+    def child_without_boundary(self, child):
+        evidence, _ = self.evidence()
+        return without_boundary(self, child, evidence/'git-boundary', self.env['PATH'])
+
     def claude_envs(self,config,script=SCRIPT,**env):
         # The environment of the claude child and of its login check, for one call.
         self.config.write_text(json.dumps(config))
@@ -2198,7 +2198,7 @@ p.Path.open=refuse_transcript_read
         result=subprocess.run([sys.executable,str(script),*self.command()[2:]],capture_output=True,text=True,
                               env={**self.env,**env},timeout=12)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        return self.recorded_env('claude-env.json'),self.recorded_env('claude-auth-env.json')
+        return self.child_without_boundary(self.recorded_env('claude-env.json')),self.recorded_env('claude-auth-env.json')
 
     def profile(self,name):
         path=self.root/'profiles'/name; path.mkdir(parents=True,exist_ok=True)
@@ -2246,12 +2246,7 @@ p.Path.open=refuse_transcript_read
         changed="        result['CLAUDE_CONFIG_DIR'] = options['config_dir']\n"
         self.assertEqual(source.count(changed),1,'the control no longer matches the adapter')
         control=self.root/'control'/'bureau-provider.py'; control.parent.mkdir(exist_ok=True)
-        shutil.copy(SCRIPT.with_name('bureau-evidence.py'), control.parent / 'bureau-evidence.py')
-        shutil.copy(SCRIPT.with_name('bureau-gates.py'), control.parent / 'bureau-gates.py')
-        shutil.copy(SCRIPT.with_name('bureau-activity.py'), control.parent / 'bureau-activity.py')
-        shutil.copy(SCRIPT.with_name('bureau-ticket.py'), control.parent / 'bureau-ticket.py')
-        shutil.copy(SCRIPT.with_name('bureau-insights.sh'), control.parent / 'bureau-insights.sh')
-        shutil.copy(SCRIPT.with_name('bureau-process.py'), control.parent / 'bureau-process.py')
+        copy_provider_support(SCRIPT.parent, control.parent)
         control.write_text(source.replace(changed,'        pass\n'))
         return control
 
@@ -2327,14 +2322,14 @@ p.Path.open=refuse_transcript_read
         tmp=self.root/'tmp'; tmp.mkdir(); self.env['TMPDIR']=str(tmp)
         baseline={'agents':{'runner':'codex'}}
         self.config.write_text(json.dumps(baseline)); self.run_provider()
-        before=self.recorded_env('codex-env.json')
+        before=self.child_without_boundary(self.recorded_env('codex-env.json'))
         for provider,env in (({'config_dir':str(lean)},{}),({'config_dir':'relative'},{}),({'config_dir':42},{}),
                              ({},{'BUREAU_CLAUDE_CONFIG_DIR':str(lean)}),({},{'BUREAU_CLAUDE_CONFIG_DIR':'relative'})):
             with self.subTest(provider=provider,env=env):
                 config={'agents':{'runner':'codex','providers':{'claude':provider}}}
                 self.config.write_text(json.dumps(config))
                 self.run_provider(**env)
-                after=self.recorded_env('codex-env.json')
+                after=self.child_without_boundary(self.recorded_env('codex-env.json'))
                 self.assertEqual(after.get('CLAUDE_CONFIG_DIR'),self.env['CLAUDE_CONFIG_DIR'])
                 self.assertEqual({k:v for k,v in after.items() if k not in env},{k:v for k,v in before.items() if k not in env})
                 self.assertNotIn('config_dir',json.loads(self.run_provider('--describe',**env).stdout))

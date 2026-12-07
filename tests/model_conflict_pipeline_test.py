@@ -94,13 +94,13 @@ class ConflictPipelineTests(unittest.TestCase):
         self.assertEqual(json.loads(self.f.linear.read_text())['T-1']['state']['id'],'build_review')
         self.assertIn('fetched lease',result.stdout)
 
-    def test_rebase_lost_lease_is_19_and_preserves_remote_writer(self):
+    def test_rebase_ticket_change_is_25_and_preserves_remote_writer(self):
         self.prepare_rebase()
         later=self.git('commit-tree',self.old_head+'^{tree}','-p',self.old_head,'-m','Concurrent remote human')
         self.git('push','-q','origin',later+':refs/heads/remote-writer')
         self.env['CONFLICT_REMOTE_ADVANCE']=later
         result=self.run_worker('rebase-pipeline.sh')
-        self.assertEqual(result.returncode,19,result.stdout+result.stderr)
+        self.assertEqual(result.returncode,25,result.stdout+result.stderr)
         self.assertEqual(self.git('ls-remote','origin','refs/heads/001-task').split()[0],later)
         self.assertIn('needs-human',[v['name'] for v in json.loads(self.f.linear.read_text())['T-1']['labels']['nodes']])
 

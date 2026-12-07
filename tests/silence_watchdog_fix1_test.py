@@ -52,8 +52,8 @@ class ProviderRegressions(unittest.TestCase):
 
     def test_watchdog_off_inherited_stdout_preserves_success(self):
         self.configure('codex', silence=0, wall=30)
-        # Watchdog-off handling deliberately observes rather than owns this child.
-        # Clean it here even when the baseline returns the erroneous 22.
+        # Every pass owns its writers, including with the watchdog disabled.
+        # Retain fallback cleanup so a broken drain cannot leak this fixture.
         try:
             result, meta, _ = self.run_provider('inherited-stdout', code=None, outer_timeout=45)
         finally:
@@ -73,6 +73,24 @@ class ProviderRegressions(unittest.TestCase):
         self.assertEqual(0, result.returncode, 'watchdog-off pipe observation discarded success: '+result.stderr)
         self.assertEqual('finished',json.loads(result.stdout)['value'])
         self.assertEqual('complete',meta['outcome'])
+
+    def test_watchdog_off_stream_error_preserves_success(self):
+        # Owned writers now close the inherited pipe. Inject a reader failure
+        # after stdout capture so the observational-error guard stays reachable.
+        self.configure('codex', silence=0, wall=10)
+        options = watchdog.p.configuration('implement', json.loads(self.config.read_text()), {})
+        evidence = self.root/'reader-error'; evidence.mkdir()
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.object(watchdog.p.a.Activity, 'line', side_effect=OSError('injected stream observation failure')) as observed:
+            try:
+                code, text, metadata = watchdog.p._run(options, 'fixture', '', self.root, evidence, self.schema)
+            except OSError as exc:
+                self.fail('watchdog-off pipe observation discarded success: '+str(exc))
+        self.assertGreater(observed.call_count, 0, 'stream-error injection never reached the reader')
+        self.assertEqual(code, 0, 'watchdog-off pipe observation discarded success')
+        self.assertEqual(json.loads(text)['value'], 'finished')
+        self.assertEqual(metadata['outcome'], 'complete')
+        self.no_survivors()
 
 
 class Table:
@@ -240,7 +258,11 @@ def interrupted(sig, frame):
 signal.signal(signal.SIGTERM,interrupted)
 (root/('started-'+phase)).touch()
 deadline=time.monotonic()+5
-while len(list(root.glob('started-*')))<3 and time.monotonic()<deadline: time.sleep(.01)
+while len(list(root.glob('started-*')))<3 and time.monotonic()<deadline:
+    # Serialized boundary preparation is fixture coordination, not silence.
+    print(json.dumps(dict(type='stream_event',event=dict(type='content_block_delta',delta=dict(type='text_delta',text='waiting for specialists')))),flush=True)
+    time.sleep(.08)
+assert len(list(root.glob('started-*')))==3, 'specialists did not rendezvous'
 if phase=='correctness': (root/'state').write_text(json.loads((root/'control').read_text())['target'])
 else:
     until=time.monotonic()+2

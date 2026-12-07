@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -24,10 +25,10 @@ class ReviewBaseTests(unittest.TestCase):
         self.probe = self.root / 'review-probes'; self.probe.mkdir()
         self.env['REVIEW_PROBE'] = str(self.probe)
         self.git_log = self.root / 'git-calls'
-        self.env.update(REAL_GIT=shutil.which('git'), GIT_PROBE_LOG=str(self.git_log))
+        self.env.update(REAL_GIT=shutil.which('git'), BUREAU_TEST_GIT_PROBE_LOG=str(self.git_log))
         wrapper = self.root / 'bin/git'
         wrapper.write_text('#!' + sys.executable + '\n' + '''import json, os, sys
-with open(os.environ['GIT_PROBE_LOG'],'a') as out: out.write(json.dumps(sys.argv[1:])+'\\n')
+with open(os.environ['BUREAU_TEST_GIT_PROBE_LOG'],'a') as out: out.write(json.dumps(sys.argv[1:])+'\\n')
 os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
 ''')
         wrapper.chmod(0o755)
@@ -81,7 +82,8 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
         self.assertEqual((record['head'],record['base'],record['base_ref']),(head,base,target))
         self.assertNotEqual(record['reviewed_head'],head)
         calls=[json.loads(line) for line in self.git_log.read_text().splitlines()]
-        fetches=[args for args in calls if 'fetch' in args]
+        fetches=[args for args in calls if 'fetch' in args and not args[0].startswith('--git-dir=')]
+        # Private boundary history reads cannot refresh the review's pinned base.
         self.assertEqual(len(fetches),2,'the pinned-base merge helper must not fetch a newer mutable base')
 
     def test_main_review_keeps_pinned_inputs_after_validation_merge(self):
@@ -151,8 +153,19 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
 
     def test_remote_base_change_during_review_cannot_publish_approval(self):
         self.stacked()
-        worker,result=self.review(code=18,REVIEW_ADVANCE_REF='stack/parent',REVIEW_MOVE_SHA=self.git('rev-parse','origin/main'))
-        self.assertIn('PR head or base advanced during review',result.stdout)
+        worker,result=self.review(code=25,REVIEW_ADVANCE_REF='stack/parent',REVIEW_MOVE_SHA=self.git('rev-parse','origin/main'))
+        comments=json.loads(self.fixture.linear.read_text())['T-1']['comments']['nodes']
+        boundary_comments=[comment for comment in comments if 'Agent Git publication boundary held' in comment['body']]
+        self.assertEqual(len(boundary_comments),1,comments)
+        preserved=re.search(r'^code-review failed \(exit 25\)\. Specialist outputs preserved at (.+)$',result.stderr,re.MULTILINE)
+        self.assertIsNotNone(preserved,result.stderr)
+        specialist_outputs=Path(preserved.group(1))
+        self.assertTrue(specialist_outputs.is_dir(),str(specialist_outputs))
+        specialist_errors=[specialist_outputs/(phase+'.stderr') for phase in ('correctness','security','performance')]
+        self.assertTrue(any(path.is_file() and re.search(r'Agent Git publication boundary held[^\n]*\(25\)',path.read_text())
+                            for path in specialist_errors),'missing boundary hold diagnostic in preserved specialist stderr')
+        labels=json.loads(self.fixture.linear.read_text())['T-1']['labels']['nodes']
+        self.assertIn('needs-human',[label['name'] for label in labels])
         self.assertEqual(len(list(self.probe.glob('*.json'))),3)
         self.assertFalse((self.repo/'.git/bureau/review-stops.json').exists())
         self.assertEqual(json.loads(self.fixture.linear.read_text())['T-1']['state']['id'],'build_review')
@@ -160,6 +173,30 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
         self.assertNotIn(['pr','comment'],[args[:2] for args in calls])
         self.assertNotIn(['pr','merge'],[args[:2] for args in calls])
         self.assertTrue((worker/'parent-later.txt').exists(),'preserve the checked local validation merge')
+
+    def test_forward_base_advance_after_agents_reaches_pipeline_freshness_check(self):
+        base=self.stacked()
+        # Prepare a descendant commit, then keep the remote at the reviewed
+        # base until the final gh read, after every provider boundary end read.
+        advanced=self.commit_file('stack/parent','late-parent.txt','Late target work\n')
+        self.git('--git-dir',str(self.fixture.origin),'update-ref','refs/heads/stack/parent',base)
+        worker,result=self.review(code=18,REVIEW_LATE_ADVANCE_REF='stack/parent',REVIEW_MOVE_SHA=advanced)
+        self.assertEqual(self.git('--git-dir',str(self.fixture.origin),'rev-parse','refs/heads/stack/parent'),advanced)
+        self.assertEqual(self.git('merge-base',base,advanced),base,'the late move must be forward')
+        self.assertTrue((self.probe/'late-ref-mutated').exists())
+        self.assertIn('PR head or base advanced during review',result.stdout)
+        self.assertNotIn('Agent Git publication boundary held',result.stdout+result.stderr)
+        self.assertEqual(len(list(self.probe.glob('*.json'))),3)
+        self.assertFalse((self.repo/'.git/bureau/review-stops.json').exists())
+        item=json.loads(self.fixture.linear.read_text())['T-1']
+        self.assertFalse(any('Agent Git publication boundary held' in comment['body'] for comment in item['comments']['nodes']),item['comments'])
+        self.assertEqual(item['state']['id'],'build_review')
+        self.assertNotIn('needs-human',[label['name'] for label in item['labels']['nodes']])
+        calls=[json.loads(line) for line in self.fixture.gh_log.read_text().splitlines()]
+        self.assertNotIn(['pr','comment'],[args[:2] for args in calls])
+        self.assertNotIn(['pr','merge'],[args[:2] for args in calls])
+        self.assertTrue((worker/'parent-later.txt').exists(),'preserve the checked local validation merge')
+        self.assertFalse((worker/'late-parent.txt').exists(),'do not absorb the unreviewed advance')
 
     def test_pinned_base_helper_resolves_its_own_conflict_markers(self):
         self.git('checkout','-qb','stack/parent','main')

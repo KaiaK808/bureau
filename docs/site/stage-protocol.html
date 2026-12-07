@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="be53571acd3e18b041e218bef95833835369e0d1b782f58a8504d5dd7db26555">
+<meta name="bureau-source-sha256" content="bdd2fcb5febb5a943ee4f028326df7734d26377a3290f303a4668fcab90a382c">
 <title>stage-protocol · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -439,7 +439,9 @@ consistently through classification and rechecks. A selected ref that
 does not resolve to a commit disables merge-only acceptance; do not
 silently substitute another base. This resolution applies to the
 merge-only rule; other stages' reset/merge policies keep their existing
-behavior.</p>
+behavior. A base name the publication boundary cannot pin (an invalid or
+unpinnable base) stops with 24 or 18 before the provider starts, and the
+origin/HEAD fallback applies only to merge-only reuse resolution.</p>
 <p>Pin HEAD and origin's issue tip alongside the base; require origin's
 issue tip to be an ancestor of HEAD. Inspect exactly
 <code>git rev-list &lt;issue-tip&gt;..&lt;HEAD&gt; --not &lt;base-tip&gt;</code>.
@@ -1015,7 +1017,9 @@ commits finish does it regenerate final outputs and run the external
 check. Missing/red checks, invalid file/index changes, provider
 errors/timeouts, exhausted budgets and persistence failures abort the
 entire operation and restore the original branch, HEAD, index and
-checkout. The parent applies a human hold and returns 17.
+checkout. The parent applies a human hold and returns 17 for ordinary
+repair failures. A resolver wall-clock timeout returns 124 after
+rollback; timeout alone adds no needs-human label.
 Authentication/ownership/read failures preserve their protocol codes. PR
 9 withdrawal checkpoints run before spending, after provider/check
 completion and before continuation/commit/publication;
@@ -1029,12 +1033,14 @@ specialist context, approval reuse and receipts. An old-head approval
 cannot cover the new source. Other writer stages publish through their
 ordinary normal-push flow. Rebase publication alone uses
 <code>--force-with-lease=refs/heads/&lt;branch&gt;:&lt;fetched-sha&gt;</code>;
-a lost lease retains exit 19. Successful rebase and owned Merge base
-refresh return changed work to fresh Build Review; refresh keeps its
-exit-20 handoff. Green repair never changes security/BLOCK floors,
-review-round accounting or strict merge gates. No implement force-push
-is introduced. The existing snapshot, external-write and
-concurrent-writer limits still apply.</p>
+a lease rejected during trusted publication retains exit 19. A
+ticket-ref change detected during the agent pass or before publication
+instead holds with 25 and preserves the remote writer. Successful rebase
+and owned Merge base refresh return changed work to fresh Build Review;
+refresh keeps its exit-20 handoff. Green repair never changes
+security/BLOCK floors, review-round accounting or strict merge gates. No
+implement force-push is introduced. The existing snapshot,
+external-write and concurrent-writer limits still apply.</p>
 <h2 id="review-convergence">Review convergence</h2>
 <p>The three specialists still run in parallel.
 <code>bureau-review.py</code> uses deterministic merge only when each

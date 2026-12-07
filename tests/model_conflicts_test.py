@@ -152,9 +152,10 @@ class ModelConflictTests(unittest.TestCase):
                      'model-fixture',str(self.scripts),self.base]
         else:
             command=['/bin/bash','-e','-o','pipefail','-c','source "$1/bureau-config.sh"; rc=0; '
+                     'BRANCH=feature; bureau_publication_prepare; '
                      '( bureau_exec_runtime python3 -I "$1/bureau-conflicts.py" --repo "$PWD" --config "$BUREAU_CONFIG" '
                      '--base "$2" --issue TEAM-1 --operation rebase ) || rc=$?; '
-                     'bureau_ticket_checkpoint TEAM-1; case "$rc" in 0|10|16|21|25|26|27|130) exit "$rc";; esac; '
+                     'bureau_ticket_checkpoint TEAM-1; case "$rc" in 0|10|16|21|25|26|27|124|130) exit "$rc";; esac; '
                      'mark_needs_human TEAM-1 rebase 17 || true; exit 17',
                      'model-fixture',str(self.scripts),self.base]
         self.result=subprocess.run(command,cwd=self.repo,env=self.env,capture_output=True,text=True,timeout=35)
@@ -212,7 +213,8 @@ class ModelConflictTests(unittest.TestCase):
 
     def test_provider_timeout_rolls_back_and_consumes_attempt(self):
         self.diverge(); self.control['mode']='timeout'; self.settings['agents']['conflict_resolver']['timeout_seconds']=.3
-        self.refused(); self.assertEqual(len(self.records()),1)
+        self.refused(code=124); self.assertEqual(len(self.records()),1)
+        self.assertEqual(self.calls(),['provider'])
 
     def test_false_resolved_claim_is_rejected(self):
         self.diverge(); self.control['mode']='false'; self.refused(); self.assertEqual(len(self.records()),1)
@@ -247,7 +249,9 @@ class ModelConflictTests(unittest.TestCase):
             if branch=='feature':
                 self.git('push','-q','origin','feature')
                 self.head=self.remote=self.git('rev-parse','HEAD')
-            else: self.base=self.git('rev-parse','HEAD')
+            else:
+                self.git('push','-q','origin','main')
+                self.base=self.git('rev-parse','HEAD')
         self.git('checkout','-q','feature'); self.control['resolved_text']=resolved
         self.settings['repo']['test_command']=shlex.join([sys.executable,'-c',
             "from pathlib import Path; assert Path('notes.md').read_text() == "+repr(resolved)])

@@ -27,8 +27,8 @@ dir="\$PWD"
 while :; do
   case "\${args[0]:-}" in
     -C) dir="\${args[1]}"; args=("\${args[@]:2}") ;;
-    -c) args=("\${args[@]:2}") ;;
-    --config-env=*) args=("\${args[@]:1}") ;;
+    -c|--git-dir|--work-tree|--config-env) args=("\${args[@]:2}") ;;
+    --config-env=*|--git-dir=*|--work-tree=*|--no-replace-objects|--literal-pathspecs|--no-optional-locks|--bare) args=("\${args[@]:1}") ;;
     *) break ;;
   esac
 done

@@ -72,6 +72,15 @@ if args[:2] == ['pr', 'list']:
     else: print(number)
 elif args[:2] == ['pr', 'view']:
     number = int(args[2]); fields = args[args.index('--json')+1]
+    # This field set is requested only by the pipeline's final freshness check,
+    # after all provider boundary end reads, including the review merger.
+    if (fields == 'state,baseRefName,headRefName,headRefOid' and os.environ.get('REVIEW_LATE_ADVANCE_REF')
+            and len(list(pathlib.Path(os.environ['REVIEW_PROBE']).glob('*.json'))) == 3):
+        marker = pathlib.Path(os.environ['REVIEW_PROBE'], 'late-ref-mutated')
+        if not marker.exists():
+            subprocess.run(['git','--git-dir',os.environ['ORIGIN_FIXTURE'],'update-ref',
+                'refs/heads/'+os.environ['REVIEW_LATE_ADVANCE_REF'],os.environ['REVIEW_MOVE_SHA']],check=True)
+            marker.touch()
     metadata = {'state':'OPEN','baseRefName':os.environ.get('PR_BASE_REF','main'),'headRefName':f'{number:03d}-task'}
     if fields in ('baseRefName,headRefName,headRefOid','state,baseRefName,headRefName,headRefOid'):
         metadata['headRefOid'] = subprocess.check_output(['git','--git-dir',os.environ['ORIGIN_FIXTURE'],

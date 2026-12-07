@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 import git_maintenance
 
@@ -89,6 +90,11 @@ class ProcessGroupTests(unittest.TestCase):
 
     def assert_handlers_restored(self):
         for sig, handler in self.previous.items(): self.assertEqual(signal.getsignal(sig), handler)
+
+    def provider_launcher(self):
+        # Keep subprocess.run's real Git calls outside the provider launch mock.
+        local = SimpleNamespace(**{**vars(subprocess), 'Popen': Mock(return_value=self.child)})
+        return patch.object(p, 'subprocess', local)
 
     def outside(self, options):
         with patch.object(p, 'evidence_store', return_value=p.e.Store(self.control)), \
@@ -544,10 +550,13 @@ class ProcessGroupTests(unittest.TestCase):
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
             return None, None
         self.child.communicate.side_effect = communicate
-        with patch.object(p.subprocess, 'Popen', return_value=self.child), patch.object(p.os, 'killpg', side_effect=denied()):
+        with self.provider_launcher(), patch.object(p.a.OwnedProcesses, 'signal', side_effect=denied()) as signalling:
             code, _, metadata = p._run(options, 'fixture', '', self.root, self.root)
+        self.assertGreater(signalling.call_count, 0)
         self.assertEqual(code, 130)
         self.assertEqual(metadata['outcome'], 'cancelled')
+        self.assertEqual(metadata['termination_uncertain'], str(denied()))
+        self.assertEqual(metadata['failure_cause'], 'human_hold')
         self.assert_handlers_restored()
 
     def test_runtime_registration_eperm_preserves_failure_and_reaps(self):
@@ -581,15 +590,15 @@ class ProcessGroupTests(unittest.TestCase):
             with self.assertRaises(subprocess.TimeoutExpired): r.shell(self.root, 'fixture', timeout=1)
         self.assertEqual(self.child.communicate.call_count, 1)
 
-    def test_provider_timeout_with_live_descendant_stays_124(self):
+    def test_provider_timeout_signal_eperm_with_unreaped_child_stays_124(self):
         options = p.configuration('implement', {'agents': {'runner': 'claude'}}, {})
         options.update(untrusted_env='default', timeout=1)
         self.child.communicate.side_effect = subprocess.TimeoutExpired('fixture', 1)
-        with patch.object(p.subprocess, 'Popen', return_value=self.child), \
-                patch.object(p.os, 'killpg', side_effect=denied()), \
-                patch.object(p.pg, 'inspect_groups', return_value={self.child.pid}), \
+        with self.provider_launcher(), \
+                patch.object(p.a.OwnedProcesses, 'signal', side_effect=denied()) as signalling, \
                 patch.object(p.time, 'monotonic', side_effect=itertools.count(0, 2)):
             code, _, metadata = p._run(options, 'fixture', '', self.root, self.root)
+        self.assertGreater(signalling.call_count, 0)
         self.assertEqual(code, 124)
         self.assertEqual(metadata['outcome'], 'timeout')
         self.assertTrue(metadata['termination_uncertain'])
@@ -640,8 +649,8 @@ provider() { echo pass >> events; return "$3"; }
         self.child.communicate.side_effect = [subprocess.TimeoutExpired('fixture', 1), (None, None), (None, None)]
         with patch.dict(os.environ, {'BUREAU_RUN_ID': run, 'BUREAU_CURRENT_ISSUE': 'TST-1'}), \
                 patch.object(p, 'evidence_store', return_value=p.e.Store(self.control)), \
-                patch.object(p.subprocess, 'Popen', return_value=self.child), \
-                patch.object(p.os, 'killpg', side_effect=denied()), \
+                self.provider_launcher(), \
+                patch.object(p.a.OwnedProcesses, 'signal', side_effect=denied()), \
                 patch.object(p.time, 'monotonic', side_effect=itertools.count(0, 2)):
             code, _, metadata = p._run(options, 'fixture', '', self.root, self.root)
         self.assertEqual(code, 124)

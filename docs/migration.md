@@ -9,7 +9,7 @@ Review comments must carry the exact issue heading and an unambiguous reserved h
 
 An upgrade that refreshes installed assets has two steps: update the **Bureau source skill**, then resync its assets into **each adopting repository**. Updating the source clone alone leaves installed scripts and commands unchanged. `/bureau-init --update` edits configuration; it does not upgrade installed assets.
 
-This guide upgrades installations from the official [KaiaK808/bureau](https://github.com/KaiaK808/bureau) source: legacy untagged installations, v2.0.0 installations, the v3 release candidates, v3.0.0, v3.0.1, v3.0.2, the v3.1 release candidates, v3.1.0, the v3.2 release candidate, v3.2.0, v3.2.1, the v3.3 release candidates, v3.3.0, v3.4.0, v3.4.1, v3.5.0, v3.5.1, v3.6.0, v3.7.0, v3.8.0, v3.9.0 and v3.9.2 to **Bureau v3.10.0**, dated 2026-11-28, published on 2026-11-28 as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0). The commands below require the selected release's source skill. See the [v3.10.0 release notes](release-notes.md), the previous stable [v3.9.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.2) and its [release notes](release-notes-v3.9.2.md), the earlier [v3.9.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.0) and its [release notes](release-notes-v3.9.0.md), the earlier [v3.8.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.8.0) and its [release notes](release-notes-v3.8.0.md), the earlier [v3.7.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.7.0) and its [release notes](release-notes-v3.7.0.md), the earlier [v3.6.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.6.0) and its [release notes](release-notes-v3.6.0.md), the earlier [v3.5.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.1) and its [release notes](release-notes-v3.5.1.md), the earlier [v3.5.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.0) and its [release notes](release-notes-v3.5.0.md), the earlier [v3.4.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.1) and its [release notes](release-notes-v3.4.1.md), the earlier [v3.4.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.0) and its [release notes](release-notes-v3.4.0.md), the [v3.3.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.3.0) and its [release notes](release-notes-v3.3.0.md) (the candidates: [v3.3.0-rc.2](release-notes-v3.3.0-rc.2.md), [v3.3.0-rc.1](release-notes-v3.3.0-rc.1.md)), the [v3.2.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.1) and its [release notes](release-notes-v3.2.1.md), the [v3.2.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.0) and its [release notes](release-notes-v3.2.0.md) (the candidate: [v3.2.0-rc.1](release-notes-v3.2.0-rc.1.md)), the [v3.1.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.1.0) and its [release notes](release-notes-v3.1.0.md) (the candidates: [v3.1.0-rc.2](release-notes-v3.1.0-rc.2.md), [v3.1.0-rc.1](release-notes-v3.1.0-rc.1.md)), the [v3.0.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.0.2) and its [release notes](release-notes-v3.0.2.md), the [v3.0.1 release notes](release-notes-v3.0.1.md), the [v3.0.0 release notes](release-notes-v3.0.0.md) (the candidates: [v3.0.0-rc.2](release-notes-v3.0.0-rc.2.md), [v3.0.0-rc.1](release-notes-v3.0.0-rc.1.md)), the previous major [v2.0.0 release](https://github.com/KaiaK808/bureau/releases/tag/v2.0.0) and its [release notes](release-notes-v2.0.0.md), the [changelog](../CHANGELOG.md) and the [release process](releases.md). A Bureau major version marks operational changes (v2.0.0: explicit worker ownership; v3: the exit-code contract, see [Upgrade to v3](#upgrade-to-v3)); it does not require configuration schema v2. v3.1 through v3.4 keep that contract; v3.5 adds quiet waits 28/29 and v3.7 adds human holds 30/31, requiring coordinated consumers; see [Upgrade to v3.1](#upgrade-to-v31), [Upgrade to v3.2](#upgrade-to-v32), [Upgrade to v3.3](#upgrade-to-v33), [Upgrade to v3.4](#upgrade-to-v34), [Upgrade to v3.4.1](#upgrade-to-v341), [Upgrade to v3.5](#upgrade-to-v35), [Upgrade to v3.5.1](#upgrade-to-v351), [Upgrade to v3.6](#upgrade-to-v36), [Upgrade to v3.7](#upgrade-to-v37), [Upgrade to v3.8](#upgrade-to-v38), [Upgrade to v3.9](#upgrade-to-v39), [Upgrade to v3.9.2](#upgrade-to-v392) and [Upgrade from v3.9.2](#upgrade-from-v392).
+This guide upgrades installations from the official [KaiaK808/bureau](https://github.com/KaiaK808/bureau) source: legacy untagged installations, v2.0.0 installations, the v3 release candidates, v3.0.0, v3.0.1, v3.0.2, the v3.1 release candidates, v3.1.0, the v3.2 release candidate, v3.2.0, v3.2.1, the v3.3 release candidates, v3.3.0, v3.4.0, v3.4.1, v3.5.0, v3.5.1, v3.6.0, v3.7.0, v3.8.0, v3.9.0, v3.9.2 and v3.10.0 to **Bureau v3.11.0**, dated 2026-12-02, published on 2026-12-02 as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0). The commands below require the selected release's source skill. See the [v3.11.0 release notes](release-notes.md), the previous stable [v3.10.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0) and its [release notes](release-notes-v3.10.0.md), the earlier [v3.9.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.2) and its [release notes](release-notes-v3.9.2.md), the earlier [v3.9.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.0) and its [release notes](release-notes-v3.9.0.md), the earlier [v3.8.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.8.0) and its [release notes](release-notes-v3.8.0.md), the earlier [v3.7.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.7.0) and its [release notes](release-notes-v3.7.0.md), the earlier [v3.6.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.6.0) and its [release notes](release-notes-v3.6.0.md), the earlier [v3.5.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.1) and its [release notes](release-notes-v3.5.1.md), the earlier [v3.5.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.0) and its [release notes](release-notes-v3.5.0.md), the earlier [v3.4.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.1) and its [release notes](release-notes-v3.4.1.md), the earlier [v3.4.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.0) and its [release notes](release-notes-v3.4.0.md), the [v3.3.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.3.0) and its [release notes](release-notes-v3.3.0.md) (the candidates: [v3.3.0-rc.2](release-notes-v3.3.0-rc.2.md), [v3.3.0-rc.1](release-notes-v3.3.0-rc.1.md)), the [v3.2.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.1) and its [release notes](release-notes-v3.2.1.md), the [v3.2.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.0) and its [release notes](release-notes-v3.2.0.md) (the candidate: [v3.2.0-rc.1](release-notes-v3.2.0-rc.1.md)), the [v3.1.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.1.0) and its [release notes](release-notes-v3.1.0.md) (the candidates: [v3.1.0-rc.2](release-notes-v3.1.0-rc.2.md), [v3.1.0-rc.1](release-notes-v3.1.0-rc.1.md)), the [v3.0.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.0.2) and its [release notes](release-notes-v3.0.2.md), the [v3.0.1 release notes](release-notes-v3.0.1.md), the [v3.0.0 release notes](release-notes-v3.0.0.md) (the candidates: [v3.0.0-rc.2](release-notes-v3.0.0-rc.2.md), [v3.0.0-rc.1](release-notes-v3.0.0-rc.1.md)), the previous major [v2.0.0 release](https://github.com/KaiaK808/bureau/releases/tag/v2.0.0) and its [release notes](release-notes-v2.0.0.md), the [changelog](../CHANGELOG.md) and the [release process](releases.md). A Bureau major version marks operational changes (v2.0.0: explicit worker ownership; v3: the exit-code contract, see [Upgrade to v3](#upgrade-to-v3)); it does not require configuration schema v2. v3.1 through v3.4 keep that contract; v3.5 adds quiet waits 28/29 and v3.7 adds human holds 30/31, requiring coordinated consumers; see [Upgrade to v3.1](#upgrade-to-v31), [Upgrade to v3.2](#upgrade-to-v32), [Upgrade to v3.3](#upgrade-to-v33), [Upgrade to v3.4](#upgrade-to-v34), [Upgrade to v3.4.1](#upgrade-to-v341), [Upgrade to v3.5](#upgrade-to-v35), [Upgrade to v3.5.1](#upgrade-to-v351), [Upgrade to v3.6](#upgrade-to-v36), [Upgrade to v3.7](#upgrade-to-v37), [Upgrade to v3.8](#upgrade-to-v38), [Upgrade to v3.9](#upgrade-to-v39), [Upgrade to v3.9.2](#upgrade-to-v392), [Upgrade from v3.9.2](#upgrade-from-v392) and [Upgrade from v3.10.0](#upgrade-from-v3100).
 
 ## Implementation decision holds
 
@@ -59,10 +59,10 @@ git -C "$BUREAU_SOURCE" rev-parse HEAD
 
 For a Codex-only install, the entry point may be `~/.agents/skills/bureau-init` or a configured skill directory. Follow its link to the actual source clone. Record the previous commit and branch/tag privately for rollback; `describe` alone may name a nearby tag instead of the installed commit.
 
-Confirm that `origin` identifies the official `KaiaK808/bureau` repository (HTTPS or SSH). Preserve local source changes before continuing; do not reset the skill clone. Use a clean checkout to select the published release's exact tag (`v3.10.0` for this release, `v3.9.2` for the previous stable release, `v3.9.0`, `v3.8.0`, `v3.7.0`, `v3.6.0`, `v3.5.1`, `v3.5.0`, `v3.4.1`, `v3.4.0`, `v3.3.0`, `v3.2.1`, `v3.2.0`, `v3.1.0`, `v3.0.2`, `v3.0.1`, `v3.0.0` or `v2.0.0` for an earlier one):
+Confirm that `origin` identifies the official `KaiaK808/bureau` repository (HTTPS or SSH). Preserve local source changes before continuing; do not reset the skill clone. Use a clean checkout to select the published release's exact tag (`v3.11.0` for this release, `v3.10.0` for the previous stable release, `v3.9.2`, `v3.9.0`, `v3.8.0`, `v3.7.0`, `v3.6.0`, `v3.5.1`, `v3.5.0`, `v3.4.1`, `v3.4.0`, `v3.3.0`, `v3.2.1`, `v3.2.0`, `v3.1.0`, `v3.0.2`, `v3.0.1`, `v3.0.0` or `v2.0.0` for an earlier one):
 
 ```sh
-BUREAU_RELEASE=v3.10.0 # or v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0
+BUREAU_RELEASE=v3.11.0 # or v3.10.0, v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0
 git -C "$BUREAU_SOURCE" fetch origin tag "$BUREAU_RELEASE" &&
 git -C "$BUREAU_SOURCE" switch --detach "refs/tags/$BUREAU_RELEASE" &&
 git -C "$BUREAU_SOURCE" rev-parse HEAD
@@ -72,9 +72,161 @@ Stop if fetching fails, especially if an existing local tag conflicts with the r
 
 An intentionally `main`-tracking installation can instead use `git pull --ff-only` when its checkout is clean and its upstream is the official `origin/main`. This follows ongoing development rather than pinning a release. If the source is an archive-origin checkout, an unrelated history or a plain copied directory, keep it intact and install a separate official clone from the [installation guide](../README.md#install); review how the loaded skill entry point should move before replacing any link. Do not merge unrelated histories or change the old checkout's remote as an upgrade shortcut.
 
+## Upgrade from v3.10.0
+
+**v3.11.0**, dated **2026-12-02**, is a minor release on v3.10.0, published on **2026-12-02** as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0). No `.bureau.json` key is added, changed or given a new default; no configuration migration is required. Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. See the [release notes](release-notes.md) for change-level validation limits.
+
+### Drain drivers and install the complete scripts scope
+
+1. Stop new dispatch and inspect active owners from the adopting repository root:
+
+   ```sh
+   python3 -B scripts/bureau-runtime.py pause
+   python3 -B scripts/bureau-runtime.py status
+   git worktree list
+   ```
+
+   Let active stages finish, then stop the installation's launcher, scheduler, shepherds, queue loops, dispatchers and supervisors through their normal controls. For the standard tmux launcher, run `tmux list-sessions`, set `BUREAU_SESSION` to its actual session and run `tmux kill-session -t "$BUREAU_SESSION"`. Inspect runtime status again; stopping a launcher does not prove all workers exited. Preserve unfinished work, interrupted leases, process holds and shared evidence.
+
+2. Follow [source selection](#select-the-source-release): record the previous commit, select published `v3.11.0` in the actual source skill and refresh assistant discovery. Follow the [inventory and private backup recipe](#before-changing-an-adopting-repository), including `.bureau-install.json`, `.gitignore`, customized scripts, user instructions, Spec Kit assets/constitution, local commits and shared runtime records. Compare installed drift before applying anything; from the adopting root with `BUREAU_SOURCE` set to the actual selected source clone, inspect:
+
+   ```sh
+   git -C "$BUREAU_SOURCE" describe --tags --always --dirty
+   diff -ru "$BUREAU_SOURCE/templates/scripts" scripts
+   ```
+
+   A diff exit of 1 means differences to review. Preserve local incident fixes in the coherent upgraded set; do not copy old whole files back over the new helpers.
+
+3. Preview the **complete scripts scope** with the existing installed target (`claude`, `codex` or `both`):
+
+   ```sh
+   BUREAU_TARGET=claude # replace with the installed target
+   python3 -B "$BUREAU_SOURCE/scripts/bureau_install.py" assets \
+     --repo "$PWD" --target "$BUREAU_TARGET" --scope scripts
+   ```
+
+   Resolve conflicts against the private backup. For each individually approved replacement, add its path-specific `--overwrite`, for example `--overwrite scripts/bureau-config.sh`, to both preview and apply. Preview again with those exact options; resolve all remaining conflicts before applying:
+
+   ```sh
+   python3 -B "$BUREAU_SOURCE/scripts/bureau_install.py" assets \
+     --repo "$PWD" --target "$BUREAU_TARGET" --scope scripts --apply
+   ```
+
+   Install `bureau-redact.py`, `bureau-provider.py`, `bureau-secrets.py`, `bureau-scan.py`, `bureau-acceptance.py`, `bureau-review-context.py`, `bureau-hold-context.py`, `bureau-config.sh` and `code-review-pipeline.sh` together with the rest of the scripts scope, including the implementation, merge and upstream publication callers. The provider-log, outbound-redaction and scan-bound fragments require this full scope; the locator-anchor fragment's `code-review-pipeline.sh` resync is included. Mixed helper/parser or notice/body formats are not a supported upgrade. No interfaces, CI or workflows resync is required from v3.10.0. `/bureau-init --update` remains configuration-only. Keep drivers stopped until diagnostics and restart below.
+
+### Defaults, dependencies and publication refusals
+
+No `.bureau.json` edits or new dependencies are needed. Keep the existing Bash 3.2+, Python 3.9+, git and jq, Node 18+ for the shared scheduler and authenticated `gh` for background GitHub stages. Redaction uses local Python standard-library helpers and needs no external scanner, database or provider call. To inspect the launch environment before restart:
+
+```sh
+bash --version
+python3 --version
+git --version
+jq --version
+node --version
+gh auth status
+```
+
+Outbound publication redaction now runs by default for generated Linear, GitHub and Telegram prose without an enable switch. **CR (including CRLF), NUL, other C0 controls except HT/tab and LF, DEL and C1 controls (U+007F through U+009F) refuse with scanner exit 2 and no stdout.** The helper withholds the publication and logs `Secret scanner failed; publication stopped.` Required review reservation/verdict, PR creation and merge-message failures keep stage exit 18; required implementation holds keep 24 and name the failed step without printing body text. Diagnostic comments and alerts stay best effort and do not replace selected hold/exit decisions; acceptance delivery stays pending for retry. A failed review reservation stops before paid specialist calls; an unavailable secret check retains local `not_measured`, `REQUEST_CHANGES` and `SECRET FLOOR` output. Scanner exit 2 does not turn a required publication failure into a top-level queue-empty result.
+
+When publication refuses, keep the work held, inspect its private local source and regenerate CRLF text with LF. Correct any other forbidden control at the source rather than deleting arbitrary bytes that could join credential fragments. Set `OUTBOUND_TEXT_FILE` to that private source, `OUTBOUND_LF_FILE` to a new private file and `PUBLICATION_PREVIEW` to a private preview file, all outside repository trees. This local recipe converts only CRLF, then exercises the same publication scanner without contacting a transport:
+
+```sh
+: "${OUTBOUND_TEXT_FILE:?Set the private publication source file}"
+: "${OUTBOUND_LF_FILE:?Set a new private LF-only output file}"
+: "${PUBLICATION_PREVIEW:?Set a private preview output file}"
+python3 -B - "$OUTBOUND_TEXT_FILE" "$OUTBOUND_LF_FILE" <<'LF'
+from pathlib import Path
+import os
+import sys
+body = Path(sys.argv[1]).read_bytes().replace(b'\r\n', b'\n')
+with os.fdopen(os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as output:
+    output.write(body)
+LF
+(umask 077; python3 -B scripts/bureau-redact.py publish < "$OUTBOUND_LF_FILE" > "$PUBLICATION_PREVIEW")
+```
+
+Proceed only when the scanner exits 0 and the private preview is reviewed. Standalone CR or another forbidden control still refuses; correct the generator and repeat with a fresh output file. This preview sees only inherited exported credentials; real shell helpers also snapshot matching unexported credentials. Resume the original publication through its owning stage/helper, retaining the same attempt/hold reservation for a retry; do not post raw text manually to bypass refusal. The scanner's notice contains counts and rule IDs; an exact caller-credential hit also warns to rotate that credential through its issuer. Keep raw logs and any `bash -x` output private because stage tracing can include input before redaction. See [publication and export behavior](configuration.md#secret-scanning-and-provider-log-exports).
+
+The committed-secret review floor remains always on, independent of optional Semgrep/Trivy. It now measures one sorted pass of at most 5,000 surviving changed files. Above that bound review remains blocking `not_measured` with the distinct reason `changed files exceed the secret scan limit`; no flag, environment or configuration override is supported. Malformed or newline-suffixed locator/rule IDs and malformed head OIDs remain held as unmeasured. To inspect a held range locally, set the exact base/head from its review evidence and run:
+
+```sh
+: "${BUREAU_REVIEW_BASE:?Set the review base commit}"
+: "${BUREAU_REVIEW_HEAD:?Set the review head commit}"
+python3 -B scripts/bureau-secrets.py --repo . \
+  --base "$BUREAU_REVIEW_BASE" --head "$BUREAU_REVIEW_HEAD"
+```
+
+For the distinct file-limit reason, keep the hold and divide the work into independently reviewable ranges within the bound through the normal branch/PR workflow, then request fresh review at the resulting heads. Do not suppress the limit or reuse approval from an unmeasured range. The 1 MiB per-version blob bound, 15-second Git command timeout, per-file patch validation, global 20-finding cap and existing base-only exception policy remain.
+
+Semgrep, Trivy and merge-charter enrollment remain opt-in with their existing configuration. Existing enrolled policy remains active; acceptance declarations remain optional and test-wrapper stage routing stays dormant. There is no design-foundation key or command to enable: that merge contains specification documents only.
+
+### Adopting-repository tests that copy single helpers
+
+Generated comments, Telegram alerts, implementation holds and the acceptance brief now pass through `bureau_redact` in `scripts/bureau-config.sh`. Tests that source the whole file need no change. A test that copies single functions out of that file, for example `post_comment`, `comment_on_branch_pr`, `alert_telegram` or `post_implementation_hold` with `sed -n '/^post_comment() {/,/^}/p'`, must now also copy `bureau_redact`, `_bureau_redact_snapshot` and `_bureau_redact_python`. It must set `_BUREAU_SCRIPTS_DIR` to the complete installed scripts directory, whose `bureau-redact.py` loads `bureau-secrets.py`, `bureau-scan.py` and `bureau-provider.py`, and keep `python3` on `PATH`. The copied callers keep needing their other existing helpers as before. Without the three redaction helpers, the directory or `python3`, a copied caller stops with a missing-command error or withholds the publication with `Secret scanner failed; publication stopped.`, so tests that expect a comment or alert fail after the resync. To find such tests, list the test files that name `bureau-config.sh`, then inspect each for function copies; a copy can span several lines, and a path held in a variable or built at run time does not match:
+
+```sh
+grep -rl 'bureau-config[.]sh' tests
+```
+
+Bureau's own test harness copies the three helpers the same way in `tests/lib/harness.sh`.
+
+### Optional local provider-log scan and export
+
+The scripts resync installs `bureau-redact.py` and its sibling rule/scanner/provider helpers. Operators can use the commands explicitly; they do not upload logs or alter originals. Set `RUN_LOG_DIR` to the actual private provider-run directory and `EXPORT_DIR` to an existing directory outside all repository worktrees, choosing a new export destination:
+
+```sh
+: "${RUN_LOG_DIR:?Set the original provider-run directory}"
+: "${EXPORT_DIR:?Set an existing private directory outside worktrees}"
+python3 -B scripts/bureau-redact.py scan "$RUN_LOG_DIR"
+python3 -B scripts/bureau-redact.py export "$RUN_LOG_DIR" "$EXPORT_DIR/redacted-run"
+```
+
+`scan` returns 0 for clean, 1 for hits and 2 for errors. Review `REDACTION.txt` and the exported copy privately before sharing; export can return 2 after writing safe files and omitting unsafe ones. Consumers must accept omitted streaming payload subtrees (even harmless text), marker strings in place of payload objects, opaque fragment references, masked invalid indices/event names and `fragment_payloads_omitted` totals counted by subtree rather than nested strings. Keep raw logs for stream analysis. Use `scan` for fragment-concatenated detections; assembly beyond 16,777,216 characters or 262,144 relevant records adds `stream-limit` and can leave counts incomplete. Other encodings, cross-file secrets and arbitrary private prose remain outside coverage. There is no configuration migration.
+
+### Maintainer-only source changes
+
+The v3.10.0 publication record and design foundation specification need only the source update above; they require no adopter resync or configuration change themselves. The offline release pre-flight is a maintainer release step with no adopter action. From the selected Bureau source checkout, a maintainer sets the exact candidate ref before tag authorization, then repeats against the tag before publication:
+
+```sh
+: "${BUREAU_RELEASE_REF:?Set the exact candidate commit or release tag}"
+python3 -B scripts/release_preflight.py --ref "$BUREAU_RELEASE_REF"
+# With an external UTF-8 private-terms file, outside repository trees:
+: "${BUREAU_PRIVATE_TERMS:?Set the external private-terms file}"
+python3 -B scripts/release_preflight.py --ref "$BUREAU_RELEASE_REF" \
+  --private-terms "$BUREAU_PRIVATE_TERMS"
+```
+
+Exit 1 holds the candidate for findings; exit 2 blocks for usage/Git/input failures, including release blobs above 256 MiB, which require separate review before a candidate can pass. Neither means permission to bypass the scan. A generic pass without private terms cannot establish their absence. Follow [pre-flight scope, term format and limits](releases.md#pre-flight-the-published-text); this is not a history/binary audit and scans only full-line `#` comments under tests. For v3.11.0 the maintainer ran them with private terms after the publication go and before the merge, with 0 hits on the release head and on the tag; see the [release validation](release-notes.md#validation).
+
+### Diagnose, restart drivers and resume dispatch
+
+Run diagnostics in the trusted launch environment, selecting the mode actually used by the installation:
+
+```sh
+python3 -B scripts/bureau-doctor.py --mode background
+# App-only alternative:
+python3 -B scripts/bureau-doctor.py --mode app
+python3 -B scripts/bureau-runtime.py status
+```
+
+Resolve inaccessible state, publication failures and interrupted-run/process holds without deleting leases or resetting user-owned worktrees. Confirm all old drivers stopped, then restart the original launcher/scheduler on the complete script set. A loop sources helpers at startup, so a file resync alone does not update a running driver. For the standard background launcher:
+
+```sh
+bash scripts/start-agents.sh
+python3 -B scripts/bureau-runtime.py unpause
+python3 -B scripts/bureau-runtime.py status
+```
+
+For app-only use, resume its existing automation instead of starting background agents; run `unpause` if paused. Qualify a representative ticket through the intended path before leaving dispatch unattended. No full release suite or live adopter qualification is claimed here.
+
+**From earlier versions.** Apply the cumulative [v3.10.0 steps](#upgrade-from-v392), then this upgrade.
+
+**Rollback to v3.10.0.** Pause with `python3 -B scripts/bureau-runtime.py pause`, stop all drivers as above and follow [restore the pre-upgrade installation](#restore-the-pre-upgrade-installation) to select the recorded previous source commit and restore the complete v3.10.0 assets and installer records from the private backup. Preserve subsequent work, compatible configuration and shared evidence/holds; no schema migration needs reversal. Rolling back removes publication redaction/refusal safeguards and cannot retract published text or undo credential exposure. Rotate exposed credentials through their issuer before reuse. Re-run the restored diagnostics and reconcile ownership before restarting.
+
 ## Upgrade from v3.9.2
 
-**v3.10.0**, dated **2026-11-28**, is a minor release on v3.9.2, published on **2026-11-28** as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0). Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. See the [release notes](release-notes.md) for change-level validation limits.
+**v3.10.0**, dated **2026-11-28**, is a minor release on v3.9.2, published on **2026-11-28** as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0). Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. See the [release notes](release-notes-v3.10.0.md) for change-level validation limits.
 
 ### Drain, select the source and resync
 
