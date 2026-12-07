@@ -1000,6 +1000,188 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
         self.fixture(check)
 
+    @staticmethod
+    def askpass_fixture(f):
+        operator = f.root / 'operator helpers'; operator.mkdir()
+        scratch = f.root / 'agent scratch'; scratch.mkdir()
+        for key in ('TMPDIR', 'TEMP', 'TMP'):
+            f.env[key] = str(scratch)
+            os.environ[key] = str(scratch)
+        for key in ('GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE'):
+            f.env.pop(key, None)
+            os.environ.pop(key, None)
+        marker = operator / 'calls'
+        helper = operator / 'askpass'
+        helper.write_text('#!/bin/sh\nprintf "called\\n" >> ' + shlex.quote(str(marker)) +
+                          '\nprintf "fixture-token\\n"\n')
+        helper.chmod(0o700)
+        return helper, marker
+
+    @staticmethod
+    def askpass_fill(f, pin, history=False):
+        with f.b.transport_context(pin, history=history) as (command, env):
+            return subprocess.run([*command, '-c', 'credential.helper=', 'credential', 'fill'],
+                                  cwd=f.repo, env=env, input='protocol=https\nhost=example.invalid\n\n',
+                                  capture_output=True, text=True, timeout=10)
+
+    def test_pinned_askpass_reaches_real_local_ssh_publication(self):
+        def check(f):
+            helper, marker = self.askpass_fixture(f)
+            shim = helper.parent / 'ssh'
+            # SSH is a local service adapter. Every read and push must receive
+            # the trusted helper and execute it before serving the bare remote.
+            shim.write_text('#!/bin/sh\nset -eu\n' +
+                            '[ "${GIT_ASKPASS-}" = ' + shlex.quote(str(helper.resolve())) + ' ]\n' +
+                            '[ "${SSH_ASKPASS-}" = ' + shlex.quote(str(helper.resolve())) + ' ]\n' +
+                            '[ "${SSH_ASKPASS_REQUIRE-}" = force ]\n' +
+                            '[ "$("$GIT_ASKPASS" fixture)" = fixture-token ]\n' +
+                            'for service do :; done\ncase "$service" in\n' +
+                            'git-upload-pack\\ *|git-receive-pack\\ *) exec /bin/sh -c "$service" ;;\n' +
+                            'esac\n')
+            shim.chmod(0o700)
+            os.environ.update(GIT_ASKPASS=str(helper), SSH_ASKPASS=str(helper), SSH_ASKPASS_REQUIRE='force',
+                              GIT_ALLOW_PROTOCOL='file:ssh', GIT_SSH_COMMAND=shlex.quote(str(shim)))
+            f.git('remote', 'set-url', 'origin', 'ssh://fixture.invalid' + str(f.origin))
+            self.assertEqual(f.begin(), 0)
+            head = f.commit('askpass publication')
+            self.assertEqual(f.end(), 0)
+            self.assertEqual(f.b.publish('ticket', 'main', '', head, None), 0)
+            self.assertEqual(f.tip('ticket'), head)
+            self.assertEqual(f.tip('main'), f.base)
+            self.assertTrue(marker.read_text().splitlines())
+            pin = json.loads(f.state.read_text())
+            for history in (False, True):
+                result = self.askpass_fill(f, pin, history)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('password=fixture-token', result.stdout)
+        self.fixture(check)
+
+    def test_later_askpass_environment_cannot_replace_or_add_helpers(self):
+        for selected, lookup in (('GIT_ASKPASS', 'PATH'), ('GIT_ASKPASS', 'relative'),
+                                 ('GIT_ASKPASS', 'symlink'), ('SSH_ASKPASS', 'PATH'), (None, None)):
+            with self.subTest(selected=selected, lookup=lookup):
+                def check(f):
+                    helper, marker = self.askpass_fixture(f)
+                    if selected:
+                        # Resolve once, before the agent can change PATH or cwd.
+                        os.environ['PATH'] = str(helper.parent) + os.pathsep + f.env['PATH']
+                        os.environ[selected] = helper.name if lookup == 'PATH' else os.path.relpath(helper, f.repo)
+                        if lookup == 'symlink':
+                            nested = helper.parent / 'nested'; nested.mkdir()
+                            alias = f.root / 'helper link'; alias.symlink_to(nested, target_is_directory=True)
+                            os.environ[selected] = str(alias / '..' / helper.name)
+                        os.environ['SSH_ASKPASS_REQUIRE'] = 'force'
+                    self.assertEqual(f.begin(), 0)
+                    injected = f.repo / 'agent-askpass'
+                    bad_marker = f.repo / 'agent-helper-ran'
+                    injected.write_text('#!/bin/sh\ntouch ' + shlex.quote(str(bad_marker)) +
+                                        '\nprintf "agent-token\\n"\n')
+                    injected.chmod(0o700)
+                    os.environ.update(GIT_ASKPASS=str(injected), SSH_ASKPASS=str(injected),
+                                      SSH_ASKPASS_REQUIRE='never', PATH=f.env['PATH'])
+                    pin = json.loads(f.state.read_text())
+                    for history in (False, True):
+                        result = self.askpass_fill(f, pin, history)
+                        if selected:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertIn('password=fixture-token', result.stdout)
+                            self.assertTrue(marker.exists())
+                        else:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertFalse(marker.exists())
+                        self.assertFalse(bad_marker.exists())
+                        with f.b.transport_context(pin, history=history) as (_, env):
+                            self.assertEqual(env.get('SSH_ASKPASS_REQUIRE'), 'force' if selected else None)
+                            if selected: self.assertEqual(env.get(selected), str(helper.resolve()))
+                self.fixture(check)
+
+    def test_agent_writable_askpass_helpers_fail_closed_before_launch(self):
+        for variable in ('GIT_ASKPASS', 'SSH_ASKPASS'):
+            for location in ('checkout', 'git', 'temp', 'pass-temp', 'reused-pass-temp',
+                             'symlink-in', 'symlink-out', 'case-alias', 'linked'):
+                with self.subTest(variable=variable, location=location):
+                    def check(f):
+                        trusted, marker = self.askpass_fixture(f)
+                        directories = {'checkout':f.repo, 'git':f.repo / '.git',
+                                       'temp':Path(f.env['TMPDIR']), 'pass-temp':f.root / 'pass scratch'}
+                        extra = []
+                        if location == 'reused-pass-temp':
+                            helper = trusted
+                            os.environ[variable] = str(helper)
+                            self.assertEqual(f.begin(), 0)
+                            f.snapshot.unlink()
+                            extra = ['--agent-temp', str(helper.parent)]
+                        elif location == 'linked':
+                            linked = f.root / 'linked checkout'
+                            f.git('worktree', 'add', '-q', '--detach', str(linked))
+                            helper = f.repo / 'askpass'
+                            f.b = boundary.Boundary(linked, f.state)
+                        elif location == 'case-alias':
+                            alias = f.repo.with_name(f.repo.name.upper())
+                            if not alias.exists(): alias.symlink_to(f.repo, target_is_directory=True)
+                            helper = alias / 'askpass'
+                        elif location == 'symlink-out':
+                            helper = f.repo / 'askpass'
+                            helper.symlink_to(trusted)
+                        elif location == 'symlink-in':
+                            helper = trusted.parent / 'linked-askpass'
+                            helper.symlink_to(f.repo / 'askpass')
+                            (f.repo / 'askpass').write_bytes(trusted.read_bytes())
+                            (f.repo / 'askpass').chmod(0o700)
+                        else:
+                            directory = directories[location]; directory.mkdir(exist_ok=True)
+                            helper = directory / 'askpass'
+                            if location == 'pass-temp': extra = ['--agent-temp', str(directory)]
+                        if not helper.exists():
+                            helper.write_bytes(trusted.read_bytes()); helper.chmod(0o700)
+                        env = {**os.environ, variable:str(helper)}
+                        command = [sys.executable, '-I', '-B', str(SCRIPTS / 'bureau-boundary.py'),
+                                   'begin', '--repo', str(f.b.repo), '--state', str(f.state),
+                                   '--branch', 'ticket', '--base', 'main', '--stage', 'implement',
+                                   '--snapshot', str(f.snapshot), *extra]
+                        if extra:
+                            config = f.repo / '.bureau.json'; config.write_text('{}')
+                            env.update(BUREAU_CONFIG=str(config), FIXTURE_STATE=str(f.state))
+                            script = ('set -eu; source "$1"; BRANCH=ticket; '
+                                      'bureau_boundary_path() { printf "%s\\n" "$FIXTURE_STATE"; }; '
+                                      'bureau_agent_boundary_begin implement "$2" "$3"')
+                            command = ['/bin/bash', '-c', script, 'fixture', str(SCRIPTS / 'bureau-config.sh'),
+                                       str(f.snapshot), extra[1]]
+                        result = subprocess.run(command, cwd=f.repo,
+                                                env=env, capture_output=True, text=True, timeout=15)
+                        self.assertEqual(result.returncode, 24, result.stderr)
+                        self.assertIn(variable + ': helper is in an agent-writable directory', result.stderr)
+                        self.assertEqual(json.loads(f.state.read_text())['blocked'], 24)
+                        self.assertFalse(f.snapshot.exists())
+                        self.assertFalse(marker.exists())
+                    self.fixture(check)
+
+    def test_repository_core_askpass_is_never_a_transport_fallback(self):
+        def check(f):
+            helper, marker = self.askpass_fixture(f)
+            injected = f.repo / 'agent-askpass'
+            injected.write_bytes(helper.read_bytes()); injected.chmod(0o700)
+            # A previous agent can leave this setting before a fresh boundary.
+            f.git('config', 'core.askPass', str(injected))
+            self.assertEqual(f.begin(), 0)
+            f.git('config', 'core.askPass', str(helper))
+            pin = json.loads(f.state.read_text())
+            for history in (False, True):
+                result = self.askpass_fill(f, pin, history)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(marker.exists())
+                with f.b.transport_context(pin, history=history) as (command, env):
+                    value = subprocess.check_output([*command, 'config', '--get', 'core.askPass'],
+                                                    env=env, text=True, timeout=10)
+                    self.assertEqual(value, '\n')
+            # Real Git still executes the checkout helper without the boundary.
+            raw = subprocess.run([f.real, '-c', 'credential.helper=', 'credential', 'fill'], cwd=f.repo,
+                                 env=os.environ.copy(), input='protocol=https\nhost=example.invalid\n\n',
+                                 capture_output=True, text=True, timeout=10)
+            self.assertEqual(raw.returncode, 0, raw.stderr)
+            self.assertTrue(marker.exists())
+        self.fixture(check)
+
     def test_transport_config_preserves_values_without_secret_argv(self):
         def check(f):
             secret = 'Authorization: fixture-value'

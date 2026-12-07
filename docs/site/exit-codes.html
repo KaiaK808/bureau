@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b8af7b172ac763bdc8b64163e925f4d0e182f44e5179a7620420454ab98b3f04">
+<meta name="bureau-source-sha256" content="d7ac23734a5a0ada455c77dd4fb30f6eb4aa1945609903da05af6baa7728705b">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -32,10 +32,12 @@ decided ordinary blocker takes precedence over read uncertainty. Review
 publication failure is explicit and returns <code>18</code>.</p>
 <hr />
 <p>Agent Git publication boundaries reuse the existing protocol: 24
-means the command or repository boundary could not be established, and
-18 means a required remote-ref read failed, prohibiting publication. A
-denied agent Git publication or an unexplained ticket-ref change returns
-25 with <code>human_hold</code>, <code>needs-human</code>, a bounded
+means the command or repository boundary could not be established,
+including an unavailable, non-executable or agent-writable askpass
+helper named in the diagnostic before provider launch; 18 means a
+required remote-ref read failed, prohibiting publication. A denied agent
+Git publication or an unexplained ticket-ref change returns 25 with
+<code>human_hold</code>, <code>needs-human</code>, a bounded
 reconciliation comment and the existing alert, separately from the
 silence watchdog. Timeout 124 and cancellation 130 retain their exits
 and any publication hold. A forward base advance returns 20 for fresh

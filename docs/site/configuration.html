@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="8ff8fb8aecb467ea72d08b1f5ffde09be06ba1763b49a153616991fbb0e3a05c">
+<meta name="bureau-source-sha256" content="10220bb04b53f975a1e179137664ba72ef1087d2cfe11a94ba570a2cf4b12953">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4815,6 +4815,27 @@ failed publication. Spec, Spec Review, UX, Copy, implementation, QA,
 review conflict refresh, merge base refresh, rebase and upstream port
 all use this publisher, including implementation preservation and EXIT
 paths.</p>
+<p>At initial boundary preparation, Bureau captures
+<code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> and, when set,
+<code>SSH_ASKPASS_REQUIRE</code> from its trusted shell environment.
+Helper filenames and PATH lookups resolve to absolute executable paths
+once; later environment changes cannot replace or add helpers. A helper
+in the stage checkout, primary repository worktree, Git administrative
+directories, inherited
+<code>TMPDIR</code>/<code>TEMP</code>/<code>TMP</code> roots or the
+per-pass scratch directory is refused with exit 24 before provider
+launch. Symlinks through those directories are refused too, and existing
+pins are checked against each pass's scratch directory. Keep helpers
+outside these agent-writable locations; missing or non-executable
+helpers also return 24 with the variable name and reason. Private
+transport configuration overrides <code>core.askPass</code> with the
+captured helper or an empty value, so repository-config askpass commands
+cannot supply credentials, including settings left by an earlier agent.
+Other pinned credential settings retain their existing behavior.
+Configuration-injection environment variables such as
+<code>GIT_CONFIG_COUNT</code>, <code>GIT_CONFIG_KEY_*</code> and
+<code>GIT_CONFIG_VALUE_*</code> remain excluded from private
+transport.</p>
 <p>A denied command records a provider-owned
 <code>publication-boundary.json</code> event even when the agent ignores
 the command's failure. Denied publication or an unexplained ticket-ref
@@ -4882,9 +4903,10 @@ run only in the private store, and unavailable commits leave evidence
 null. Trusted commands clear inherited Git environment variables,
 including repository, worktree, common directory, object directory,
 alternates, index, namespace, shallow file, configuration injection and
-executable-path selectors. Only the shell's protocol restriction, SSH
-selection and terminal-prompt settings are retained. They use an empty
-graft file, an empty replacement-ref namespace,
+executable-path selectors. The shell's protocol restriction, SSH
+selection and terminal-prompt settings are retained, together with the
+askpass values captured at boundary preparation. They use an empty graft
+file, an empty replacement-ref namespace,
 <code>--no-replace-objects</code>,
 <code>GIT_NO_REPLACE_OBJECTS=1</code>, <code>GIT_NO_LAZY_FETCH=1</code>
 and <code>core.commitGraph=false</code>; global and system configuration

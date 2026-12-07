@@ -264,10 +264,11 @@ def write_git_config(path, entries):
 
 
 class Boundary:
-    def __init__(self, repo, state, config=None, operation_base=''):
+    def __init__(self, repo, state, config=None, operation_base='', agent_temp_dirs=()):
         self.repo, self.state = Path(repo).resolve(), Path(state)
         self.config = config
         self.operation_base = operation_base
+        self.agent_temp_dirs = agent_temp_dirs
         self.git = shutil.which('git')
         if not self.git: raise BoundaryError(24, 'Git boundary unavailable')
 
@@ -297,6 +298,60 @@ class Boundary:
         self.run('check-ref-format', ref)
         return ref
 
+    def askpass_roots(self):
+        # Linked worktrees keep administrative files outside the checkout.
+        roots = [self.repo, self.repo / '.git',
+                 self.repo / self.run('rev-parse', '--git-dir'),
+                 self.repo / self.run('rev-parse', '--git-common-dir')]
+        primary = self.run('worktree', 'list', '--porcelain', '-z').partition('\0')[0]
+        if primary.startswith('worktree '): roots.append(Path(primary[len('worktree '):]))
+        roots += [Path(value) for value in self.agent_temp_dirs]
+        roots += [Path(os.environ[key]) for key in ('TMPDIR', 'TEMP', 'TMP') if os.environ.get(key)]
+        return [root.resolve() for root in roots]
+
+    def check_askpass_path(self, name, path, roots):
+        try:
+            absolute = Path(os.path.abspath(path))
+            resolved = Path(path).resolve(strict=True)
+            # Ancestor identities cover case aliases on insensitive filesystems.
+            candidates = [absolute, resolved, *(parent.resolve() for parent in absolute.parents)]
+            if any(candidate == root or root in candidate.parents or
+                   (root.exists() and candidate.exists() and candidate.samefile(root))
+                   for candidate in candidates for root in roots):
+                raise BoundaryError(24, name + ': helper is in an agent-writable directory')
+            if not resolved.is_file() or not os.access(resolved, os.X_OK):
+                raise BoundaryError(24, name + ': helper must be an executable file')
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise BoundaryError(24, name + ': helper path is unavailable') from exc
+        return str(resolved)
+
+    def capture_askpass(self):
+        captured = {}
+        roots = self.askpass_roots()
+        for name in ('GIT_ASKPASS', 'SSH_ASKPASS'):
+            if name not in os.environ: continue
+            value = os.environ[name]
+            # Accept a file or a PATH executable, never a shell expression.
+            if not value:
+                captured[name] = ''
+                continue
+            if os.sep in value:
+                path = self.repo / value
+            else:
+                search = os.pathsep.join(str(self.repo / entry) for entry in os.get_exec_path())
+                path = shutil.which(value, path=search)
+                if path is None: raise BoundaryError(24, name + ': helper executable was not found')
+            captured[name] = self.check_askpass_path(name, path, roots)
+        if 'SSH_ASKPASS_REQUIRE' in os.environ:
+            captured['SSH_ASKPASS_REQUIRE'] = os.environ['SSH_ASKPASS_REQUIRE']
+        return captured
+
+    def check_askpass(self, pin):
+        roots = self.askpass_roots()
+        for name in ('GIT_ASKPASS', 'SSH_ASKPASS'):
+            path = pin.get('askpass_env', {}).get(name)
+            if path: self.check_askpass_path(name, path, roots)
+
     @contextmanager
     def transport_context(self, pin, history=False):
         # Preserve the shell's pinned credentials and protocol settings, while
@@ -318,11 +373,14 @@ class Boundary:
                                 ('core.repositoryformatversion', 'core.bare', 'core.alternaterefscommand')): continue
                 entries.append((key, value))
             mode = pin.get('hooks_mode', 'off')
-            overrides = {}
+            askpass = pin.get('askpass_env', {})
+            # An empty core.askPass prevents Git's SSH_ASKPASS fallback, so
+            # explicitly select the captured helper when one was supplied.
+            overrides = {'core.askPass': askpass.get('GIT_ASKPASS') or askpass.get('SSH_ASKPASS', '')}
             if mode != 'on':
                 path = pin['operator_hooks'] if mode == 'operator' else os.devnull
-                overrides = {'core.hooksPath': path, 'submodule.recurse':'false',
-                             'fetch.recurseSubmodules':'false', 'push.recurseSubmodules':'no'}
+                overrides.update({'core.hooksPath': path, 'submodule.recurse':'false',
+                                  'fetch.recurseSubmodules':'false', 'push.recurseSubmodules':'no'})
                 names = {row.partition('\n')[0] for row in pin['transport_config'].split('\0')}
                 for key in names:
                     if key.lower().startswith('hook.') and key.lower().endswith(('.command', '.event')):
@@ -353,7 +411,10 @@ class Boundary:
             else:
                 objects = self.run('--no-replace-objects', 'rev-parse', '--git-path', 'objects')
                 (gitdir / 'objects').symlink_to((self.repo / objects).resolve(), target_is_directory=True)
-            env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith('GIT_') and k not in ('SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE')}
+            for key in ('GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE'):
+                if key in askpass: env[key] = askpass[key]
             # Keep fixture/operator protocol restrictions, never widen them.
             for key in ('GIT_ALLOW_PROTOCOL', 'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_TERMINAL_PROMPT'):
                 if key in os.environ: env[key] = os.environ[key]
@@ -473,6 +534,7 @@ class Boundary:
             if pin['repository'] != identity: raise BoundaryError(24, 'Pinned repository changed')
             if pin['ticket'] and ticket and pin['ticket'] != ticket: raise BoundaryError(24, 'Pinned ticket branch changed')
             if not set(pin['protected']).issubset(protected): raise BoundaryError(24, 'Pinned base changed')
+            self.check_askpass(pin)
             ticket = ticket or pin['ticket']
             if ticket in protected: raise BoundaryError(24, 'Ticket branch is a protected base')
             changed = pin['ticket'] != ticket or pin['protected'] != protected
@@ -498,6 +560,7 @@ class Boundary:
         common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
         pin['operator_hooks'] = str(common / 'hooks')
         pin['transport_config'] = self.run('config', '--null', '--list')
+        pin['askpass_env'] = self.capture_askpass()
         try:
             pin['tips'] = self.tips(pin)
         except BoundaryError as exc:
@@ -633,7 +696,7 @@ def ticket_sha(value): return bool(SHA.fullmatch(value))
 
 
 def execute(args):
-    b = Boundary(args.repo, args.state, args.config, args.operation_base)
+    b = Boundary(args.repo, args.state, args.config, args.operation_base, args.agent_temp)
     if args.action == 'invalidate': b.block(args.code); return args.code
     if args.action == 'begin': return b.begin(args.branch, args.base, args.target, args.snapshot, args.stage)
     if args.action == 'end': return b.end(args.snapshot, args.attempts)
@@ -649,6 +712,7 @@ def main():
     p.add_argument('--branch', default=''); p.add_argument('--base', default='main'); p.add_argument('--target', default='')
     p.add_argument('--config')
     p.add_argument('--operation-base', default='')
+    p.add_argument('--agent-temp', action='append', default=[])
     p.add_argument('--snapshot'); p.add_argument('--attempts'); p.add_argument('--stage', default='stage')
     p.add_argument('--code', type=int, choices=(18, 24, 25), default=24)
     p.add_argument('--sha'); p.add_argument('--lease')
