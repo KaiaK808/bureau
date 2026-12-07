@@ -2,6 +2,7 @@
 """Render metadata-only acceptance briefs; retry ticket and PR delivery independently."""
 import argparse
 from collections import Counter
+from datetime import datetime
 import fcntl
 import fnmatch
 import hashlib
@@ -13,7 +14,8 @@ import re
 import signal
 import subprocess
 import sys
-from urllib.parse import quote
+import time
+from urllib.parse import quote, urlsplit
 
 sys.dont_write_bytecode = True
 
@@ -132,28 +134,162 @@ def risk_tier(size, settings):
     return ('low' if low else 'normal'), facts
 
 
+# This reporting set is deliberately narrower than pr_ci_is_green: that gate
+# also blocks cancelled, stale and unfamiliar completed conclusions. Keep it strict.
+CI_FAILING = frozenset(('failure', 'timed_out', 'action_required', 'startup_failure'))
+CI_PENDING = frozenset(('queued', 'in_progress', 'waiting', 'requested', 'pending'))
+CI_RESULTS = CI_FAILING | {'success', 'neutral', 'cancelled', 'skipped', 'stale', 'pending'}
+CI_CAUSES = ('CI-caused', 'code-caused', 'unknown')
+SETUP_STEPS = frozenset(('set up job', 'checkout', 'checkout code', 'check out code',
+                         'setup', 'set up', 'install dependencies', 'restore dependencies', 'restore cache'))
+CODE_STEPS = frozenset(('test', 'tests', 'run tests', 'run test suite', 'unit tests', 'run unit tests',
+                        'integration tests', 'run integration tests', 'build', 'build project', 'run build',
+                        'run npm test', 'run npm run build', 'run pytest'))
+# Exact platform messages only. Generic cancellation and log snippets prove no cause.
+PLATFORM_SIGNALS = {
+    'The runner has lost communication with the server.': 'platform reported runner communication loss',
+    'The job was canceled by GitHub Actions.': 'platform reported job cancellation',
+}
+
+
+def ci_pages(repo, host, route, key, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0: raise TimeoutError('CI collection budget exhausted')
+    code, output = bounded(['gh', 'api', '--hostname', host, '--paginate', '--slurp', route],
+                           repo, timeout=min(45, remaining))
+    if code or time.monotonic() >= deadline: raise TimeoutError('CI collection incomplete')
+    pages = json.loads(output)
+    if not isinstance(pages, list) or not 1 <= len(pages) <= 100: raise ValueError('invalid CI pages')
+    rows = []; total = pages[0].get('total_count') if isinstance(pages[0], dict) else None
+    if key == 'jobs' and total is None: raise ValueError('missing jobs count')
+    for page in pages:
+        if (not isinstance(page, dict) or not isinstance(page.get(key), list)
+                or page.get('total_count') != total): raise ValueError('invalid CI page')
+        rows.extend(page[key])
+    if total is not None and (type(total) is not int or total != len(rows)): raise ValueError('incomplete CI pages')
+    if not all(isinstance(row, dict) for row in rows): raise ValueError('invalid CI row')
+    return rows
+
+
+def step_role(name):
+    if not isinstance(name, str): return None
+    name = ' '.join(name.casefold().split())
+    if name in CODE_STEPS: return 'code'
+    if name == 'complete job' or re.fullmatch(r'post run actions/(?:checkout|setup-(?:node|python|java|go|ruby|dotnet))@[^ ]+', name):
+        return 'cleanup'
+    if (name in SETUP_STEPS or re.fullmatch(r'(?:set up|setup) (?:node(?:\.js)?|python|java|go|ruby|dotnet)(?: [0-9][a-z0-9.*+-]*)?', name)
+            or re.fullmatch(r'run actions/(?:checkout|setup-(?:node|python|java|go|ruby|dotnet))@[^ ]+', name)):
+        return 'setup'
+    return None
+
+
+def ci_job(check, jobs, host, owner, name, head, run, job_id):
+    identifier = check.get('id')
+    api_root = 'https://api.github.com' if host == 'github.com' else 'https://' + host + '/api/v3'
+    expected = f'{api_root}/repos/{owner}/{name}/check-runs/{identifier}'
+    matches = [job for job in jobs if job.get('check_run_url') == expected]
+    if len(matches) != 1: return None
+    job = matches[0]
+    if (type(identifier) is not int or identifier <= 0 or type(job.get('id')) is not int or job['id'] != job_id
+            or type(job.get('run_id')) is not int or job['run_id'] != run or job.get('head_sha') != head
+            or job.get('status') != check.get('status') or job.get('conclusion') != check.get('conclusion')):
+        return None
+    return job
+
+
+def ci_cause(check, job, grace, now):
+    if check.get('conclusion') == 'startup_failure': return 'CI-caused', 'startup_failure'
+    if job is None: return 'unknown', 'matching job evidence unavailable'
+    if (check.get('status') == 'queued' and check.get('conclusion') is None and type(job.get('runner_id')) is int
+            and job['runner_id'] == 0 and not job.get('runner_name')):
+        try:
+            queued = datetime.fromisoformat((job.get('created_at') or check.get('started_at')).replace('Z', '+00:00'))
+            if queued.tzinfo is not None and now - queued.timestamp() >= grace:
+                return 'CI-caused', f'no runner assigned for at least {grace} seconds'
+        except (ValueError, TypeError, AttributeError): pass
+    steps = job.get('steps')
+    if not isinstance(steps, list) or not steps: return 'unknown', 'step evidence unavailable'
+    if any(not isinstance(step, dict) or type(step.get('number')) is not int or step['number'] <= 0
+           or step.get('status') != 'completed' or step.get('conclusion') not in
+           ('success', 'failure', 'timed_out', 'skipped', 'cancelled') for step in steps):
+        return 'unknown', 'incomplete step evidence'
+    steps = sorted(steps, key=lambda step: step['number'])
+    if len({step['number'] for step in steps}) != len(steps): return 'unknown', 'ambiguous step order'
+    failed = [i for i, step in enumerate(steps) if step['conclusion'] in ('failure', 'timed_out')]
+    if len(failed) == 1:
+        index = failed[0]; step = steps[index]; before = steps[:index]; after = steps[index + 1:]
+        if all(item['conclusion'] == 'success' for item in before):
+            if step_role(step.get('name')) == 'code' and any(step_role(item.get('name')) == 'setup' for item in before):
+                return 'code-caused', f'test/build step {step["number"]} failed after successful setup'
+            if (step_role(step.get('name')) == 'setup'
+                    and all(step_role(item.get('name')) == 'setup' for item in before)
+                    and any(step_role(item.get('name')) == 'code' for item in after)
+                    and all(item['conclusion'] == 'skipped' or step_role(item.get('name')) == 'cleanup' for item in after)):
+                return 'CI-caused', f'setup step {step["number"]} failed before test/build execution'
+    # A failed code step takes precedence above; a generic failure/cancellation
+    # or a runner name alone can never establish platform attribution.
+    output = check.get('output'); app = check.get('app')
+    if (not failed and isinstance(app, dict) and app.get('slug') == 'github-actions'
+            and type(job.get('runner_id')) is int and job['runner_id'] > 0 and isinstance(output, dict)):
+        for field in ('title', 'summary'):
+            message = output.get(field)
+            if isinstance(message, str) and message.strip() in PLATFORM_SIGNALS:
+                return 'CI-caused', PLATFORM_SIGNALS[message.strip()]
+    return 'unknown', 'step evidence does not establish a cause'
+
+
 def ci_status(repo, url, head):
-    """Query the immutable commit, never a possibly newer PR head. No prose."""
+    """Frozen, metadata-only observation at one HEAD; all pages share 90 seconds."""
     host, owner, name = url.removeprefix('https://').split('/')[:3]
+    deadline = time.monotonic() + 90
     try:
-        code, output = bounded(['gh', 'api', '--hostname', host, '--paginate', '--slurp',
-                                f'repos/{owner}/{name}/commits/{head}/check-runs?per_page=100'], repo)
-        if code: return None
-        pages = json.loads(output)
-        if not isinstance(pages, list) or not pages: return None
+        checks = ci_pages(repo, host, f'repos/{owner}/{name}/commits/{head}/check-runs?per_page=100',
+                          'check_runs', deadline)
         counts = Counter()
-        for page in pages:
-            if not isinstance(page, dict) or not isinstance(page.get('check_runs'), list): return None
-            for check in page['check_runs']:
-                if not isinstance(check, dict) or check.get('head_sha') != head: return None
-                conclusion = check.get('conclusion')
-                if conclusion is None and check.get('status') in ('queued', 'in_progress', 'waiting', 'requested', 'pending'):
-                    conclusion = 'pending'
-                if conclusion not in ('success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out',
-                                      'action_required', 'stale', 'startup_failure', 'pending'): return None
-                counts[conclusion] += 1
-        return ', '.join(f'{key}={counts[key]}' for key in sorted(counts)) or '0 check runs'
+        for check in checks:
+            if check.get('head_sha') != head: return None
+            conclusion = check.get('conclusion')
+            if conclusion is None and check.get('status') in CI_PENDING: conclusion = 'pending'
+            if conclusion not in CI_RESULTS: return None
+            counts[conclusion] += 1
     except (OSError, ValueError, TypeError, subprocess.SubprocessError): return None
+    grace = None
+    try:
+        agents = configuration(repo).get('agents', {})
+        grace = sibling('bureau-doctor').gate_number(agents, 'merge_ci_queued_grace_seconds', 3600, [])
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError): pass
+    causes = Counter(); details = []; runs = {}; now = time.time()
+    for number, check in enumerate(checks, 1):
+        conclusion = check.get('conclusion'); status = check.get('status')
+        if conclusion not in CI_FAILING | {'cancelled'} and status != 'queued': continue
+        job = None; run = None
+        if conclusion != 'startup_failure':
+            try:
+                details_url = check.get('details_url')
+                pointer = urlsplit(details_url if isinstance(details_url, str) else '')
+                match = re.fullmatch(f'/{re.escape(owner)}/{re.escape(name)}/actions/runs/([1-9][0-9]*)/job/([1-9][0-9]*)', pointer.path)
+                if pointer.scheme == 'https' and pointer.netloc == host and match:
+                    run, job_id = map(int, match.groups())
+                    if run not in runs:
+                        # Pin the run from the HEAD-bound check; filter=all keeps
+                        # earlier attempts available for exact check_run_url binding.
+                        runs[run] = ci_pages(repo, host, f'repos/{owner}/{name}/actions/runs/{run}/jobs?filter=all&per_page=100', 'jobs', deadline)
+                    job = ci_job(check, runs[run], host, owner, name, head, run, job_id)
+            except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+                if run is not None: runs[run] = []
+        cause, reason = ci_cause(check, job, grace if grace is not None else float('inf'), now)
+        if conclusion not in CI_FAILING | {'cancelled'} and cause != 'CI-caused': continue
+        identifier = check.get('id')
+        label = f'check {number}'
+        if type(identifier) is int and identifier > 0:
+            label = f'[check run {identifier}](https://{host}/{owner}/{name}/commit/{head}/checks?check_run_id={identifier})'
+        category = 'Failing' if conclusion in CI_FAILING else 'Cancelled (excluded from failing)' if conclusion == 'cancelled' else 'Pending queue'
+        if conclusion in CI_FAILING: causes[cause] += 1
+        details.append(f'  - {category} {label}: {conclusion or "pending"}; {cause}; evidence: {reason}.')
+    summary = ', '.join(f'{key}={counts[key]}' for key in sorted(counts)) or '0 check runs'
+    summary += f'; failing={sum(counts[key] for key in CI_FAILING)}; failure causes: '
+    summary += ', '.join(f'{key}={causes[key]}' for key in CI_CAUSES)
+    return '\n'.join([summary, *details])
 
 
 def spending(repo, issue, config, attempts, receipts, head, base):
@@ -230,7 +366,7 @@ def git_bytes(repo, *args):
     return subprocess.check_output(command, stderr=subprocess.DEVNULL, timeout=10, env=p.process_env(command))
 
 
-def bounded(command, repo, body=None, diagnostics=False):
+def bounded(command, repo, body=None, diagnostics=False, timeout=45):
     """Kill the whole API-helper group on timeout, including a surviving curl."""
     # The trusted Linear shell helper needs its credentials. Git/gh follow
     # the shared Python policy, including remote GitHub authentication.
@@ -239,7 +375,7 @@ def bounded(command, repo, body=None, diagnostics=False):
     child = subprocess.Popen(command, cwd=repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=None if diagnostics else subprocess.DEVNULL, text=True, start_new_session=True, env=environ)
     try:
-        output, _ = child.communicate(body, timeout=45)
+        output, _ = child.communicate(body, timeout=timeout)
         if child.returncode == 130 or child.returncode < 0:
             raise PublicationInterrupted('acceptance helper interrupted')
         return child.returncode, output
@@ -383,9 +519,11 @@ def render(store, repo, issue, pr, head, url, spec=None, base=None, verdict=None
         outside = [path for path in size['paths'] if not paths.intersection([path], declared)]
         lines += [f'- Files outside declared scope: {len(outside)}; ' + path_list(outside) + '.']
     tier, facts = risk_tier(size, settings)
+    ci_lines = ci.splitlines() if ci else ['unavailable']
     lines += [f'- Risk tier: {tier}; {facts}.',
               '- Risk tier is advisory only: it changes no routing, holds, verdicts or merges. A human merges every PR.',
-              '- CI status: ' + (ci or 'unavailable') + f' (HEAD={head}).']
+              '- CI status: ' + ci_lines[0] + f' (HEAD={head}).', *ci_lines[1:]]
+    if ci: lines += ['- CI cause labels are evidence only; routing, holds, verdicts and merge rules are unchanged.']
     manifests = []
     for path, record in store._records('runs/*/manifest.json', 'manifest', quarantine=False):
         if record['issue'] == issue and (e.pr_number(record.get('pr')) == pr or any(e.pr_number(a.get('pr')) == pr for a in record['attempts'])):

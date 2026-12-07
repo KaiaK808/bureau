@@ -127,6 +127,9 @@ root=pathlib.Path(os.environ['PR7_ROOT']); stored=root/'pr-comment'
 if sys.argv[1]=='api':
     with (root/'ci-queries').open('a') as out: out.write(json.dumps(sys.argv[1:])+'\\n')
     if os.environ.get('PR7_CI_FAIL') == '1': sys.exit(1)
+    pages=root/('ci-job-pages' if '/actions/runs/' in sys.argv[-1] else 'ci-check-pages')
+    if pages.exists():
+        print(pages.read_text()); sys.exit(0)
     head=sys.argv[-1].split('/commits/')[1].split('/')[0]
     print(json.dumps([{'check_runs':[{'head_sha':head,'status':'completed','conclusion':'success',
                                    'name':'PRIVATE_CI_SENTINEL','output':{'text':'API_KEY=private-ci-value'}}]}]))
@@ -356,9 +359,9 @@ _bureau_post_comment() { post_comment "$@"; }
         checks.append(dict(head_sha=self.head, conclusion=None, status='in_progress'))
         with patch.object(a, 'bounded', return_value=(0, json.dumps([dict(check_runs=checks)]))) as query:
             ci = a.ci_status(self.repo, self.url, self.head)
-        self.assertEqual(ci, 'failure=1, pending=1, skipped=1, success=2')
+        self.assertEqual(ci.splitlines()[0], 'failure=1, pending=1, skipped=1, success=2; failing=1; failure causes: CI-caused=0, code-caused=0, unknown=1')
         self.assertIn('/commits/' + self.head + '/check-runs', query.call_args.args[0][-1])
-        self.assertIn('CI status: ' + ci, self.render(ci=ci))
+        self.assertIn('CI status: ' + ci.splitlines()[0], self.render(ci=ci))
         self.assertNotIn('PRIVATE_CI_SENTINEL', self.render(ci=ci))
         for code, output in ((1, 'PRIVATE_CI_SENTINEL'), (0, 'not json'),
                              (0, json.dumps([dict(check_runs=[dict(head_sha=self.base, conclusion='success')])])),
@@ -367,6 +370,206 @@ _bureau_post_comment() { post_comment "$@"; }
                 self.assertIsNone(a.ci_status(self.repo, self.url, self.head))
         with patch.object(a, 'bounded', side_effect=OSError('unavailable')):
             self.assertIsNone(a.ci_status(self.repo, self.url, self.head))
+
+    def ci_check(self, identifier=101, conclusion='failure', **fields):
+        return dict(id=identifier, head_sha=self.head, status='completed', conclusion=conclusion,
+                    details_url=f'https://github.com/test/repo/actions/runs/50/job/{identifier + 1000}',
+                    app=dict(id=15368, slug='github-actions'), **fields)
+
+    def ci_step(self, number, name, conclusion='success'):
+        return dict(number=number, name=name, status='completed', conclusion=conclusion,
+                    started_at='2026-01-01T00:00:00Z', completed_at='2026-01-01T00:01:00Z')
+
+    def ci_job(self, check, steps=None, **fields):
+        job = dict(id=check['id'] + 1000, run_id=50, run_attempt=1, head_sha=self.head,
+                   status=check['status'], conclusion=check['conclusion'],
+                   check_run_url=f'https://api.github.com/repos/test/repo/check-runs/{check["id"]}',
+                   runner_id=9, runner_name='fixture-runner', runner_group_id=1,
+                   steps=steps if steps is not None else [self.ci_step(1, 'Set up job'),
+                       self.ci_step(2, 'Install dependencies'), self.ci_step(3, 'Run tests', 'failure'),
+                       self.ci_step(4, 'Complete job')])
+        job.update(fields)
+        return job
+
+    def ci_snapshot(self, checks, jobs=(), job_pages=None):
+        # Exercise the actual page parsing and binding, with transport alone faked.
+        responses = [json.dumps([dict(total_count=len(checks), check_runs=checks[:2]),
+                                dict(total_count=len(checks), check_runs=checks[2:])])]
+        if job_pages is None:
+            job_pages = [dict(total_count=len(jobs), jobs=list(jobs)[:1]),
+                         dict(total_count=len(jobs), jobs=list(jobs)[1:])]
+        responses.append(json.dumps(job_pages))
+        def api(command, repo, **kwargs):
+            route = command[-1]
+            self.assertEqual(command[:7], ['gh', 'api', '--hostname', 'github.com', '--paginate', '--slurp', route])
+            self.assertGreater(kwargs.get('timeout', 45), 0); self.assertLessEqual(kwargs.get('timeout', 45), 45)
+            if '/commits/' in route:
+                self.assertIn('/commits/' + self.head + '/check-runs?per_page=100', route)
+                return 0, responses[0]
+            self.assertEqual(route, 'repos/test/repo/actions/runs/50/jobs?filter=all&per_page=100')
+            return 0, responses[1]
+        with patch.object(a, 'bounded', side_effect=api) as query:
+            value = a.ci_status(self.repo, self.url, self.head)
+        return value, query
+
+    def test_ci_failing_set_covers_every_conclusion_and_separates_cancelled_pending(self):
+        conclusions = ('success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out',
+                       'action_required', 'stale', 'startup_failure')
+        checks = [self.ci_check(101 + i, value) for i, value in enumerate(conclusions)]
+        for status in ('queued', 'in_progress', 'waiting', 'requested', 'pending'):
+            check = self.ci_check(201 + len(checks), None); check['status'] = status; checks.append(check)
+        ci, query = self.ci_snapshot(checks)
+        summary = ci.splitlines()[0]
+        self.assertIn('failing=4;', summary)
+        for conclusion in conclusions: self.assertIn(conclusion + '=1', summary)
+        self.assertIn('pending=5', summary)
+        self.assertIn('failure causes: CI-caused=1, code-caused=0, unknown=3', summary)
+        self.assertEqual(ci.count('  - Failing '), 4)
+        self.assertEqual(ci.count('  - Cancelled (excluded from failing) '), 1)
+        self.assertIn('startup_failure; CI-caused; evidence: startup_failure', ci)
+        self.assertNotIn('  - Pending queue ', ci)
+        self.assertEqual(query.call_count, 2, 'one jobs collection shared by the run')
+        brief = self.render(ci=ci, verdict='APPROVE', review_head=self.head)
+        self.assertIn('CI status: ' + summary + ' (HEAD=' + self.head + ').', brief)
+        self.assertIn('CI cause labels are evidence only', brief)
+        self.assertEqual(brief.count('  - Failing '), 4)
+        for forbidden in ('SAFE', 'LOW RISK', 'MERGEABLE', 'NO IMPACT', 'VERIFIED'): self.assertNotIn(forbidden, ci)
+
+    def test_ci_job_steps_classify_each_failure_with_metadata_only_evidence(self):
+        checks = [self.ci_check(101 + i) for i in range(5)]
+        setup = [self.ci_step(1, 'Set up job'), self.ci_step(2, 'Install dependencies', 'failure'),
+                 self.ci_step(3, 'Run tests', 'skipped'), self.ci_step(4, 'Complete job')]
+        lost = [self.ci_step(1, 'Set up job'), self.ci_step(2, 'Run tests', 'cancelled'), self.ci_step(3, 'Complete job')]
+        checks[2]['output'] = dict(title='The runner has lost communication with the server.', text='PRIVATE_CI_SENTINEL')
+        checks[3]['output'] = dict(summary='The job was canceled by GitHub Actions.')
+        for check in checks: check['name'] = 'PRIVATE_CI_SENTINEL'
+        jobs = [self.ci_job(checks[0]), self.ci_job(checks[1], setup), self.ci_job(checks[2], lost),
+                self.ci_job(checks[3], lost), self.ci_job(checks[4], [])]
+        other_attempt = self.ci_job(checks[0], setup, id=9000, run_attempt=2,
+                                    check_run_url='https://api.github.com/repos/test/repo/check-runs/9000')
+        ci, _ = self.ci_snapshot(checks, [other_attempt, *jobs])
+        self.assertIn('failure causes: CI-caused=3, code-caused=1, unknown=1', ci)
+        for identifier, cause, reason in ((101, 'code-caused', 'test/build step 3 failed after successful setup'),
+                                         (102, 'CI-caused', 'setup step 2 failed before test/build execution'),
+                                         (103, 'CI-caused', 'platform reported runner communication loss'),
+                                         (104, 'CI-caused', 'platform reported job cancellation'),
+                                         (105, 'unknown', 'step evidence unavailable')):
+            line = next(line for line in ci.splitlines() if f'check run {identifier}]' in line)
+            self.assertIn(f'; {cause}; evidence: {reason}', line)
+        self.assertNotIn('PRIVATE_CI_SENTINEL', ci)
+        self.assertNotIn('fixture-runner', ci)
+
+    def test_ci_code_failure_never_becomes_ci_caused_from_names_or_platform_text(self):
+        check = self.ci_check(output=dict(title='The runner has lost communication with the server.'))
+        check['name'] = 'Setup runner cancelled platform failure'
+        for name in ('Run tests', 'Build', 'Run npm run build', 'Run pytest'):
+            with self.subTest(name=name):
+                job = self.ci_job(check); job['steps'][2]['name'] = name
+                ci, _ = self.ci_snapshot([check], [job])
+                self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=1, unknown=0', ci)
+                self.assertIn('; code-caused; evidence: test/build step 3 failed after successful setup', ci)
+                self.assertNotIn('; CI-caused; evidence:', ci)
+
+    def test_ci_unknown_for_ambiguous_steps_generic_cancellation_and_unbound_jobs(self):
+        check = self.ci_check()
+        base = self.ci_job(check)
+        variants = [dict(steps=None), dict(steps=[]), dict(steps=[self.ci_step(1, 'Run tests', 'failure')]),
+                    dict(steps=[self.ci_step(1, 'Set up job'), self.ci_step(2, 'Custom command', 'failure')]),
+                    dict(steps=[self.ci_step(1, 'Install dependencies', 'failure'), self.ci_step(2, 'Run tests', 'failure')]),
+                    dict(steps=[self.ci_step(1, 'Set up job'), self.ci_step(1, 'Run tests', 'failure')]),
+                    dict(steps=[self.ci_step(1, 'Run tests'), self.ci_step(2, 'Install dependencies', 'failure')]),
+                    dict(steps=[self.ci_step(1, 'Custom validation'), self.ci_step(2, 'Install dependencies', 'failure'), self.ci_step(3, 'Run tests', 'skipped')]),
+                    dict(steps=[self.ci_step(1, 'Set up job'), self.ci_step(2, 'Install dependencies', 'failure'), self.ci_step(3, 'Custom validation'), self.ci_step(4, 'Run tests', 'skipped')]),
+                    dict(head_sha=self.base), dict(check_run_url='https://api.github.com/repos/other/repo/check-runs/101'),
+                    dict(run_id=51), dict(id=999), dict(conclusion='cancelled'), dict(status='in_progress')]
+        for fields in variants:
+            with self.subTest(fields=fields):
+                ci, _ = self.ci_snapshot([check], [{**base, **fields}])
+                self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=0, unknown=1', ci)
+        for title in ('The operation was canceled.', 'A runner might have failed', 'Run tests failed'):
+            cancelled = self.ci_check(conclusion='cancelled', output=dict(title=title))
+            ci, _ = self.ci_snapshot([cancelled], [self.ci_job(cancelled, [self.ci_step(1, 'Run tests', 'cancelled')])])
+            self.assertIn('failing=0;', ci)
+            self.assertIn('Cancelled (excluded from failing)', ci)
+            self.assertIn('; unknown; evidence:', ci)
+            self.assertNotIn('; CI-caused; evidence:', ci)
+        for pointer in ('https://other.invalid/test/repo/actions/runs/50/job/1101', None, {}, 'invalid'):
+            with self.subTest(pointer=pointer):
+                check['details_url'] = pointer
+                ci, query = self.ci_snapshot([check], [base])
+                self.assertEqual(query.call_count, 1)
+                self.assertIn('unknown=1', ci)
+        ci, _ = self.ci_snapshot([self.ci_check()], [base, base])
+        self.assertIn('unknown=1', ci)
+
+    def test_ci_queue_grace_and_platform_cancellation_stay_outside_failing_total(self):
+        self.write_config(agents=dict(merge_ci_queued_grace_seconds=60))
+        queued = self.ci_check(conclusion=None); queued['status'] = 'queued'
+        job = self.ci_job(queued, [], runner_id=0, runner_name='', created_at='2026-01-01T00:00:00Z')
+        now = 1767225600
+        for age in (59, 60):
+            with self.subTest(age=age), patch('time.time', return_value=now + age):
+                ci, _ = self.ci_snapshot([queued], [job])
+                self.assertIn('pending=1; failing=0; failure causes: CI-caused=0, code-caused=0, unknown=0', ci)
+                self.assertEqual('Pending queue' in ci, age == 60)
+                if age == 60: self.assertIn('; CI-caused; evidence: no runner assigned for at least 60 seconds', ci)
+        for fields in (dict(runner_id=8, runner_name='runner'), dict(created_at='unreadable')):
+            with patch('time.time', return_value=now + 60):
+                ci, _ = self.ci_snapshot([queued], [{**job, **fields}])
+            self.assertNotIn('Pending queue', ci)
+        cancelled = self.ci_check(conclusion='cancelled', output=dict(title='The job was canceled by GitHub Actions.'))
+        ci, _ = self.ci_snapshot([cancelled], [self.ci_job(cancelled, [self.ci_step(1, 'Set up job'), self.ci_step(2, 'Run tests', 'cancelled')])])
+        self.assertIn('cancelled=1; failing=0; failure causes: CI-caused=0, code-caused=0, unknown=0', ci)
+        self.assertIn('Cancelled (excluded from failing)', ci)
+        self.assertIn('; CI-caused; evidence: platform reported job cancellation', ci)
+
+    def test_ci_budget_exhaustion_preserves_counts_and_falls_back_to_unknown(self):
+        checks = [self.ci_check(), self.ci_check(102)]
+        checks[1]['details_url'] = 'https://github.com/test/repo/actions/runs/51/job/1102'
+        pages = json.dumps([dict(total_count=2, check_runs=checks)])
+        # Check collection consumes the budget. Neither jobs request can start.
+        with patch('time.monotonic', side_effect=[0, 0, 89, 90, 91]), \
+                patch.object(a, 'bounded', return_value=(0, pages)) as query:
+            ci = a.ci_status(self.repo, self.url, self.head)
+        self.assertEqual(query.call_count, 1)
+        self.assertIn('failure=2; failing=2; failure causes: CI-caused=0, code-caused=0, unknown=2', ci)
+        self.assertEqual(ci.count('; unknown; evidence:'), 2)
+        # Jobs start with ten seconds left and time out, with no reset deadline.
+        with patch('time.monotonic', side_effect=[0, 0, 80, 80, 91]), \
+                patch.object(a, 'bounded', side_effect=[(0, pages), subprocess.TimeoutExpired('fixture', 10)]) as query:
+            ci = a.ci_status(self.repo, self.url, self.head)
+        self.assertEqual(query.call_count, 2)
+        self.assertEqual(query.call_args.kwargs.get('timeout', 45), 10)
+        self.assertIn('unknown=2', ci)
+
+    def test_ci_missing_malformed_or_partial_job_pages_degrade_only_attribution(self):
+        check = self.ci_check(); job = self.ci_job(check)
+        for pages in ([dict(total_count=2, jobs=[job])], [dict(total_count=1, jobs=[job]), dict(total_count=2, jobs=[])],
+                      [dict(total_count=1, jobs=[None])], [dict(jobs=[job])], [dict(jobs='unreadable')], []):
+            with self.subTest(pages=pages):
+                ci, _ = self.ci_snapshot([check], job_pages=pages)
+                self.assertIn('failure=1; failing=1; failure causes: CI-caused=0, code-caused=0, unknown=1', ci)
+        for failure in (OSError('unavailable'), subprocess.TimeoutExpired('fixture', 1)):
+            with patch.object(a, 'bounded', side_effect=[(0, json.dumps([dict(check_runs=[check])])), failure]):
+                ci = a.ci_status(self.repo, self.url, self.head)
+            self.assertIn('failing=1;', ci); self.assertIn('unknown=1', ci)
+
+    def test_ci_failure_attribution_is_frozen_across_delivery_retries(self):
+        self.cli_fixture()
+        check = self.ci_check(); job = self.ci_job(check)
+        (self.repo/'ci-check-pages').write_text(json.dumps([dict(total_count=1, check_runs=[check])]))
+        (self.repo/'ci-job-pages').write_text(json.dumps([dict(total_count=1, jobs=[job])]))
+        self.cli(PR7_BAD_TICKET_LOOKUP='1')
+        first = (self.repo/'pr-comment').read_text()
+        self.assertIn('failing=1; failure causes: CI-caused=0, code-caused=1, unknown=0', first)
+        self.assertIn('; code-caused; evidence: test/build step 3 failed after successful setup', first)
+        self.assertEqual(len((self.repo/'ci-queries').read_text().splitlines()), 2)
+        # A retry cannot reclassify the already frozen PR/HEAD from newer job data.
+        (self.repo/'ci-job-pages').write_text('unreadable')
+        self.cli()
+        self.assertEqual((self.repo/'ticket-comment').read_text().strip(), first.strip())
+        self.assertEqual((self.repo/'pr-comment').read_text(), first)
+        self.assertEqual(len((self.repo/'ci-queries').read_text().splitlines()), 2)
 
     def test_ci_failure_still_publishes_once_and_freezes_unavailable(self):
         self.cli_fixture(); self.cli(PR7_CI_FAIL='1')
