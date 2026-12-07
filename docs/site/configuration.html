@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="477cb93218b0055a66e428878990510fd2753c888f021ca5543871582caf5a1e">
+<meta name="bureau-source-sha256" content="7dc15e02ec79549318a841ccde73f190b72b6e213711979b02ee47efca482f74">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4818,19 +4818,28 @@ paths.</p>
 <p>At initial boundary preparation, Bureau captures
 <code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> and, when set,
 <code>SSH_ASKPASS_REQUIRE</code> from its trusted shell environment. It
-also captures <code>core.askPass</code> directly from the system and
-global Git configuration files, with global taking precedence and
-includes disabled; repository, worktree and command scopes cannot select
-this fallback. Values from <code>include</code> and
-<code>includeIf</code> files are ignored, including <code>gitdir</code>,
-<code>gitdir/i</code>, <code>onbranch</code> and <code>hasconfig</code>
-conditions. Include directives produce a boundary diagnostic while
-direct system/global settings remain available. Helper filenames and
-PATH lookups resolve to absolute executable paths once; later
-environment or configuration changes cannot replace or add helpers. A
-helper in the stage checkout, primary repository worktree, Git
-administrative directories, <code>/tmp</code>, <code>/var/tmp</code>,
-Python's default temporary directory, inherited
+also captures <code>core.askPass</code> with Git's normal configuration
+discovery and includes disabled, selecting the last system/global value
+reported by
+<code>git config --no-includes --show-scope --get-all core.askPass</code>
+(with NUL-delimited output). Global settings take precedence over system
+settings; Git reads the XDG global file before
+<code>~/.gitconfig</code>, so the last setting in
+<code>~/.gitconfig</code> wins when both define it. Missing
+<code>HOME</code> or absent global files leave global askpass unset
+without preventing boundary preparation. This requires
+<code>--show-scope</code>, available since Git 2.26; repository,
+worktree and command scopes cannot select this fallback. Values from
+<code>include</code> and <code>includeIf</code> files are ignored,
+including <code>gitdir</code>, <code>gitdir/i</code>,
+<code>onbranch</code> and <code>hasconfig</code> conditions. Include
+directives produce a boundary diagnostic while direct system/global
+settings remain available. Helper filenames and PATH lookups resolve to
+absolute executable paths once; later environment or configuration
+changes cannot replace or add helpers. A helper in the stage checkout,
+primary repository worktree, Git administrative directories,
+<code>/tmp</code>, <code>/var/tmp</code>, Python's default temporary
+directory, inherited
 <code>TMPDIR</code>/<code>TEMP</code>/<code>TMP</code> roots or the
 per-pass scratch directory is refused with exit 24 before provider
 launch. Default temporary roots remain refused when those environment

@@ -1250,6 +1250,76 @@ class BoundaryTests(unittest.TestCase):
                         self.assertIn('password=fixture-token', result.stdout)
                 self.fixture(check)
 
+    def test_xdg_and_home_askpass_follow_git_discovery_precedence(self):
+        def check(f):
+            helper, marker = self.askpass_fixture(f)
+            system_helper = helper.with_name('system-helper')
+            home_helper = helper.with_name('home-helper')
+            for path, token in ((system_helper, 'system-token'), (home_helper, 'home-token')):
+                path.write_text('#!/bin/sh\nprintf "' + token + '\\n"\n')
+                path.chmod(0o700)
+            system = f.root / 'system config'
+            xdg = f.root / 'xdg config'
+            (xdg / 'git').mkdir(parents=True)
+            home = f.root / '.gitconfig'
+            home.write_text('[user]\nname = fixture\n')
+            f.git('config', '--file', str(system), 'core.askPass', str(system_helper))
+            f.git('config', '--file', str(xdg / 'git/config'), 'core.askPass', str(helper))
+            # Never override the global path: that would hide XDG discovery.
+            os.environ.pop('GIT_CONFIG_GLOBAL', None)
+            os.environ.pop('GIT_CONFIG_NOSYSTEM', None)
+            os.environ.update(GIT_CONFIG_SYSTEM=str(system), XDG_CONFIG_HOME=str(xdg))
+            for selected, token in ((helper, 'fixture-token'), (home_helper, 'home-token')):
+                with self.subTest(selected=selected.name):
+                    if selected == home_helper:
+                        f.git('config', '--file', str(home), 'core.askPass', str(home_helper))
+                    raw = subprocess.run([f.real, '-C', str(f.repo), 'config', '--no-includes',
+                                          '--get', 'core.askPass'], env=os.environ.copy(),
+                                         capture_output=True, text=True, timeout=10)
+                    self.assertEqual(raw.returncode, 0, raw.stderr)
+                    self.assertEqual(raw.stdout.strip(), str(selected))
+                    f.state.unlink(missing_ok=True)
+                    result = self.askpass_begin(f)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    pin = json.loads(f.state.read_text())
+                    self.assertEqual(pin['askpass_env'], {'core.askPass': str(selected.resolve())})
+                    for history in (False, True):
+                        fill = self.askpass_fill(f, pin, history)
+                        self.assertEqual(fill.returncode, 0, fill.stderr)
+                        self.assertIn('password=' + token, fill.stdout)
+                    if selected == helper: self.assertTrue(marker.exists())
+                    self.assertEqual(f.end(), 0)
+            self.assertEqual(f.tip('ticket'), f.base)
+            self.assertEqual(f.tip('main'), f.base)
+        self.fixture(check)
+
+    def test_shell_boundary_begin_without_home_or_global_config(self):
+        def check(f):
+            config = f.repo / '.bureau.json'; config.write_text('{}')
+            env = {key: value for key, value in f.env.items()
+                   if key not in ('HOME', 'XDG_CONFIG_HOME', 'GIT_CONFIG_GLOBAL',
+                                  'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE')}
+            # A missing system file isolates the fixture from host settings.
+            env['GIT_CONFIG_SYSTEM'] = str(f.root / 'missing system config')
+            script = ('set -euo pipefail; source "$1"; BRANCH=ticket; '
+                      'bureau_agent_boundary_begin implement "$2"; '
+                      'bureau_agent_boundary_end "$2" "$3"; bureau_boundary_path')
+            for has_home in (False, True):
+                with self.subTest(home_set=has_home):
+                    if has_home: env['HOME'] = str(f.root)
+                    f.snapshot.unlink(missing_ok=True)
+                    result = subprocess.run(['/bin/bash', '-c', script, 'fixture',
+                                             str(SCRIPTS / 'bureau-config.sh'), str(f.snapshot), str(f.attempts)],
+                                            cwd=f.repo, env={**env, 'BUREAU_CONFIG': str(config)},
+                                            capture_output=True, text=True, timeout=25)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    state = f.repo / result.stdout.strip()
+                    self.assertEqual(json.loads(state.read_text())['askpass_env'], {})
+                    self.assertTrue(f.snapshot.exists())
+            self.assertEqual(f.tip('ticket'), f.base)
+            self.assertEqual(f.tip('main'), f.base)
+        self.fixture(check)
+
     def test_trusted_config_askpass_refuses_agent_writable_helpers(self):
         for scope in ('global', 'system'):
             with self.subTest(scope=scope):
@@ -1324,7 +1394,9 @@ class BoundaryTests(unittest.TestCase):
 
     def test_other_system_and_global_includes_cannot_select_askpass(self):
         for scope in ('global', 'system'):
-            for condition in ('include', 'gitdir/i', 'hasconfig'):
+            conditions = ('include', 'gitdir/i', 'hasconfig')
+            if scope == 'system': conditions += ('gitdir', 'onbranch')
+            for condition in conditions:
                 self.config_include_askpass(scope, condition)
 
     @staticmethod

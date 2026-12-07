@@ -331,25 +331,25 @@ class Boundary:
         captured = {}
         roots = self.askpass_roots()
         helpers = {key: os.environ[key] for key in ('GIT_ASKPASS', 'SSH_ASKPASS') if key in os.environ}
-        # Included checkout files inherit the including file's scope. Select
-        # direct values only, preserving global-over-system precedence.
-        for scope in ('system', 'global'):
-            if scope == 'system' and os.environ.get('GIT_CONFIG_NOSYSTEM', '').lower() not in ('', '0', 'false', 'no', 'off'):
-                continue
-            result = subprocess.run([self.git, '-C', str(self.repo), 'config', '--' + scope,
-                                     '--no-includes', '--null', '--get-regexp',
-                                     r'^(core\.askpass$|include\.|includeif\.)'],
+        # Normal discovery reads both XDG and home globals in Git's order and
+        # tolerates missing HOME/global files. Includes can inherit a trusted
+        # scope from an untrusted file, so never follow them for this read.
+        for query in (('--get-all', 'core.askPass'),
+                      ('--name-only', '--get-regexp', r'^include(if)?\.')):
+            result = subprocess.run([self.git, '-C', str(self.repo), 'config',
+                                     '--no-includes', '--show-scope', '--null', *query],
                                     capture_output=True, text=True, timeout=25)
             if result.returncode not in (0, 1): raise BoundaryError(24, 'core.askPass: trusted configuration unavailable')
             if result.returncode == 0:
-                if not result.stdout.endswith('\0'):
+                records = result.stdout.split('\0')
+                if records[-1] != '' or len(records) % 2 != 1:
                     raise BoundaryError(24, 'core.askPass: trusted configuration unreadable')
-                included = False
-                for row in result.stdout[:-1].split('\0'):
-                    key, _, value = row.partition('\n')
-                    if key == 'core.askpass': helpers['core.askPass'] = value
-                    else: included = True
-                if included:
+                included = set()
+                for scope, value in zip(records[:-1:2], records[1::2]):
+                    if scope not in ('system', 'global'): continue
+                    if query[0] == '--get-all': helpers['core.askPass'] = value
+                    else: included.add(scope)
+                for scope in sorted(included):
                     print('core.askPass: ignoring ' + scope + ' include/includeIf files; only direct settings are trusted', file=sys.stderr)
         for name, value in helpers.items():
             # Accept a file or a PATH executable, never a shell expression.
