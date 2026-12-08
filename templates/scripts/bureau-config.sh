@@ -4319,7 +4319,7 @@ apply_build_failure() {
   esac
 }
 
-# review_convergence <merger result> <BUG|MINOR>: decide only from validated fields.
+# review_convergence <merger result> <BUG|MINOR> [reason]: validated verdict or reason.
 # A consistent deferred findings list can discharge REQUEST_CHANGES only when
 # every required fix exactly matches a nonblank deferred finding message. An empty
 # list cannot explain it. BLOCK, CRITICAL, security and acceptance always survive.
@@ -4327,7 +4327,9 @@ apply_build_failure() {
 review_convergence() {
   local result verdict
   result=$(parse_claude_json "$1" '.')
-  verdict=$(printf '%s' "$result" | jq -r --arg floor "$2" --argjson adr_index "${BUREAU_REVIEW_ADR_REFS:-null}" '
+  verdict=$(printf '%s' "$result" | jq -r --arg floor "$2" --arg mode "${3:-}" --argjson adr_index "${BUREAU_REVIEW_ADR_REFS:-null}" '
+    def decision($verdict; $reason): if $mode == "reason" then $reason else $verdict end;
+    def counted($n; $one; $many): "\($n) \(if $n == 1 then $one else $many end)";
     def count: type == "number" and . >= 0 and . <= 999999999 and . == floor;
     def strings: type == "array" and all(.[]; type == "string");
     def adr_refs_valid:
@@ -4338,8 +4340,8 @@ review_convergence() {
     (if type == "object" and (.findings | type == "array") then
        .findings |= map(select(type != "object" or .class != "AGENT_CONFIG"))
      else . end)
-    | if type != "object" then "BLOCK"
-    elif .verdict == "BLOCK" then "BLOCK"
+    | if type != "object" then decision("BLOCK"; "invalid merger result")
+    elif .verdict == "BLOCK" then decision("BLOCK"; "provider BLOCK verdict")
     elif ((.verdict == "APPROVE" or .verdict == "REQUEST_CHANGES")
           and (.bugs | count) and (.security_issues | count)
           and (.missing_acceptance | strings) and (.fixes_needed | strings)
@@ -4348,18 +4350,27 @@ review_convergence() {
             type == "object" and (.file | type == "string") and (.line | count)
             and (.msg | type == "string") and adr_refs_valid and
             (.class == "CRITICAL" or .class == "BUG" or .class == "MINOR" or .class == "SKIP")))) | not
-      then "BLOCK"
-    elif any(.findings[]; .class == "CRITICAL") then "BLOCK"
-    elif .bugs != ([.findings[] | select(.class == "BUG")] | length) then "BLOCK"
-    elif (.findings | length) == 0 and (.fixes_needed | length) > 0 then "BLOCK"
-    elif .security_issues > 0 or (.missing_acceptance | length) > 0 then "REQUEST_CHANGES"
-    elif any(.findings[]; .class == "BUG" or (.class == "MINOR" and $floor == "MINOR")) then "REQUEST_CHANGES"
-    elif $floor != "BUG" and $floor != "MINOR" then "BLOCK"
+      then decision("BLOCK"; "invalid merger result")
+    elif any(.findings[]; .class == "CRITICAL") then decision("BLOCK"; "CRITICAL findings")
+    elif .bugs != ([.findings[] | select(.class == "BUG")] | length) then decision("BLOCK"; "bug-count mismatch")
+    elif (.findings | length) == 0 and (.fixes_needed | length) > 0 then decision("BLOCK"; "required fixes without findings")
+    elif .security_issues > 0 or (.missing_acceptance | length) > 0 then decision("REQUEST_CHANGES";
+      ([if .security_issues > 0 then counted(.security_issues; "security issue"; "security issues") else empty end,
+        if (.missing_acceptance | length) > 0 then counted((.missing_acceptance | length); "unresolved acceptance gap"; "unresolved acceptance gaps") else empty end] | join(" and ")))
+    elif any(.findings[]; .class == "BUG" or (.class == "MINOR" and $floor == "MINOR")) then decision("REQUEST_CHANGES"; "validated findings at floor \($floor)")
+    elif $floor != "BUG" and $floor != "MINOR" then decision("BLOCK"; "invalid severity floor")
     elif ([.findings[] | select(.class == "SKIP" or (.class == "MINOR" and $floor == "BUG")) | .msg]) as $deferred
       | any(.fixes_needed[]; . as $fix | (test("\\S") and any($deferred[]; . == $fix)) | not)
-      then "REQUEST_CHANGES"
-    elif .verdict == "REQUEST_CHANGES" and (.findings | length) == 0 then "REQUEST_CHANGES"
+      then decision("REQUEST_CHANGES"; "unmatched required fixes")
+    elif .verdict == "REQUEST_CHANGES" and (.findings | length) == 0 then decision("REQUEST_CHANGES"; "provider REQUEST_CHANGES with no findings")
     else "APPROVE" end' 2>/dev/null) || verdict=BLOCK
+  if [ "${3:-}" = reason ]; then
+    # Approval is the unchanged final branch; parse failures use its BLOCK fallback.
+    case "$verdict" in
+      APPROVE) verdict="validated findings at floor $2" ;;
+      BLOCK|"") verdict="invalid merger result" ;;
+    esac
+  fi
   printf '%s\n' "${verdict:-BLOCK}"
 }
 

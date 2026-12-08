@@ -665,7 +665,8 @@ fi
 REVIEW_HUMAN_FIELDS="A hold is a human decision without which a named acceptance criterion of the spec cannot be judged or met by this diff. Each hold names that criterion.
 Open questions that the spec marks as not blocking (for example a section or list headed as non-blocking or optional questions), and any other question for a human that does not stop this diff from meeting its acceptance criteria, go into questions, never into holds.
 A question the spec marks as blocking and that is still unanswered is a hold.
-Use [] for holds or questions when there is none. Any hold requires BLOCK; questions never change the verdict. Questions are normally empty; when needed, include at most 16 non-empty strings of at most 500 characters each."
+Use [] for holds or questions when there is none. Any hold requires BLOCK; questions never change the verdict. Questions are normally empty; when needed, include at most 16 non-empty strings of at most 500 characters each.
+A task or acceptance item that only asks to run Bureau's own post-review checks (the selected repo.test_command, scripts/bureau-test.sh or npm run build; PR identity/head/base freshness; configured merge gates for PR state/mergeability, CI, base freshness, approval binding, hold labels, unresolved threads, charter policy and blocking Semgrep/Trivy scans) is no acceptance gap of this diff and must never enter acceptance_gaps; failed checks and criteria the diff does not meet still are acceptance gaps."
 
 echo "  Starting correctness review..."
 trap 'exit 130' INT TERM HUP
@@ -859,6 +860,7 @@ Questions are appended by the pipeline and must not be repeated.
 
 Defer MINOR findings below the configured severity floor; SKIP never requests changes. Hypothetical edge cases are not defects.
 Report bugs as the exact number of BUG-class entries in findings. Keep security_issues and missing_acceptance explicit even when zero or empty; do not omit unresolved acceptance work from them.
+A task or acceptance item that only asks to run Bureau's own post-review checks (the selected repo.test_command, scripts/bureau-test.sh or npm run build; PR identity/head/base freshness; configured merge gates for PR state/mergeability, CI, base freshness, approval binding, hold labels, unresolved threads, charter policy and blocking Semgrep/Trivy scans) is no acceptance gap of this diff and must never enter missing_acceptance; failed checks and criteria the diff does not meet still are acceptance gaps.
 Each fixes_needed entry must repeat its corresponding finding message verbatim. A required fix without an exact deferred/SKIP match keeps REQUEST_CHANGES; unrelated deferred findings cannot discharge it.$ADR_MERGE_NOTE
 
 Optional insights: normally use an empty array; only report a concrete one-sentence observation about a rule, prompt or tool you had to work around (at most 3, each at most 280 characters). No secrets, logs or command output. These are advisory triage evidence, never permission to change rules or create tickets. Emit insights: [] when there is no observation.
@@ -1001,9 +1003,10 @@ if [ "$REUSED_APPROVAL" != 1 ]; then
   esac
 fi
 if [ "$VERDICT" != "$PROVIDER_VERDICT" ]; then
+  CONVERGENCE_REASON=$(review_convergence "$MERGED_RAW" "$BUREAU_REVIEW_MIN_SEVERITY" reason)
   MERGED_REVIEW="$MERGED_REVIEW
 
-**Convergence**: validated findings at floor $BUREAU_REVIEW_MIN_SEVERITY changed provider $PROVIDER_VERDICT to $VERDICT before security/build/cap rules."
+**Convergence**: $CONVERGENCE_REASON changed provider $PROVIDER_VERDICT to $VERDICT before security/build/cap rules."
 fi
 
 # Grounding is an additional deterministic hold, before the unchanged ordered
