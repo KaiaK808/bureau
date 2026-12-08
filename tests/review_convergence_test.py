@@ -209,7 +209,7 @@ class ConvergenceExplanationTests(unittest.TestCase):
 
     def test_specialist_and_merger_prompts_exclude_pipeline_checks(self):
         source = REVIEW.read_text()
-        sentence = "A task or acceptance item that only asks to run Bureau's own post-review checks (the selected repo.test_command, scripts/bureau-test.sh or npm run build; PR identity/head/base freshness; configured merge gates for PR state/mergeability, CI, base freshness, approval binding, hold labels, unresolved threads, charter policy and blocking Semgrep/Trivy scans) is no acceptance gap of this diff and must never enter acceptance_gaps; failed checks and criteria the diff does not meet still are acceptance gaps."
+        sentence = "A task or acceptance item that only asks to run Bureau's own post-review checks (the selected repo.test_command, scripts/bureau-test.sh or npm run build; PR identity/head/base freshness; configured merge gates for PR state/mergeability, CI, base freshness, approval binding, hold labels, unresolved threads, charter policy and blocking security scan gates) is no acceptance gap of this diff and must never enter acceptance_gaps; failed checks and criteria the diff does not meet still are acceptance gaps."
         shared = re.search(r'^REVIEW_HUMAN_FIELDS="(.*?)"$', source, re.M | re.S)[1]
         self.assertIn(sentence, shared)
         for role in ('CORRECTNESS', 'SECURITY', 'PERFORMANCE'):
