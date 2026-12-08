@@ -376,8 +376,10 @@ class BoundaryTests(unittest.TestCase):
             f.git('-C', str(other), 'push', '-q', 'origin', 'main')
             self.assertEqual(f.end(), 20, 'A bypass indistinguishable from an independent base advance returns 20; server-side branch protection is the backstop')
             self.assertEqual(json.loads(f.snapshot.read_text())['stage_commits'], [])
-            for file in ('docs/configuration.md', 'changes/unreleased/agent-git-publication-boundary.md'):
-                prose = (ROOT / file).read_text()
+            # The release step moves the fragment into CHANGELOG.md, so read whichever holds it now.
+            fragment = ROOT / 'changes/unreleased/agent-git-publication-boundary.md'
+            for path in (ROOT / 'docs/configuration.md', fragment if fragment.exists() else ROOT / 'CHANGELOG.md'):
+                prose = path.read_text()
                 self.assertIn('indistinguishable', prose)
                 self.assertIn('server-side branch protection', prose)
         self.fixture(check)
