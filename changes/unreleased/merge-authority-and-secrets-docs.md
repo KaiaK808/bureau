@@ -1,0 +1,3 @@
+section: Documentation
+
+- State the merge default and the checks before an automatic merge in the README. Name the secrets file where setup puts the Linear key and the older adjacent `.env` fallback. Correct the configuration reference and stage protocol, and add a dated clarification to one decision record about who merges. Retire the outdated landscape page from the manual. **Upgrade:** none; documentation only, no script, configuration or behaviour change. **Validation:** `python3 -B scripts/render_docs.py`, `python3 -B scripts/changelog.py check`, `bash tests/test_docs.sh`, `bash tests/test_no_internal_refs.sh` and `git diff --check`. The full suite and live merge behavior are not verified locally.

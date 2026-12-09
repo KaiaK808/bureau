@@ -23,6 +23,8 @@ Extend that same brief into an evidence packet: stage verdicts/attempt IDs, immu
 
 Treat insights as the explicit local free-text exception to ADR 0003: normally empty, up to three single-line observations of at most 280 characters per attempt, retained privately for at most 2,048 rows/30 days under the existing evidence budget. Drop malformed or unsafe observations best effort without failing the stage, remove the field recursively from external comment projections, and draft learning candidates only for human triage. Sources: `docs/stage-protocol.md:106`; `docs/stage-protocol.md:110`; `docs/configuration.md:320`; `templates/scripts/bureau-evidence.py:84`.
 
+**Update 2026-12-09:** `agents.merge_mode` (default `auto`) sets who merges; see the [configuration reference](../configuration.md#agents). Source: `docs/configuration.md:320`.
+
 ## Rationale
 
 Deterministic identity and explicit missing fields make a handoff inspectable without claiming approval that never occurred. Separating local advisory text from published metadata preserves a useful learning channel while keeping it outside authorization and automatic rule changes.

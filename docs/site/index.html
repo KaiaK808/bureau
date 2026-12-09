@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="1f955397682fe2d34945135821ae9397aee7c46b386bfb21b02030f62ade1728">
+<meta name="bureau-source-sha256" content="6ab8aae8b751bfe47fcf094102d50299f7acafebb2e8e75dd23ac3a6a5c32841">
 <title>README · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -34,10 +34,13 @@ href="stage-protocol.html">stage protocol</a> and <a
 href="https://github.com/KaiaK808/bureau/blob/main/references/setup.md">state setup</a>.</p>
 <h2 id="safety-model">Safety model</h2>
 <ul>
-<li><strong>A person merges:</strong> set
-<code>agents.merge_mode: "manual"</code> and configure a Merge state to
-park approved work for a human. The default is <code>auto</code>, so
-select manual mode explicitly. See <a
+<li><strong>You decide who merges:</strong> by default
+(<code>agents.merge_mode: "auto"</code>) Bureau merges an approved PR
+after its checks: the review is bound to the exact commit, CI and the
+base branch are checked again just before the merge when their gates are
+enabled, and a <code>needs-human</code> hold stops it. Set
+<code>"manual"</code> and a Merge state to park approved work for a
+person instead. See <a
 href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0002-explicit-merge-authority.md">merge
 authority</a>.</li>
 <li><strong>Secrets stay filtered:</strong> branch-controlled code runs
@@ -71,8 +74,13 @@ merge-only worker reuse needs Git 2.38+</td>
 <td>Spec Kit initialization and resync, pinned by the installer</td>
 </tr>
 <tr>
-<td>Linear account and <code>LINEAR_API_KEY</code> in ignored
-<code>.env</code></td>
+<td>Linear account and <code>LINEAR_API_KEY</code> in a secrets file
+outside the checkout: setup writes
+<code>~/.config/bureau/&lt;repository directory name&gt;.env</code> and
+records it in <a
+href="configuration.html#repo"><code>repo.env_file</code></a>; older
+installations may keep <code>.env</code> next to
+<code>.bureau.json</code></td>
 <td>Shared ticket reads and transitions</td>
 </tr>
 <tr>

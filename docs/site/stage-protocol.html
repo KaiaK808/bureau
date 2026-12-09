@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="bdd2fcb5febb5a943ee4f028326df7734d26377a3290f303a4668fcab90a382c">
+<meta name="bureau-source-sha256" content="a64f70ac705e78dc577dd290361d84144172a12569c4a3d16085ab02c898c6b7">
 <title>stage-protocol · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1715,7 +1715,8 @@ required). Cost tracking off says <code>missing</code>. No raw usage
 envelope is published.</li>
 <li>Risk tier is mechanical and advisory, with supporting counts,
 sensitive paths and thresholds. It changes no routing, holds, verdicts
-or merges. A human merges every PR. See <a
+or merge decision; <code>agents.merge_mode</code> decides who merges.
+See <a
 href="configuration.html#risk-tier"><code>agents.risk_tier</code></a> for
 defaults, mandatory sensitive paths and validation.</li>
 </ul>
