@@ -29,10 +29,14 @@ Spec Kit skills are local to the adopting repository. Claude uses `.claude/skill
 Start the session/helper from the repository root. If discovery still uses another directory, give the helper the absolute paths to that repository's `speckit-specify/SKILL.md`, `speckit-plan/SKILL.md` and `speckit-tasks/SKILL.md`, tell it to read them directly, and set its working directory to that repository for all file/helper operations. Do not copy another repository's skills or constitution into a global location: their relative paths, templates and feature context belong to their target. Bureau intentionally leaves host skill discovery local.
 
 ### `LINEAR_API_KEY` not set
-Interactive setup completes without it, but agents fail on first run. Add to `.env` before launching:
+Interactive setup completes without it, but agents fail on first run. Add the key to the resolved secrets file before launching: a non-empty `BUREAU_ENV_FILE` override wins, otherwise use `repo.env_file` in `.bureau.json`, otherwise `.env` next to `.bureau.json`. A relative override counts from that JSON file's directory; expand a `~/` prefix in `repo.env_file` to your home directory. From the repository root, the example below appends to the new setup default with file mode 0600; change `env_file` if your resolved path differs.
 
 ```sh
-echo 'LINEAR_API_KEY=lin_api_xxxxxxxxxxxx' >> .env
+env_file="$HOME/.config/bureau/$(basename "$PWD").env"
+(umask 077
+ mkdir -p "$(dirname "$env_file")" &&
+ touch "$env_file" && chmod 600 "$env_file" &&
+ printf '%s\n' 'LINEAR_API_KEY=lin_api_xxxxxxxxxxxx' >> "$env_file")
 ```
 
 ---

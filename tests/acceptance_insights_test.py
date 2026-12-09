@@ -408,7 +408,7 @@ _bureau_post_comment() { post_comment "$@"; }
                 self.change_files(files); brief = self.render(verdict='APPROVE', review_head=self.head)
                 self.assertIn('Risk tier: ' + tier + ';', brief)
                 self.assertIn('Final verdict: APPROVE;', brief)
-                self.assertIn('changes no routing, holds, verdicts or merges', brief)
+                self.assertIn('- Risk tier is advisory only: it changes no routing, holds, verdicts or merge decision; `agents.merge_mode` decides who merges.', brief)
                 self.assertIn('changed lines', brief)
         self.write_config(agents=dict(risk_tier=dict(sensitive_patterns=['docs/private/*'])))
         self.change_files({'docs/private/guide.md':'short\n'})

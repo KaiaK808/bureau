@@ -384,7 +384,7 @@ def render(store, repo, issue, pr, head, url, spec=None, base=None, verdict=None
         lines += [f'- Files outside declared scope: {len(outside)}; ' + path_list(outside) + '.']
     tier, facts = risk_tier(size, settings)
     lines += [f'- Risk tier: {tier}; {facts}.',
-              '- Risk tier is advisory only: it changes no routing, holds, verdicts or merges. A human merges every PR.',
+              '- Risk tier is advisory only: it changes no routing, holds, verdicts or merge decision; `agents.merge_mode` decides who merges.',
               '- CI status: ' + (ci or 'unavailable') + f' (HEAD={head}).']
     manifests = []
     for path, record in store._records('runs/*/manifest.json', 'manifest', quarantine=False):
