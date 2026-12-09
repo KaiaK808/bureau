@@ -34,8 +34,11 @@ Interactive setup completes without it, but agents fail on first run. Add the ke
 ```sh
 env_file="$HOME/.config/bureau/$(basename "$PWD").env"
 (umask 077
- mkdir -p "$(dirname "$env_file")" &&
- touch "$env_file" && chmod 600 "$env_file" &&
+ mkdir -p "$(dirname "$env_file")" && chmod 700 "$(dirname "$env_file")" &&
+ touch "$env_file" && chmod 600 "$env_file" || exit
+ if [ -s "$env_file" ] && [ -n "$(tail -c 1 "$env_file")" ]; then
+   printf '\n' >> "$env_file" || exit
+ fi
  printf '%s\n' 'LINEAR_API_KEY=lin_api_xxxxxxxxxxxx' >> "$env_file")
 ```
 
@@ -424,7 +427,7 @@ To check a ticket now, run its stage for it (`bash scripts/code-review-pipeline.
 
 ### Doctor warns `repo.test_command is missing; required for Codex background implementation`
 
-Implement on Codex runs `repo.test_command` itself once the agent reports the work complete, as a check independent of the agent, and stops with `24` when none is set (absent, `null`, `false` or `""`). The warning appears only when implement resolves to Codex: `BUREAU_RUNNER_IMPLEMENT` as the stage sees it (the value in the `.env` the stages read, `BUREAU_ENV_FILE` or else the one next to `.bureau.json`, a relative `BUREAU_ENV_FILE` counted from the directory of `.bureau.json`, never a `.env` of the checkout doctor runs in; doctor reads it with the stages' own reader and never executes it; else doctor's environment), else `agents.implement.runner` when `agents.implement` is an object, else `agents.runner`. It appears with `agents.implement` off as well, because the shepherd runs every stage unless `--respect-config`. Set `repo.test_command` to the project's real test command. Doctor before v3.2 warned on every installation, Claude-only ones included.
+Implement on Codex runs `repo.test_command` itself once the agent reports the work complete, as a check independent of the agent, and stops with `24` when none is set (absent, `null`, `false` or `""`). The warning appears only when implement resolves to Codex: `BUREAU_RUNNER_IMPLEMENT` as the stage sees it (the value in the secrets file the stages read: a non-empty `BUREAU_ENV_FILE` override, then `repo.env_file`, then `.env` next to `.bureau.json`; a relative `BUREAU_ENV_FILE` counts from that JSON file's directory and a `~/` prefix in `repo.env_file` expands to your home directory; doctor reads it with the stages' own reader and never executes it; else doctor's environment), else `agents.implement.runner` when `agents.implement` is an object, else `agents.runner`. It appears with `agents.implement` off as well, because the shepherd runs every stage unless `--respect-config`. Set `repo.test_command` to the project's real test command. Doctor before v3.2 warned on every installation, Claude-only ones included.
 
 ### Code-review hit `BUREAU_MAX_REVIEW_CYCLES` — what now?
 
