@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="7dc15e02ec79549318a841ccde73f190b72b6e213711979b02ee47efca482f74">
+<meta name="bureau-source-sha256" content="b97929df45520892f4e6a43d4600f2a751070d896c29aee160110ee56ef6efd1">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1798,6 +1798,16 @@ compatibility marker from a version 2 config or setting it to
 runner under v2 semantics</td>
 </tr>
 <tr>
+<td><code>agents.&lt;stage&gt;.advisor_enabled</code></td>
+<td><code>false</code></td>
+<td>Claude-only boolean. Enables the experimental advisor tool for this
+stage through the trusted configuration passed to the provider,
+alongside the stage model. Only JSON <code>true</code> or
+<code>false</code> is accepted; other values, including null, fail with
+22 before any Claude call. No environment, global or provider-default
+opt-in; Codex ignores this key</td>
+</tr>
+<tr>
 <td><code>agents.model_compatibility</code></td>
 <td>based on schema version</td>
 <td><code>v1</code> preserves legacy model meaning; migration retains it
@@ -1926,6 +1936,25 @@ write within the permitted workspace. The executor runs actual
 implementation/QA tests separately. Unknown runners, malformed results
 and denied permissions are errors, never automatic fallback to
 Claude.</p>
+<p>All unattended Claude stages default to
+<code>CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1</code> in their child
+environment. Claude Code's experimental advisor can inherit
+<code>advisorModel</code> from user settings, including when protected
+stages use <code>--setting-sources user</code>; defaulting it off keeps
+interactive preferences from silently changing unattended cost and
+behavior. Set <code>agents.&lt;stage&gt;.advisor_enabled: true</code> in
+the trusted configuration to permit that stage to use the advisor;
+Bureau removes the variable from that child's environment, including an
+inherited value of <code>1</code>. Absent or false always forces
+<code>1</code>, overriding any inherited value, after default or clean
+environment filtering and through Headroom. This permits Claude Code's
+configured advisor; it does not select an advisor model. The adapter
+reads the same explicitly passed, resolved configuration as the
+per-stage model, with no lookup in the stage checkout or PR head.
+Review/verifier phases share their stage's setting. Interactive Claude
+and Codex stages retain their own behavior. Resync the complete scripts
+scope and restart drivers; no configuration change is needed to keep the
+advisor off.</p>
 <p>All background Claude stages force
 <code>CLAUDE_CODE_DISABLE_AUTO_MEMORY=1</code> in the child environment,
 including review/verifier and optional helper calls, with Headroom or
@@ -1971,7 +2000,7 @@ implementation still exits 14 on a red gate, and QA red still returns to
 Build. Independent blockers survive green tests. Provider
 errors/timeouts retain their existing handling and do not authorize a
 delegated check. Existing sandbox-only reruns remain available. See <a
-href="../adr/0013-codex-gate-delegation.md">ADR 0013</a> for the boundary
+href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a> for the boundary
 and limits.</p>
 <p>Without delegation, Codex implementation and QA briefs require the
 configured test command verbatim as its own command from the repository
@@ -2872,7 +2901,7 @@ passes through such a name (<code>alias/key</code> with
 name anywhere below it or that cannot be searched completely is skipped
 with one warning line. Code running as the same user can still read
 files and other processes' environments; see <a
-href="../../SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>
 Bureau always sets <code>PYTHONDONTWRITEBYTECODE=1</code> after
 filtering, including clean mode.</td>
 </tr>
@@ -2978,7 +3007,7 @@ run their hooks either way, without the Bureau secrets. Hooks only: a
 credential helper, a filter or an fsmonitor named in the git
 configuration still runs, and <code>gh</code>'s own git calls keep their
 hooks; see <a
-href="../../SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a></td>
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a></td>
 </tr>
 <tr>
 <td><code>repo.post_implement_command</code></td>
