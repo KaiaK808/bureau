@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="5fabafe5c490bd0788926fd9466fdf1874dc9cf792081400c36ae904662ee4ed">
+<meta name="bureau-source-sha256" content="e50046bac1f36bfdae532416c202a43291187a17e6d6194dd76c33cfc0ffcf9d">
 <title>troubleshooting · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -911,23 +911,31 @@ gate or exit code is added.</p>
 disables global and system configuration, hooks, fsmonitor, optional
 locks and lazy fetching (<code>GIT_NO_LAZY_FETCH=1</code>).
 Repository-local configuration still applies: <code>git status</code>
-may run filter drivers configured by the operator. A printed report
-exits 0 even when leftovers exist; usage and repository errors return
-nonzero. Independent evidence collection continues after malformed or
-unreadable records, invalid paths, out-of-range process identities and
-unexpected errors within a record or workspace, with the affected path
-and inspection guidance. Record and worker-marker reads accept only
-regular files of at most 1 MiB; symlinks, FIFOs, devices, oversized
-files and deeply nested JSON receive inspection guidance. Unsafe or
-unresolvable paths, including NULs and symlink loops, receive inspection
-guidance. Out-of-range process or group IDs remain uncertain. Display
-text escapes terminal controls, and commands containing control
-characters use Bash ANSI-C quoting on a single line. Records whose
-ticket identity cannot be read are listed as uncertain; valid records
-for other tickets are excluded. Live or uncertain owners are never
-classified as stale, current workspace ownership takes precedence over
-historical notes, and a validated clean review checkpoint with no hold
-or lease remains an ordinary checkpoint.</p>
+may run filter drivers configured by the operator. In a split-index
+checkout (<code>core.splitIndex</code> true or unreadable, or a
+<code>sharedindex.*</code> file in the checkout's Git directory) the
+report skips <code>git status</code>, because any Git command that reads
+a split index refreshes the shared index's modification time. The
+folder's guidance then says that status was skipped; check it for
+uncommitted, untracked and ignored files by hand. Its cleanliness stays
+unproven, so a review checkpoint in such a checkout is listed for
+inspection. A printed report exits 0 even when leftovers exist; usage
+and repository errors return nonzero. Independent evidence collection
+continues after malformed or unreadable records, invalid paths,
+out-of-range process identities and unexpected errors within a record or
+workspace, with the affected path and inspection guidance. Record and
+worker-marker reads accept only regular files of at most 1 MiB;
+symlinks, FIFOs, devices, oversized files and deeply nested JSON receive
+inspection guidance. Unsafe or unresolvable paths, including NULs and
+symlink loops, receive inspection guidance. Out-of-range process or
+group IDs remain uncertain. Display text escapes terminal controls, and
+commands containing control characters use Bash ANSI-C quoting on a
+single line. Records whose ticket identity cannot be read are listed as
+uncertain; valid records for other tickets are excluded. Live or
+uncertain owners are never classified as stale, current workspace
+ownership takes precedence over historical notes, and a validated clean
+review checkpoint with no hold or lease remains an ordinary
+checkpoint.</p>
 <p>Inspect and stop all writers manually, then follow the report in
 order: hold, lease, merge commit, worktree. The report is read-only,
 takes no lock and cannot prove that detached descendants stopped;

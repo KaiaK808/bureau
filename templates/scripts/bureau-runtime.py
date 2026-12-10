@@ -407,6 +407,25 @@ def recovery_git(repo, *args):
     return subprocess.check_output(command, text=True, env=env, stderr=subprocess.PIPE, timeout=5).strip()
 
 
+def recovery_split_index(path, gitdir):
+    """Whether this checkout uses a split index, decided without reading the index.
+
+    Any Git command that reads a split index refreshes the shared index file's
+    mtime, even with optional locks disabled, so the report must not run
+    status there. Uncertain configuration counts as split.
+    """
+    try:
+        if any(gitdir.glob('sharedindex.*')):
+            return True
+    except OSError:
+        return True
+    try:
+        return recovery_git(path, 'config', '--bool', '--get', 'core.splitIndex') == 'true'
+    except subprocess.CalledProcessError as exc:
+        # Exit 1 means the key is unset; anything else leaves the answer open.
+        return exc.returncode != 1
+
+
 def recovery_report(repo, issue):
     """Read independent evidence without locks; never authorize recovery."""
     def resolve(value):
@@ -658,10 +677,12 @@ def recovery_report(repo, issue):
                 primary = gitdir == common
                 head = recovery_git(path, 'rev-parse', '--verify', 'HEAD')
                 branch = recovery_git(path, 'branch', '--show-current')
-                dirty = recovery_git(path, 'status', '--porcelain', '--untracked-files=all')
+                split_index = recovery_split_index(path, gitdir)
+                # Status would refresh a shared index, so cleanliness stays unknown there.
+                dirty = None if split_index else recovery_git(path, 'status', '--porcelain', '--untracked-files=all')
                 # Mirror the existing review-checkpoint identity/cleanliness proof.
                 checkpoint = record(root / 'review-checkpoints' / (key + '.json'), {})
-                clean_checkpoint = (not branch and not dirty and checkpoint and checkpoint.get('head') == head
+                clean_checkpoint = (not branch and dirty == '' and checkpoint and checkpoint.get('head') == head
                                     and checkpoint.get('git_dir') == str(gitdir) and any(
                                         n.get('reason') == 'review-checkpoint' and n.get('issue') == issue
                                         and n.get('branch') and note_path == root / 'preserved' / (key + '.json')
@@ -680,6 +701,9 @@ def recovery_report(repo, issue):
                         inspect(marker, 'worker registration unavailable or mismatched')
                 if not leases_ok:
                     identity += '; ownership is uncertain because leases are unreadable'
+                if split_index:
+                    identity += ('; split index, so the report skipped git status, which would refresh the '
+                                 'shared index; check for uncommitted, untracked and ignored files by hand')
                 inspect_workspace(path, identity)
                 refs = ['HEAD']
                 for note_record in evidence:

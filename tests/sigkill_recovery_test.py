@@ -674,6 +674,74 @@ class RecoveryReportTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assert_workspace_inspection(report, ignored)
 
+    def split_checkouts(self):
+        # Split the primary and the linked index and age every shared index, so
+        # any Git command that reads one would visibly refresh its mtime.
+        self.git('config', 'core.splitIndex', 'true')
+        shared = []
+        for checkout in (self.repo, self.workspace):
+            self.git('update-index', '--split-index', repo=checkout)
+            gitdir = Path(self.git('rev-parse', '--absolute-git-dir', repo=checkout))
+            found = list(gitdir.glob('sharedindex.*'))
+            self.assertTrue(found, 'fixture needs a shared index in ' + str(gitdir))
+            shared += found
+        for path in shared:
+            info = path.stat()
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns - 3600 * 10**9))
+        return shared
+
+    def split_index_leftovers(self):
+        self.leftovers()
+        self.preserve(workspace=self.repo, reason='interrupted')
+        return self.split_checkouts()
+
+    def test_split_index_checkouts_skip_status_and_leave_git_dirs_unchanged(self):
+        shared = self.split_index_leftovers()
+        mtimes = {path: path.stat().st_mtime_ns for path in shared}
+        before = self.snapshot()
+        report = self.report()
+        # The snapshot holds mode, size, mtime and content of every file in
+        # both Git dirs, the shared indexes and the worktrees.
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual({path: path.stat().st_mtime_ns for path in shared}, mtimes)
+        self.assertFalse([call for call in self.inventory_calls if 'status' in call], self.inventory_calls)
+        for path in (self.repo, self.workspace):
+            self.assert_workspace_inspection(report, path)
+        self.assertEqual(report.count('split index, so the report skipped git status'), 2, report)
+        self.assertIn('check for uncommitted, untracked and ignored files by hand', report)
+        self.assertIn(self.merge, report)
+
+    def test_split_index_negative_control_status_refreshes_shared_index(self):
+        # Without the split-index check, the former status call refreshes the
+        # shared index of both the primary and the linked checkout.
+        shared = self.split_index_leftovers()
+        mtimes = {path: path.stat().st_mtime_ns for path in shared}
+        with patch.object(r, 'recovery_split_index', return_value=False):
+            report = self.report()
+        self.assertTrue([call for call in self.inventory_calls if 'status' in call], self.inventory_calls)
+        self.assertNotIn('split index', report)
+        for path in shared:
+            self.assertNotEqual(path.stat().st_mtime_ns, mtimes[path], str(path) + ' kept its mtime')
+
+    def test_split_index_detection_uses_config_and_shared_files(self):
+        gitdir = Path(self.git('rev-parse', '--absolute-git-dir', repo=self.workspace))
+
+        def detect():
+            self.reporting = True
+            try: return r.recovery_split_index(self.workspace, gitdir)
+            finally: self.reporting = False
+
+        self.assertFalse(detect())
+        self.git('config', 'core.splitIndex', 'true')
+        self.assertFalse(list(gitdir.glob('sharedindex.*')))
+        self.assertTrue(detect())
+        self.git('config', 'core.splitIndex', 'maybe')
+        self.assertTrue(detect(), 'an unreadable setting counts as split')
+        self.git('config', '--unset', 'core.splitIndex')
+        self.git('update-index', '--split-index', repo=self.workspace)
+        self.assertTrue(list(gitdir.glob('sharedindex.*')))
+        self.assertTrue(detect())
+
     def test_submodule_error_text_cannot_authorize_a_move(self):
         self.git('update-index', '--add', '--cacheinfo', '160000,' + self.merge + ',submodule')
         enclosed = self.repo / 'submodule' / 'not a git repository'
