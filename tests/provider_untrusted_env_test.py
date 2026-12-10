@@ -131,7 +131,7 @@ class UntrustedEnvProviderTests(unittest.TestCase):
                         for phase in ('auth', 'run'):
                             seen = self.seen(runner, phase)
                             self.assertEqual({k:v for k,v in seen.items() if k.startswith(('GIT_CONFIG_KEY_', 'GIT_CONFIG_VALUE_'))
-                                              or k in ('GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_TERMINAL_PROMPT')}, expected)
+                                              or k in ('GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_TERMINAL_PROMPT')}, {**expected, 'GIT_TERMINAL_PROMPT': '0'} if phase == 'run' else expected)
 
     def test_invalid_git_credentials_refuse_before_the_login_check(self):
         for bad in ('', 'OFF', True, 1, ['off'], {'mode': 'off'}):
