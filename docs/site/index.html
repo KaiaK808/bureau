@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="4f62cf1cfe85a1394efc1062e8f2872fe4c7189bc741bb62a208ff7977ee764c">
+<meta name="bureau-source-sha256" content="1f955397682fe2d34945135821ae9397aee7c46b386bfb21b02030f62ade1728">
 <title>README · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -16,7 +16,7 @@
 <a href="index.html">Quickstart</a><a href="configuration.html">Configuration</a><a href="provider-runtime.html">Providers</a><a href="stage-protocol.html">Stage protocol</a><a href="operator-cheatsheet.html">Operator guide</a><a href="exit-codes.html">Exit codes</a><a href="recipes.html">Recipes</a><a href="troubleshooting.html">Troubleshooting</a><a href="migration.html">Upgrade and rollback</a><a href="releases.html">Releases</a><a href="codex-acceptance.html">Acceptance record</a><a href="token-efficiency.html">Optional efficiency settings</a>
 </nav></aside>
 <main class="bhb-main"><h1 id="bureau">Bureau</h1>
-<p><a href="../../LICENSE"><img
+<p><a href="https://github.com/KaiaK808/bureau/blob/main/LICENSE"><img
 src="https://img.shields.io/badge/license-MIT-blue.svg"
 alt="License: MIT" /></a></p>
 <p>Bureau takes Linear tickets through specification, implementation, QA
@@ -25,20 +25,20 @@ skills, project instructions and pipeline scripts into your Git
 repository for Codex app tasks, Claude Code sessions or background
 provider CLIs. State lives in Linear and Git; there is no application
 backend to host.</p>
-<p><img src="../assets/workflow.svg"
+<p><img src="https://github.com/KaiaK808/bureau/blob/main/docs/assets/workflow.svg?raw=true"
 alt="Linear workflow from Triage through Spec, Spec Review, Design, Build, QA and Build Review to a human Merge, with needs-human holds for a person to resolve" /></p>
 <p>The diagram shows human-merge mode; Design and QA run when enabled. A
 <code>needs-human</code> hold pauses background pickup until a person
 resolves the blocker and removes the label. See the <a
 href="stage-protocol.html">stage protocol</a> and <a
-href="../../references/setup.md">state setup</a>.</p>
+href="https://github.com/KaiaK808/bureau/blob/main/references/setup.md">state setup</a>.</p>
 <h2 id="safety-model">Safety model</h2>
 <ul>
 <li><strong>A person merges:</strong> set
 <code>agents.merge_mode: "manual"</code> and configure a Merge state to
 park approved work for a human. The default is <code>auto</code>, so
 select manual mode explicitly. See <a
-href="../adr/0002-explicit-merge-authority.md">merge
+href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0002-explicit-merge-authority.md">merge
 authority</a>.</li>
 <li><strong>Secrets stay filtered:</strong> branch-controlled code runs
 with Bureau service secrets and their environment carriers removed. This
@@ -95,11 +95,11 @@ it</td>
 </tr>
 </tbody>
 </table>
-<p>See <a href="../../references/setup.md">setup prerequisites</a> and <a
+<p>See <a href="https://github.com/KaiaK808/bureau/blob/main/references/setup.md">setup prerequisites</a> and <a
 href="provider-runtime.html">provider configuration</a>. Keep
 credentials out of tracked files; shell helpers call Linear's API
 directly.</p>
-<p><img src="../assets/hero.png" alt="Bureau archive chamber" /></p>
+<p><img src="https://github.com/KaiaK808/bureau/blob/main/docs/assets/hero.png?raw=true" alt="Bureau archive chamber" /></p>
 <h2 id="install">Install</h2>
 <p>Keep one source clone at the published release tag
 <code>v3.11.0</code>, dated 2026-12-02, and expose it to the assistants
@@ -128,7 +128,7 @@ selected interfaces and runtime assets. Codex uses
 <code>.claude/commands</code>, <code>.claude/skills</code> and
 CLAUDE.md. Resync preserves user instructions and the constitution;
 <code>.bureau-install.json</code> records customization hashes and
-source revisions. See the <a href="../../references/setup.md">setup
+source revisions. See the <a href="https://github.com/KaiaK808/bureau/blob/main/references/setup.md">setup
 procedure</a> for agent selection, optional CI and installed assets.</p>
 <h2 id="choose-how-to-work">Choose how to work</h2>
 <p>Replace <code>ISSUE</code> with your Linear issue key.</p>
@@ -178,7 +178,7 @@ before unattended adoption.</p>
 task without launching a nested model. <code>$bureau status</code>
 inspects ownership and saved runs; <code>$bureau resume RUN_ID</code>
 continues preserved work.</p>
-<p>The <a href="../../templates/skills/bureau/references/app-setup.md">app
+<p>The <a href="https://github.com/KaiaK808/bureau/blob/main/templates/skills/bureau/references/app-setup.md">app
 setup guide</a> supplies setup/status/test actions for app settings. Set
 <code>repo.test_command</code> to the project's real tests. The app
 generates its own local-environment configuration; Bureau preserves
@@ -204,7 +204,7 @@ settings</a> when mixing providers.</p>
 Done, review boundaries and failures; provider evidence lives under
 <code>logs/provider-runs/</code>. Missing usage or cost means
 unavailable, not zero. The <a
-href="../../templates/skills/bureau/references/supervision.md">supervision
+href="https://github.com/KaiaK808/bureau/blob/main/templates/skills/bureau/references/supervision.md">supervision
 guide</a> covers notifications, requested app scheduling and conflict
 scheduling. Installation does not start recurring automation.</p>
 <p>The tmux launchers run one continuous dispatcher with two lanes by
@@ -240,7 +240,7 @@ commands</td>
 </tr>
 </tbody>
 </table>
-<p>The <a href="../../references/operations.md">operations reference</a>
+<p>The <a href="https://github.com/KaiaK808/bureau/blob/main/references/operations.md">operations reference</a>
 covers these modes, dry-run limits and multiple repositories.
 <code>agents.max_concurrent_issues: 1</code> limits counted tickets;
 manual Merge is excluded unless
@@ -260,6 +260,10 @@ not refresh installed assets. Restart drivers together and qualify a
 representative ticket before unattended use.</p>
 <pre class="text"><code>$bureau-init --resync-interfaces --resync-scripts --target both</code></pre>
 <h2 id="documentation">Documentation</h2>
+<p>Read the <a href="https://kaiaak808.github.io/bureau/">Bureau field
+manual</a> on GitHub Pages. Site pages link to each other locally;
+repository files and directories open on GitHub at the rendered ref,
+which defaults to <code>main</code>.</p>
 <table>
 <thead>
 <tr>
@@ -311,14 +315,14 @@ representative ticket before unattended use.</p>
 </tbody>
 </table>
 <p>The same documents are <a href="index.html">available as
-styled HTML</a>. Contributions follow <a href="../../AGENTS.md">AGENTS.md</a>
-and <a href="../../CONTRIBUTING.md">CONTRIBUTING.md</a>; see them for source
+styled HTML</a>. Contributions follow <a href="https://github.com/KaiaK808/bureau/blob/main/AGENTS.md">AGENTS.md</a>
+and <a href="https://github.com/KaiaK808/bureau/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>; see them for source
 layout and validation.</p>
 <p>Built by <a href="https://github.com/KaiaK808">Kai Ebert</a> /
-Brainhuggers under the <a href="../../LICENSE">MIT license</a>. See <a
-href="../../SECURITY.md">SECURITY.md</a>, <a
-href="../../CODE_OF_CONDUCT.md">CODE_OF_CONDUCT.md</a> and <a
-href="../../NOTICE">NOTICE</a>.</p></main>
+Brainhuggers under the <a href="https://github.com/KaiaK808/bureau/blob/main/LICENSE">MIT license</a>. See <a
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md">SECURITY.md</a>, <a
+href="https://github.com/KaiaK808/bureau/blob/main/CODE_OF_CONDUCT.md">CODE_OF_CONDUCT.md</a> and <a
+href="https://github.com/KaiaK808/bureau/blob/main/NOTICE">NOTICE</a>.</p></main>
 </div>
 </body>
 </html>

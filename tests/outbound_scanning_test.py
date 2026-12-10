@@ -159,7 +159,7 @@ REVIEWED = Counter([
     ('implement-pipeline.sh', 'retry-create', 'open_or_update_pr_draft'),
     ('implement-pipeline.sh', 'retry-create', 'open_or_update_pr_ready'),
     ('bureau-acceptance.py', 'pr-comment', 'deliver'),
-    ('bureau-acceptance.py', 'api', 'ci_status'),
+    ('bureau-acceptance.py', 'api', 'ci_pages'),
     ('bureau-admission.py', 'api', 'gh'),
     ('bureau-charter.py', 'api', 'api'),
     ('bureau-merge-review.py', 'api', 'api'),

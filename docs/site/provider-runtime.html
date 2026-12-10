@@ -171,7 +171,7 @@ their values, <code>BASH_ENV</code> and <code>ENV</code>; with
 <code>repo.untrusted_env: "clean"</code> with only the base variables
 plus the provider's own login and network variables (see the <a
 href="configuration.html">configuration reference</a> and <a
-href="../../SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>).
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>).
 Both modes switch off stored Git credential helpers and terminal
 prompting, and drop inherited <code>GIT_CONFIG_PARAMETERS</code>
 entirely so an included file cannot restore helpers after the reset,
@@ -496,7 +496,7 @@ previous outside log in its next brief; QA receives its initial shell
 output and records the final outside log. Ordinary red routing and
 independent blockers remain. Absent/false retains the recovery flow
 below. See <a href="configuration.html">configuration</a> and <a
-href="../adr/0013-codex-gate-delegation.md">ADR 0013</a>.</p>
+href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a>.</p>
 <p>Codex may abort or fail a configured gate inside its sandbox even
 when it passes outside. For these holds, report <code>NEEDS_HUMAN</code>
 with an exhaustive <code>notes.needs_human</code> array: each gate entry
