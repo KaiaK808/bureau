@@ -1086,6 +1086,8 @@ bureau_publication_prepare() {
 bureau_agent_boundary_begin() {
   local pr="${PR_NUMBER:-${QA_PR:-${OPEN_PR_AT_START:-}}}"
   local base branch target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
+  local args=()
+  [ -z "${3:-}" ] || args+=(--agent-temp "$3")
   base=$(bureau_get '.repo.base_branch // "main"') || return 24
   branch=$(bureau_boundary_branch "$base" "$target") || return 24
   case "$pr" in null|0) pr="" ;; esac
@@ -1095,7 +1097,7 @@ bureau_agent_boundary_begin() {
       return 18
     }
   fi
-  bureau_boundary_command begin --resolved-branch "$branch" --stage "$1" --snapshot "$2" --pr "$pr"
+  bureau_boundary_command begin --resolved-branch "$branch" --stage "$1" --snapshot "$2" --pr "$pr" ${args[@]+"${args[@]}"}
 }
 
 bureau_agent_boundary_end() {
@@ -1198,7 +1200,7 @@ run_stage_for() {
   [ -n "$gate_context" ] && args+=(--gate-context "$gate_context")
   [ -z "${BUREAU_PROVIDER_CANCEL_FILE:-}" ] || args+=(--cancel-file "$BUREAU_PROVIDER_CANCEL_FILE")
   local boundary_rc=0
-  bureau_agent_boundary_begin "$stage" "$temp/snapshot" || boundary_rc=$?
+  bureau_agent_boundary_begin "$stage" "$temp/snapshot" "$temp" || boundary_rc=$?
   if [ "$boundary_rc" != 0 ]; then
     rm -rf "$temp"
     [ "$boundary_rc" != 25 ] || bureau_boundary_hold "$stage"
