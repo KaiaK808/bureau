@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f67aebba236bd329722b1fb8691532d92cf87d412da56e922c41b757f6450c29">
+<meta name="bureau-source-sha256" content="fde5bfb96901b288d07813db91156ebf372bbfc70f49756e82f280d5971d2d09">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -24,18 +24,121 @@ update and an adopting-repository resync are separate steps, so a
 release must document both the changes and the required operator
 actions.</p>
 <h2 id="current-release-status">Current release status</h2>
-<p>This source tree contains <strong>Bureau v3.11.0</strong>, published
-<strong>2026-12-02</strong>, a minor release on v3.10.0. The <a
+<p><strong>Release preparation.</strong> This source tree prepares
+<strong>Bureau v3.12.0</strong>, planned for
+<strong>2026-12-11</strong>, a minor release on v3.11.0 with source tag
+<code>v3.12.0</code> once published. Tagging and publication remain
+separate maintainer operations. The title is "Bureau v3.12.0 — Agents
+publish only through the boundary". The <a
+href="release-notes.html">release notes</a> cover all eleven PRs in
+first-parent merge order through main <code>47ae0f6</code>; the <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3120---2026-12-11">changelog</a> contains all nine
+fragments. The notes also cover the kill-switch timeout and
+changelog-reading test merges without fragments.</p>
+<p>The release adds mandatory agent Git command/publication boundaries
+and pinned askpass authentication, defaults the advisor off in
+unattended Claude stages, and records CI-caused, code-caused or unknown
+evidence per red acceptance check without changing merge gates.
+Admission snapshots avoid remote-tracking ref locks. Test fixtures, the
+GitHub Pages field manual, adopter helper-test guidance and the v3.11.0
+publication record complete the release.</p>
+<p>From v3.11.0, once published, pause/drain drivers, preserve work and
+shared records, compare installed script drift, resync the complete
+scripts scope and restart every driver with fresh stage sessions. Custom
+stages move publication into the trusted shell and required commit-hook
+validation into shell checks or CI. Askpass helpers must be selected by
+the trusted environment or a direct system/global setting outside
+worktrees/Git directories/temp roots; older pins latch 24 and need a
+fresh stage. Git 2.26+ is required for scoped askpass discovery. The new
+trusted boolean <code>agents.&lt;stage&gt;.advisor_enabled</code>
+defaults false for Claude; no other configuration change or adopter
+interfaces/CI/workflows resync is required. Existing optional features
+remain opt-in. Pages setup is for this repository's maintainers only.
+Follow <a href="migration.html#upgrade-from-v3110">Upgrade from
+v3.11.0</a> for the ordered operator procedure and runnable recipes.</p>
+<h3 id="v3120-validation-record">v3.12.0 validation record</h3>
+<p>The merged content baseline is main <code>47ae0f6</code>. Individual
+fragments record checks at their own revisions with explicit limits;
+they do not qualify the combined release. The release branch's own
+suites, review, CI, tested-tree comparison, pre-flight, publication and
+manual live injection sample remain to be recorded by the maintainer.
+This preparation changes documentation only; templates, tests and
+scripts must remain identical to that baseline.</p>
+<table>
+<thead>
+<tr>
+<th>Release check</th>
+<th>Result / reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Independent release review rounds</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>macOS gate suite and tested ref</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Remote gate suite and tested ref</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Release PR CI jobs, runs and results</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Release-branch and main push CI jobs, runs and results</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Tag CI jobs, run and result</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Final candidate/tag tested-tree comparison
+(<code>release_verify</code>)</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Published-text pre-flight (<code>release_preflight</code>)</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Tag object and merge commit</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Publication date</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Manual live injection sample and adopter qualification</td>
+<td>TBD</td>
+</tr>
+</tbody>
+</table>
+<p>See <a href="release-notes.html#validation">release validation</a>, <a
+href="release-notes.html#known-limitations">known limitations</a>, <a
+href="#verify-the-tested-release-trees">release tree verification</a>
+and <a href="#pre-flight-the-published-text">published-text
+pre-flight</a>. Historical v3.11.0 validation below does not validate
+v3.12.0.</p>
+<h2 id="previous-stable-releases">Previous stable releases</h2>
+<h3 id="v3110">v3.11.0</h3>
+<p><strong>Bureau v3.11.0</strong>, published
+<strong>2026-12-02</strong>, is a minor release on v3.10.0. The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.11.0">GitHub
-Release</a>, "Bureau v3.11.0 — Secrets stay on the machine", is
-published as latest on 2026-12-02. Annotated tag <code>v3.11.0</code>
-(tag object <code>57f24b51eb9bbf7e2216cf9d0231185a859a9f67</code>)
-points at merge commit
-<code>7183012e271a0e898e02f0dd553cbac58ebdbabd</code> of <a
+Release</a>, "Bureau v3.11.0 — Secrets stay on the machine", remains the
+latest published release until v3.12.0 is published. Annotated tag
+<code>v3.11.0</code> (tag object
+<code>57f24b51eb9bbf7e2216cf9d0231185a859a9f67</code>) points at merge
+commit <code>7183012e271a0e898e02f0dd553cbac58ebdbabd</code> of <a
 href="https://github.com/KaiaK808/bureau/pull/194">#194</a>, merged on
-2026-12-02. The <a href="release-notes.html">release notes</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3110---2026-12-02">changelog</a> cover all six PRs
-in first-parent merge order and all six fragments, including the
+2026-12-02. The <a href="release-notes-v3.11.0.html">release notes</a> and
+<a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3110---2026-12-02">changelog</a> cover all six
+PRs in first-parent merge order and all six fragments, including the
 locator-anchor fix in #189; #187 has no fragment, so its changelog entry
 is written directly.</p>
 <p>The release redacts generated Linear, GitHub and Telegram publication
@@ -165,13 +268,13 @@ each on a separate maintainer decision.</td>
 <p>The published-text pre-flight ran after the maintainer's publication
 go and before the merge; the documented order runs it before the
 publication question.</p>
-<p>See <a href="release-notes.html#validation">release validation</a>, <a
-href="release-notes.html#known-limitations">known limitations</a>, <a
-href="#verify-the-tested-release-trees">release tree verification</a>
+<p>See <a href="release-notes-v3.11.0.html#validation">release
+validation</a>, <a
+href="release-notes-v3.11.0.html#known-limitations">known limitations</a>,
+<a href="#verify-the-tested-release-trees">release tree verification</a>
 and <a href="#pre-flight-the-published-text">published-text
 pre-flight</a>. Historical v3.10.0 validation below does not validate
 v3.11.0.</p>
-<h2 id="previous-stable-releases">Previous stable releases</h2>
 <h3 id="v3100">v3.10.0</h3>
 <p><strong>Bureau v3.10.0</strong>, published
 <strong>2026-11-28</strong>, is a minor release on v3.9.2. The <a

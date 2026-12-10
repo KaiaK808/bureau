@@ -4,7 +4,37 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-This source tree contains **Bureau v3.11.0**, published **2026-12-02**, a minor release on v3.10.0. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0), "Bureau v3.11.0 — Secrets stay on the machine", is published as latest on 2026-12-02. Annotated tag `v3.11.0` (tag object `57f24b51eb9bbf7e2216cf9d0231185a859a9f67`) points at merge commit `7183012e271a0e898e02f0dd553cbac58ebdbabd` of [#194](https://github.com/KaiaK808/bureau/pull/194), merged on 2026-12-02. The [release notes](release-notes.md) and [changelog](../CHANGELOG.md#3110---2026-12-02) cover all six PRs in first-parent merge order and all six fragments, including the locator-anchor fix in #189; #187 has no fragment, so its changelog entry is written directly.
+**Release preparation.** This source tree prepares **Bureau v3.12.0**, planned for **2026-12-11**, a minor release on v3.11.0 with source tag `v3.12.0` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.12.0 — Agents publish only through the boundary". The [release notes](release-notes.md) cover all eleven PRs in first-parent merge order through main `47ae0f6`; the [changelog](../CHANGELOG.md#3120---2026-12-11) contains all nine fragments. The notes also cover the kill-switch timeout and changelog-reading test merges without fragments.
+
+The release adds mandatory agent Git command/publication boundaries and pinned askpass authentication, defaults the advisor off in unattended Claude stages, and records CI-caused, code-caused or unknown evidence per red acceptance check without changing merge gates. Admission snapshots avoid remote-tracking ref locks. Test fixtures, the GitHub Pages field manual, adopter helper-test guidance and the v3.11.0 publication record complete the release.
+
+From v3.11.0, once published, pause/drain drivers, preserve work and shared records, compare installed script drift, resync the complete scripts scope and restart every driver with fresh stage sessions. Custom stages move publication into the trusted shell and required commit-hook validation into shell checks or CI. Askpass helpers must be selected by the trusted environment or a direct system/global setting outside worktrees/Git directories/temp roots; older pins latch 24 and need a fresh stage. Git 2.26+ is required for scoped askpass discovery. The new trusted boolean `agents.<stage>.advisor_enabled` defaults false for Claude; no other configuration change or adopter interfaces/CI/workflows resync is required. Existing optional features remain opt-in. Pages setup is for this repository's maintainers only. Follow [Upgrade from v3.11.0](migration.md#upgrade-from-v3110) for the ordered operator procedure and runnable recipes.
+
+### v3.12.0 validation record
+
+The merged content baseline is main `47ae0f6`. Individual fragments record checks at their own revisions with explicit limits; they do not qualify the combined release. The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
+
+| Release check | Result / reference |
+|---|---|
+| Independent release review rounds | TBD |
+| macOS gate suite and tested ref | TBD |
+| Remote gate suite and tested ref | TBD |
+| Release PR CI jobs, runs and results | TBD |
+| Release-branch and main push CI jobs, runs and results | TBD |
+| Tag CI jobs, run and result | TBD |
+| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
+| Published-text pre-flight (`release_preflight`) | TBD |
+| Tag object and merge commit | TBD |
+| Publication date | TBD |
+| Manual live injection sample and adopter qualification | TBD |
+
+See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.11.0 validation below does not validate v3.12.0.
+
+## Previous stable releases
+
+### v3.11.0
+
+**Bureau v3.11.0**, published **2026-12-02**, is a minor release on v3.10.0. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0), "Bureau v3.11.0 — Secrets stay on the machine", remains the latest published release until v3.12.0 is published. Annotated tag `v3.11.0` (tag object `57f24b51eb9bbf7e2216cf9d0231185a859a9f67`) points at merge commit `7183012e271a0e898e02f0dd553cbac58ebdbabd` of [#194](https://github.com/KaiaK808/bureau/pull/194), merged on 2026-12-02. The [release notes](release-notes-v3.11.0.md) and [changelog](../CHANGELOG.md#3110---2026-12-02) cover all six PRs in first-parent merge order and all six fragments, including the locator-anchor fix in #189; #187 has no fragment, so its changelog entry is written directly.
 
 The release redacts generated Linear, GitHub and Telegram publication input before transport and refuses CRLF/CR, NUL and other forbidden controls with scanner exit 2. It adds optional local provider-log scan/export and a maintainer-only offline release pre-flight. Committed-secret review now measures up to 5,000 changed files in one pass, retaining a distinct blocking limit reason above that bound. The v3.10.0 publication record and a design foundation specification are documentation only.
 
@@ -30,9 +60,7 @@ The merged content baseline is main `dd7449b`. Individual fragments record focus
 
 The published-text pre-flight ran after the maintainer's publication go and before the merge; the documented order runs it before the publication question.
 
-See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.10.0 validation below does not validate v3.11.0.
-
-## Previous stable releases
+See [release validation](release-notes-v3.11.0.md#validation), [known limitations](release-notes-v3.11.0.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.10.0 validation below does not validate v3.11.0.
 
 ### v3.10.0
 
