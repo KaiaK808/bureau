@@ -1821,7 +1821,7 @@ bureau_agent_boundary_begin implement "$2"
                         if extra:
                             config = f.repo / '.bureau.json'; config.write_text('{}')
                             env.update(BUREAU_CONFIG=str(config), FIXTURE_STATE=str(f.state))
-                            script = ('set -eu; source "$1"; BRANCH=ticket; '
+                            script = ('set -eu; source "$1"; BRANCH=ticket; bureau_open_pr_number() { :; }; '
                                       'bureau_boundary_path() { printf "%s\\n" "$FIXTURE_STATE"; }; '
                                       'bureau_agent_boundary_begin implement "$2" "$3"')
                             command = ['/bin/bash', '-c', script, 'fixture', str(SCRIPTS / 'bureau-config.sh'),
@@ -1976,7 +1976,7 @@ bureau_agent_boundary_begin implement "$2"
                                   'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE')}
             # A missing system file isolates the fixture from host settings.
             env['GIT_CONFIG_SYSTEM'] = str(f.root / 'missing system config')
-            script = ('set -euo pipefail; source "$1"; BRANCH=ticket; '
+            script = ('set -euo pipefail; source "$1"; BRANCH=ticket; bureau_open_pr_number() { :; }; '
                       'bureau_agent_boundary_begin implement "$2"; '
                       'bureau_agent_boundary_end "$2" "$3"; bureau_boundary_path')
             for has_home in (False, True):
