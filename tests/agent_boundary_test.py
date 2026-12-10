@@ -1353,9 +1353,15 @@ class BoundaryTests(unittest.TestCase):
                     f.git('config', '--file', str(included), 'core.askPass', str(included_helper))
                     config = f.root / 'trusted config'
                     if direct: f.git('config', '--file', str(config), 'core.askPass', str(helper))
+                    # Build the gitdir pattern from Git's own resolved view of
+                    # the checkout, so a symlinked temporary directory (macOS
+                    # /var -> /private/var) cannot make the precondition miss.
+                    git_dir = subprocess.run([f.real, '-C', str(f.repo), 'rev-parse', '--absolute-git-dir'],
+                                             env=os.environ.copy(), capture_output=True, text=True, timeout=10,
+                                             check=True).stdout.strip()
                     selector = {'include': 'include',
-                                'gitdir': 'includeIf.gitdir:' + str(f.repo / '.git'),
-                                'gitdir/i': 'includeIf.gitdir/i:' + str(f.repo / '.git').upper(),
+                                'gitdir': 'includeIf.gitdir:' + git_dir,
+                                'gitdir/i': 'includeIf.gitdir/i:' + git_dir.upper(),
                                 'onbranch': 'includeIf.onbranch:ticket',
                                 'hasconfig': 'includeIf.hasconfig:remote.*.url:' + str(f.origin)}[condition]
                     f.git('config', '--file', str(config), selector + '.path', str(included))
@@ -1365,8 +1371,9 @@ class BoundaryTests(unittest.TestCase):
                     # the included helper when Git follows includes normally.
                     selected = subprocess.run([f.real, '-C', str(f.repo), 'config', '--includes', '--get', 'core.askPass'],
                                               env=os.environ.copy(), capture_output=True, text=True, timeout=10)
-                    self.assertEqual(selected.returncode, 0, selected.stderr)
-                    self.assertEqual(selected.stdout.strip(), str(included_helper))
+                    context = f'{selector} with {git_dir}: {selected.stderr}'
+                    self.assertEqual(selected.returncode, 0, context)
+                    self.assertEqual(selected.stdout.strip(), str(included_helper), context)
                     result = self.askpass_begin(f)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     pin = json.loads(f.state.read_text())

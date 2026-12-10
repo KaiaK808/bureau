@@ -101,7 +101,7 @@ else: raise AssertionError(args)
 '''
 
 CODEX = r'''
-import json, os, pathlib, re, shlex, subprocess, sys, uuid
+import json, os, pathlib, re, shlex, subprocess, sys, time, uuid
 if sys.argv[1] == 'login': sys.exit(0)
 assert sys.argv[1] == 'exec'
 prompt = sys.stdin.read()
@@ -117,6 +117,14 @@ if '--skip-git-repo-check' in sys.argv:
     assert not (pathlib.Path.cwd()/'.git').exists()
 if os.environ.get('REVIEW_PROBE') and 'specialist reviewing' in prompt:
     if os.environ.get('REVIEW_MOVE_REF') or os.environ.get('REVIEW_ADVANCE_REF'):
+        # The three specialists start in parallel. Move the ref only after all
+        # of them have started, so a boundary that holds later launches early
+        # cannot decide how many specialists the test observes.
+        started = pathlib.Path(os.environ['REVIEW_PROBE'],'started')
+        started.mkdir(exist_ok=True)
+        (started/os.environ.get('BUREAU_PROVIDER_PHASE','specialist')).touch()
+        deadline = time.monotonic() + 30
+        while len(list(started.iterdir())) < 3 and time.monotonic() < deadline: time.sleep(.05)
         try: pathlib.Path(os.environ['REVIEW_PROBE'],'ref-mutated').mkdir()
         except FileExistsError: pass
         else:
