@@ -112,7 +112,7 @@ href="release-notes-v3.0.0.html">v3.0.0 release notes</a> (the candidates:
 href="release-notes-v3.0.0-rc.1.html">v3.0.0-rc.1</a>), the previous major
 <a href="https://github.com/KaiaK808/bureau/releases/tag/v2.0.0">v2.0.0
 release</a> and its <a href="release-notes-v2.0.0.html">release notes</a>,
-the <a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> and the <a
+the <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> and the <a
 href="releases.html">release process</a>. A Bureau major version marks
 operational changes (v2.0.0: explicit worker ownership; v3: the
 exit-code contract, see <a href="#upgrade-to-v3">Upgrade to v3</a>); it
@@ -1128,7 +1128,7 @@ that root:</p>
 class="sourceCode sh"><code class="sourceCode bash"><span id="cb41-1"><a href="#cb41-1" aria-hidden="true" tabindex="-1"></a><span class="va">FEATURE_DIR</span><span class="op">=</span>specs/001-example <span class="co"># replace with the actual feature directory</span></span>
 <span id="cb41-2"><a href="#cb41-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-acceptance-contract.py validate <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/acceptance.json&quot;</span> <span class="dt">\</span></span>
 <span id="cb41-3"><a href="#cb41-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--spec</span> <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/spec.md&quot;</span> <span class="at">--tasks</span> <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/tasks.md&quot;</span></span></code></pre></div>
-<p>Use the <a href="https://github.com/KaiaK808/bureau/blob/main/references/acceptance-contracts.md">format and
+<p>Use the <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/references/acceptance-contracts.md">format and
 synthetic examples</a> to author inputs. No stage enforcement, verifier
 execution or enablement key exists. A well formed declaration does not
 prove completeness or product acceptance.</p>
@@ -1248,7 +1248,7 @@ proposal, then acknowledge it with its real ID:</p>
 <div class="sourceCode" id="cb44"><pre
 class="sourceCode sh"><code class="sourceCode bash"><span id="cb44-1"><a href="#cb44-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> tests/run_suite.py <span class="at">--state-dir</span> <span class="st">&quot;</span><span class="va">$SUITE_STATE</span><span class="st">&quot;</span> <span class="at">--project</span> <span class="st">&quot;</span><span class="va">$SUITE_PROJECT</span><span class="st">&quot;</span> <span class="at">--resolve-proposal</span> ID</span></code></pre></div>
 <p>See the <a
-href="https://github.com/KaiaK808/bureau/blob/main/tests/README.md#local-full-suite-and-serial-reruns">complete
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/tests/README.md#local-full-suite-and-serial-reruns">complete
 receipt/proposal contract</a>. Recovered green is an observed file-level
 flake, not a cause; hosted CI and direct <code>tests/run.sh</code> never
 retry.</p>
@@ -1718,7 +1718,7 @@ Add platform-sensitive tests to the manifest with a reason; do not infer
 full macOS coverage from focused PR CI.
 <code>BUREAU_TEST_MANIFEST</code> filters before sharding, and
 deadlines/timing records are described in the <a
-href="https://github.com/KaiaK808/bureau/blob/main/tests/README.md">test harness</a>. The baseline report and
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/tests/README.md">test harness</a>. The baseline report and
 release verifier run from the source checkout and need no asset resync.
 Use the <a href="releases.html#verify-the-tested-release-trees">release
 verification check</a> before tagging.</p>
@@ -2778,7 +2778,7 @@ login, and a Git LFS checkout that authenticated only through
 <code>GH_TOKEN</code> needs <code>gh</code>'s stored login or a
 credential helper. QA's test command runs in a child bash without the
 stage's variables, functions and <code>set -u</code>. See <a
-href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md">SECURITY.md</a> for what stays readable.</li>
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/SECURITY.md">SECURITY.md</a> for what stays readable.</li>
 <li>Remove <code>.env*</code> entries, and directories that hold a
 <code>.env</code>, from <code>repo.worktree_links</code>: the stages
 skip both, and doctor reports a <code>.env*</code> entry as an error
@@ -3126,7 +3126,7 @@ and the updated doctor warns with each non-executable helper's path
 one or more execute bits before apply. It does not predict helpers that
 init will create or executable helpers whose modes init will reset. An
 empty list still leads to mode repair during apply.</p>
-<p>See the <a href="https://github.com/KaiaK808/bureau/blob/main/references/resync.md">Spec Kit resync
+<p>See the <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/references/resync.md">Spec Kit resync
 procedure</a> for the forced-init fallback: initialize the first host,
 install further hosts with
 <code>specify integration install &lt;host&gt;</code>, then select the
@@ -3470,7 +3470,7 @@ private files refuse publication</td>
 </tr>
 </tbody>
 </table>
-<p>The <a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> links the individual
+<p>The <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> links the individual
 changes. Custom scripts that call internal helpers should be reviewed
 against the complete new runtime rather than mixed with selected old
 scripts.</p>

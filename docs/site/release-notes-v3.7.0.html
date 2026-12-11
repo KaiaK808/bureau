@@ -49,7 +49,7 @@ href="https://github.com/KaiaK808/bureau/pull/130">#130</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/132">#132</a>. This
 includes the v3.6.0 publication record in #114 and the accepted
 control-plane design in #115; neither adds a new runtime. The <a
-href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#370---2026-11-09">changelog</a> is the
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md#370---2026-11-09">changelog</a> is the
 consolidated change and upgrade record.</p>
 <h2 id="what-changed-since-v360">What changed since v3.6.0</h2>
 <h3 id="preserve-local-work-before-stage-starts">Preserve local work
@@ -161,7 +161,7 @@ attribution and defect back-references with sources and missing
 measurements. Eligibility history and Triage entry stay unavailable
 rather than inferred. It needs local Git, authenticated <code>gh</code>
 and optional jq/Linear credentials; it installs no runtime assets. See
-<a href="https://github.com/KaiaK808/bureau/blob/main/CONTRIBUTING.md#weekly-baseline">the maintainer
+<a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CONTRIBUTING.md#weekly-baseline">the maintainer
 guide</a>.</p>
 <h3 id="contributor-tests-ci-and-release-checks">Contributor tests, CI
 and release checks</h3>
@@ -171,7 +171,7 @@ weekly schedules and manual dispatch retain all six full macOS shards.
 <code>BUREAU_TEST_MANIFEST</code> filters before sharding and rejects
 invalid/empty selections. Platform-sensitive additions need a manifest
 entry and reason; focused PR CI is not full macOS coverage. See <a
-href="https://github.com/KaiaK808/bureau/blob/main/CONTRIBUTING.md#ci-coverage">contributor coverage</a>.</p>
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CONTRIBUTING.md#ci-coverage">contributor coverage</a>.</p>
 <p>Per-file process groups have weighted deadlines of at least ten
 minutes, TERM/KILL cleanup and explicit timeout results;
 <code>BUREAU_TEST_FILE_TIMEOUT</code> overrides them. Optional
@@ -197,7 +197,7 @@ verification</a>. It checks tree identity, not test results.</p>
 design</h3>
 <p>The README now starts from the Linear workflow, human merge/hold
 boundaries, isolation and requirements; the static manual gains a
-light/dark SVG. <a href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0014-control-plane.md">ADR 0014</a> is
+light/dark SVG. <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/adr/0014-control-plane.md">ADR 0014</a> is
 <code>accepted (design)</code>: one owning authority, transactional
 state/outbox and a supervised review-to-routing pilot. It has no
 implementation, cutover or upgrade action. The v3.6.0 notes are <a
