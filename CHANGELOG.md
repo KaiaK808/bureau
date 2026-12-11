@@ -1033,6 +1033,7 @@ For changes since the public initial snapshot, `git log --oneline main` is autho
 [3.10.0]: https://github.com/KaiaK808/bureau/compare/v3.9.2...v3.10.0
 [3.9.2]: https://github.com/KaiaK808/bureau/compare/v3.9.0...v3.9.2
 [3.9.0]: https://github.com/KaiaK808/bureau/compare/v3.8.0...v3.9.0
+[3.8.0]: https://github.com/KaiaK808/bureau/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/KaiaK808/bureau/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/KaiaK808/bureau/compare/v3.5.1...v3.6.0
 [3.5.1]: https://github.com/KaiaK808/bureau/compare/v3.5.0...v3.5.1
