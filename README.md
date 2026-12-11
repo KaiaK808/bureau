@@ -105,7 +105,7 @@ $bureau-init --resync-interfaces --resync-scripts --target both
 
 ## Documentation
 
-Read the [Bureau field manual](https://kaiaak808.github.io/bureau/) on GitHub Pages. Site pages link to each other locally; repository files and directories open on GitHub at the rendered ref, which defaults to `main`.
+Read the [Bureau field manual](https://kaiak808.github.io/bureau/) on GitHub Pages. Site pages link to each other locally; repository files and directories open on GitHub at the rendered ref, which defaults to `main`.
 
 | Reference | Contents |
 |---|---|

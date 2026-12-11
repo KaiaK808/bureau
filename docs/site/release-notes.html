@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="47a9f0d07fa16bd020be625b69d76ec7e902143bc35483632669a3e18dd01554">
+<meta name="bureau-source-sha256" content="e3b1d2d7282f7af53774aa84287c7368d1507646cd61af9802203675cd9b6b68">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -36,20 +36,21 @@ href="https://github.com/KaiaK808/bureau/pull/202">#202</a> and <a
 href="https://github.com/KaiaK808/bureau/pull/204">#204</a> in
 first-parent merge order, through main <code>47ae0f6</code>. The <a
 href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3120---2026-12-11">changelog</a> collects all nine
-fragments. The two test-only merges without fragments, #198 and #204,
-are covered below.</p>
+fragments. The three test-only merges without fragments, #198, #206 and
+#204, are covered below.</p>
 <h2 id="what-changed-since-v3110">What changed since v3.11.0</h2>
 <h3 id="security">Security</h3>
 <p><strong>Agent Git publication boundary (#195).</strong> Every
 unattended Claude and Codex creative pass receives a mandatory
 child-only Git wrapper that denies pushes, including ticket-branch
 pushes, and remote-write helpers. Nested plain Git remains wrapped
-through a private helper path. Agent hooks, command-executing transport
-overrides and replacement refs are disabled; read and pack-transfer
-helpers remain available under restricted protocols. Agents can still
-edit and, where permitted, commit locally. Custom stages must hand
-publication to the trusted shell and run required commit-hook validation
-as shell checks or CI.</p>
+through a private helper path. Agent hooks and command-executing
+transport overrides are disabled, and agent <code>git replace</code> is
+denied while trusted boundary checks ignore replacement refs; read and
+pack-transfer helpers remain available under restricted protocols.
+Agents can still edit and, where permitted, commit locally. Custom
+stages must hand publication to the trusted shell and run required
+commit-hook validation as shell checks or CI.</p>
 <p>Bureau's shell publisher pins the destination, exact commit SHA,
 explicit ticket ref and transport configuration outside the agent
 environment without mutating existing remote URLs or Git configuration.
