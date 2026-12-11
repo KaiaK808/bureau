@@ -95,7 +95,7 @@ retry and deduplication path. Frozen PR/HEAD briefs retain their bodies;
 the extension has no backfill. See <a
 href="stage-protocol.html#acceptance-briefs-at-human-merge-boundaries">the
 packet contract</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0012-human-boundary-briefs-and-local-insights.md">ADR
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/adr/0012-human-boundary-briefs-and-local-insights.md">ADR
 0012</a>.</p>
 <p>A mechanical <code>low</code>, <code>normal</code> or
 <code>high</code> risk tier accompanies those facts. Defaults classify
@@ -181,7 +181,7 @@ command and HEAD; final validation reuses it. Implementation receives
 the previous outside result in its next brief. Red completed
 implementation retains exit 14, red QA returns to Build, and independent
 blockers survive green tests. The default remains false. See <a
-href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a>.</p>
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a>.</p>
 <h3 id="review-merge-in-code-with-adr-citations">Review merge in code
 with ADR citations</h3>
 <p>The three specialists still run in parallel.
@@ -196,7 +196,7 @@ signals also select fallback. Every readable finding, gap, hold and
 severity floor survives fallback; unreadable or uncertain output
 requires at least REQUEST_CHANGES. Shell security, build and cycle rules
 retain the final decision. See <a
-href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0011-independent-provider-review.md">ADR 0011</a> and <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/adr/0011-independent-provider-review.md">ADR 0011</a> and <a
 href="review-merge-comparison.html">the fixture comparison</a>.</p>
 <p>Normal code merge uses three specialist calls; model fallback adds
 the verdict call. Optional source grounding defaults off;
@@ -213,7 +213,7 @@ for known-limit exclusions. Added, changed or removed ADRs are proposals
 under review; citations never give them settled authority. Findings can
 cite included IDs through <code>adr_refs</code>. The ADR-off path
 retains the legacy merger schema, wire projection and digest. The new <a
-href="https://github.com/KaiaK808/bureau/blob/main/references/review-brief.md">external review brief</a> applies
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/references/review-brief.md">external review brief</a> applies
 the same authority rule.</p>
 <p>Bounded PR/Linear comments carry a final run/stage/round/verdict
 footer. Implementation keeps the selected comment intact and appends

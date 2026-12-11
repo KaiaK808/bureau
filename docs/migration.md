@@ -9,7 +9,7 @@ Review comments must carry the exact issue heading and an unambiguous reserved h
 
 An upgrade that refreshes installed assets has two steps: update the **Bureau source skill**, then resync its assets into **each adopting repository**. Updating the source clone alone leaves installed scripts and commands unchanged. `/bureau-init --update` edits configuration; it does not upgrade installed assets.
 
-This guide upgrades installations from the official [KaiaK808/bureau](https://github.com/KaiaK808/bureau) source: legacy untagged installations, v2.0.0 installations, the v3 release candidates, v3.0.0, v3.0.1, v3.0.2, the v3.1 release candidates, v3.1.0, the v3.2 release candidate, v3.2.0, v3.2.1, the v3.3 release candidates, v3.3.0, v3.4.0, v3.4.1, v3.5.0, v3.5.1, v3.6.0, v3.7.0, v3.8.0, v3.9.0, v3.9.2 and v3.10.0 to **Bureau v3.11.0**, dated 2026-12-02, published on 2026-12-02 as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0). The commands below require the selected release's source skill. See the [v3.11.0 release notes](release-notes.md), the previous stable [v3.10.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0) and its [release notes](release-notes-v3.10.0.md), the earlier [v3.9.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.2) and its [release notes](release-notes-v3.9.2.md), the earlier [v3.9.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.0) and its [release notes](release-notes-v3.9.0.md), the earlier [v3.8.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.8.0) and its [release notes](release-notes-v3.8.0.md), the earlier [v3.7.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.7.0) and its [release notes](release-notes-v3.7.0.md), the earlier [v3.6.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.6.0) and its [release notes](release-notes-v3.6.0.md), the earlier [v3.5.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.1) and its [release notes](release-notes-v3.5.1.md), the earlier [v3.5.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.0) and its [release notes](release-notes-v3.5.0.md), the earlier [v3.4.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.1) and its [release notes](release-notes-v3.4.1.md), the earlier [v3.4.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.0) and its [release notes](release-notes-v3.4.0.md), the [v3.3.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.3.0) and its [release notes](release-notes-v3.3.0.md) (the candidates: [v3.3.0-rc.2](release-notes-v3.3.0-rc.2.md), [v3.3.0-rc.1](release-notes-v3.3.0-rc.1.md)), the [v3.2.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.1) and its [release notes](release-notes-v3.2.1.md), the [v3.2.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.0) and its [release notes](release-notes-v3.2.0.md) (the candidate: [v3.2.0-rc.1](release-notes-v3.2.0-rc.1.md)), the [v3.1.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.1.0) and its [release notes](release-notes-v3.1.0.md) (the candidates: [v3.1.0-rc.2](release-notes-v3.1.0-rc.2.md), [v3.1.0-rc.1](release-notes-v3.1.0-rc.1.md)), the [v3.0.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.0.2) and its [release notes](release-notes-v3.0.2.md), the [v3.0.1 release notes](release-notes-v3.0.1.md), the [v3.0.0 release notes](release-notes-v3.0.0.md) (the candidates: [v3.0.0-rc.2](release-notes-v3.0.0-rc.2.md), [v3.0.0-rc.1](release-notes-v3.0.0-rc.1.md)), the previous major [v2.0.0 release](https://github.com/KaiaK808/bureau/releases/tag/v2.0.0) and its [release notes](release-notes-v2.0.0.md), the [changelog](../CHANGELOG.md) and the [release process](releases.md). A Bureau major version marks operational changes (v2.0.0: explicit worker ownership; v3: the exit-code contract, see [Upgrade to v3](#upgrade-to-v3)); it does not require configuration schema v2. v3.1 through v3.4 keep that contract; v3.5 adds quiet waits 28/29 and v3.7 adds human holds 30/31, requiring coordinated consumers; see [Upgrade to v3.1](#upgrade-to-v31), [Upgrade to v3.2](#upgrade-to-v32), [Upgrade to v3.3](#upgrade-to-v33), [Upgrade to v3.4](#upgrade-to-v34), [Upgrade to v3.4.1](#upgrade-to-v341), [Upgrade to v3.5](#upgrade-to-v35), [Upgrade to v3.5.1](#upgrade-to-v351), [Upgrade to v3.6](#upgrade-to-v36), [Upgrade to v3.7](#upgrade-to-v37), [Upgrade to v3.8](#upgrade-to-v38), [Upgrade to v3.9](#upgrade-to-v39), [Upgrade to v3.9.2](#upgrade-to-v392), [Upgrade from v3.9.2](#upgrade-from-v392) and [Upgrade from v3.10.0](#upgrade-from-v3100).
+This guide upgrades installations from the official [KaiaK808/bureau](https://github.com/KaiaK808/bureau) source: legacy untagged installations, v2.0.0 installations, the v3 release candidates, v3.0.0, v3.0.1, v3.0.2, the v3.1 release candidates, v3.1.0, the v3.2 release candidate, v3.2.0, v3.2.1, the v3.3 release candidates, v3.3.0, v3.4.0, v3.4.1, v3.5.0, v3.5.1, v3.6.0, v3.7.0, v3.8.0, v3.9.0, v3.9.2, v3.10.0 and v3.11.0 to **Bureau v3.12.0**, planned for 2026-12-11, in release preparation. Tagging and publication remain separate maintainer operations. The commands below require the selected release's source skill. See the [v3.12.0 release notes](release-notes.md), the previous stable [v3.11.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0) and its [release notes](release-notes-v3.11.0.md), the earlier [v3.10.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0) and its [release notes](release-notes-v3.10.0.md), the earlier [v3.9.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.2) and its [release notes](release-notes-v3.9.2.md), the earlier [v3.9.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.0) and its [release notes](release-notes-v3.9.0.md), the earlier [v3.8.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.8.0) and its [release notes](release-notes-v3.8.0.md), the earlier [v3.7.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.7.0) and its [release notes](release-notes-v3.7.0.md), the earlier [v3.6.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.6.0) and its [release notes](release-notes-v3.6.0.md), the earlier [v3.5.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.1) and its [release notes](release-notes-v3.5.1.md), the earlier [v3.5.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.0) and its [release notes](release-notes-v3.5.0.md), the earlier [v3.4.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.1) and its [release notes](release-notes-v3.4.1.md), the earlier [v3.4.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.0) and its [release notes](release-notes-v3.4.0.md), the [v3.3.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.3.0) and its [release notes](release-notes-v3.3.0.md) (the candidates: [v3.3.0-rc.2](release-notes-v3.3.0-rc.2.md), [v3.3.0-rc.1](release-notes-v3.3.0-rc.1.md)), the [v3.2.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.1) and its [release notes](release-notes-v3.2.1.md), the [v3.2.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.0) and its [release notes](release-notes-v3.2.0.md) (the candidate: [v3.2.0-rc.1](release-notes-v3.2.0-rc.1.md)), the [v3.1.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.1.0) and its [release notes](release-notes-v3.1.0.md) (the candidates: [v3.1.0-rc.2](release-notes-v3.1.0-rc.2.md), [v3.1.0-rc.1](release-notes-v3.1.0-rc.1.md)), the [v3.0.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.0.2) and its [release notes](release-notes-v3.0.2.md), the [v3.0.1 release notes](release-notes-v3.0.1.md), the [v3.0.0 release notes](release-notes-v3.0.0.md) (the candidates: [v3.0.0-rc.2](release-notes-v3.0.0-rc.2.md), [v3.0.0-rc.1](release-notes-v3.0.0-rc.1.md)), the previous major [v2.0.0 release](https://github.com/KaiaK808/bureau/releases/tag/v2.0.0) and its [release notes](release-notes-v2.0.0.md), the [changelog](../CHANGELOG.md) and the [release process](releases.md). A Bureau major version marks operational changes (v2.0.0: explicit worker ownership; v3: the exit-code contract, see [Upgrade to v3](#upgrade-to-v3)); it does not require configuration schema v2. v3.1 through v3.4 keep that contract; v3.5 adds quiet waits 28/29 and v3.7 adds human holds 30/31, requiring coordinated consumers; see [Upgrade to v3.1](#upgrade-to-v31), [Upgrade to v3.2](#upgrade-to-v32), [Upgrade to v3.3](#upgrade-to-v33), [Upgrade to v3.4](#upgrade-to-v34), [Upgrade to v3.4.1](#upgrade-to-v341), [Upgrade to v3.5](#upgrade-to-v35), [Upgrade to v3.5.1](#upgrade-to-v351), [Upgrade to v3.6](#upgrade-to-v36), [Upgrade to v3.7](#upgrade-to-v37), [Upgrade to v3.8](#upgrade-to-v38), [Upgrade to v3.9](#upgrade-to-v39), [Upgrade to v3.9.2](#upgrade-to-v392), [Upgrade from v3.9.2](#upgrade-from-v392), [Upgrade from v3.10.0](#upgrade-from-v3100) and [Upgrade from v3.11.0](#upgrade-from-v3110).
 
 ## Implementation decision holds
 
@@ -59,10 +59,10 @@ git -C "$BUREAU_SOURCE" rev-parse HEAD
 
 For a Codex-only install, the entry point may be `~/.agents/skills/bureau-init` or a configured skill directory. Follow its link to the actual source clone. Record the previous commit and branch/tag privately for rollback; `describe` alone may name a nearby tag instead of the installed commit.
 
-Confirm that `origin` identifies the official `KaiaK808/bureau` repository (HTTPS or SSH). Preserve local source changes before continuing; do not reset the skill clone. Use a clean checkout to select the published release's exact tag (`v3.11.0` for this release, `v3.10.0` for the previous stable release, `v3.9.2`, `v3.9.0`, `v3.8.0`, `v3.7.0`, `v3.6.0`, `v3.5.1`, `v3.5.0`, `v3.4.1`, `v3.4.0`, `v3.3.0`, `v3.2.1`, `v3.2.0`, `v3.1.0`, `v3.0.2`, `v3.0.1`, `v3.0.0` or `v2.0.0` for an earlier one):
+Confirm that `origin` identifies the official `KaiaK808/bureau` repository (HTTPS or SSH). Preserve local source changes before continuing; do not reset the skill clone. Use a clean checkout to select the published release's exact tag (`v3.12.0` once published for this release, `v3.11.0` for the previous stable release, `v3.10.0`, `v3.9.2`, `v3.9.0`, `v3.8.0`, `v3.7.0`, `v3.6.0`, `v3.5.1`, `v3.5.0`, `v3.4.1`, `v3.4.0`, `v3.3.0`, `v3.2.1`, `v3.2.0`, `v3.1.0`, `v3.0.2`, `v3.0.1`, `v3.0.0` or `v2.0.0` for an earlier one):
 
 ```sh
-BUREAU_RELEASE=v3.11.0 # or v3.10.0, v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0
+BUREAU_RELEASE=v3.12.0 # once published, or v3.11.0, v3.10.0, v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0
 git -C "$BUREAU_SOURCE" fetch origin tag "$BUREAU_RELEASE" &&
 git -C "$BUREAU_SOURCE" switch --detach "refs/tags/$BUREAU_RELEASE" &&
 git -C "$BUREAU_SOURCE" rev-parse HEAD
@@ -72,9 +72,131 @@ Stop if fetching fails, especially if an existing local tag conflicts with the r
 
 An intentionally `main`-tracking installation can instead use `git pull --ff-only` when its checkout is clean and its upstream is the official `origin/main`. This follows ongoing development rather than pinning a release. If the source is an archive-origin checkout, an unrelated history or a plain copied directory, keep it intact and install a separate official clone from the [installation guide](../README.md#install); review how the loaded skill entry point should move before replacing any link. Do not merge unrelated histories or change the old checkout's remote as an upgrade shortcut.
 
+## Upgrade from v3.11.0
+
+**v3.12.0**, planned for **2026-12-11**, is a minor release on v3.11.0 in release preparation. Use this ordered procedure once published. The new trusted Claude-only boolean `agents.<stage>.advisor_enabled` defaults to false; no other configuration change is required. Git 2.26+ is required for scoped askpass discovery. Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. See the [release notes](release-notes.md) for change-level validation limits.
+
+1. **Pause, drain and preserve work.** From each adopting repository root, stop new dispatch and inspect owners:
+
+   ```sh
+   python3 -B scripts/bureau-runtime.py pause
+   python3 -B scripts/bureau-runtime.py status
+   git worktree list
+   ```
+
+   Let active stages finish, then stop the existing launcher, scheduler, shepherds, queue loops, dispatchers and supervisors through their normal controls. For the standard tmux launcher, run `tmux list-sessions`, set `BUREAU_SESSION` to the actual session and run `tmux kill-session -t "$BUREAU_SESSION"`. Run runtime status again; stopping the launcher does not prove workers exited. Preserve unfinished work, local commits, interrupted leases, process holds and shared evidence. Follow the [private inventory/backup recipe](#before-changing-an-adopting-repository), including customized scripts, `.bureau-install.json`, `.gitignore`, user instructions and the Spec Kit constitution. Keep drivers stopped through step 6.
+
+2. **Select the source and compare installed drift.** Follow [source selection](#select-the-source-release) to record the previous commit, select published `v3.12.0` in the actual loaded source skill and refresh assistant discovery. With `BUREAU_SOURCE` set to that clone, inspect from the adopting root:
+
+   ```sh
+   git -C "$BUREAU_SOURCE" describe --tags --always --dirty
+   diff -ru "$BUREAU_SOURCE/templates/scripts" scripts
+   ```
+
+   Diff exit 1 means differences to review. Preserve installation-specific fixes in the coherent upgraded set; do not restore old whole scripts over new helpers. The boundary, pinned askpass, admission, advisor and CI-cause fragments all require scripts resync; the test/documentation corrections, helper-test note and v3.11.0 publication record need no additional resync of their own.
+
+3. **Adapt custom stages and required commit checks.** Find custom publication and hook assumptions before resync:
+
+   ```sh
+   rg -n 'git[[:space:]]+(push|send-pack)|pre-commit|post-commit|run_stage_for' scripts
+   ```
+
+   Inspect indirect calls too; this search is only a starting point. Agent Git pushes are now denied for both providers with no opt-out, and agent commit hooks are skipped independently of `repo.remote_git_runs_hooks`. Retain local edits/commits where the stage permits them. Remove publication from the agent prompt and put it after successful agent completion in the owning trusted shell. Move required pre-commit/post-commit validation into explicit trusted shell checks or CI. Adapt this sequence inside the existing registered stage after its normal configuration, authentication and ownership setup; set `STAGE_PROMPT` to its local-work-only prompt and `REQUIRED_COMMIT_CHECK` to the trusted required validation script:
+
+   ```sh
+   : "${STAGE_PROMPT:?Set the stage prompt; publication belongs to the shell}"
+   : "${REQUIRED_COMMIT_CHECK:?Set the trusted required validation script}"
+   bureau_publication_prepare || exit $?
+   run_stage_for implement "$STAGE_PROMPT" || exit $?
+   bash "$REQUIRED_COMMIT_CHECK" || exit 14
+   PUBLISH_SHA=$(git rev-parse --verify 'HEAD^{commit}') || exit 24
+   bureau_publish_stage "$PUBLISH_SHA" || exit $?
+   ```
+
+   Replace `implement` with the owning stage's supported key and preserve its normal gates, exit handling and cleanup. The canonical ticket branch must already be resolved in `BRANCH`/`FEATURE_BRANCH`; do not publish a protected base. Use the existing expected-old-head lease for a rebase. Shell commits and remote publication retain their existing hook policies. Do not substitute a raw `git push` or a provider subprocess for `bureau_publish_stage`. See [the boundary contract](configuration.md#agent-git-publication-boundary) for pinning and reconciliation behavior.
+
+4. **Prepare trusted askpass selection and check dependencies.** In the same trusted environment that launches drivers, inspect versions and direct helper selection privately:
+
+   ```sh
+   git --version
+   git config --no-includes --show-scope --get-all core.askPass
+   bash --version
+   python3 --version
+   jq --version
+   node --version
+   gh auth status
+   ```
+
+   Require Git 2.26 or later for `--show-scope`; a missing `core.askPass` returns 1 and is normal if none is selected. Other dependencies remain Bash 3.2+, Python 3.9+, jq, Node 18+ for the shared scheduler and authenticated `gh` for GitHub stages. No new package, scanner or provider is needed. The admission fix's empty `--refmap=` is accepted by supported Git versions; its recorded execution was on Git 2.50.1, and askpass execution on Git 2.26 remains unverified.
+
+   Askpass-based push authentication keeps working through trusted-shell `GIT_ASKPASS`, `SSH_ASKPASS` or a direct system/global `core.askPass`. Helpers must resolve to absolute executables outside the checkout, primary worktree, Git administrative directories and temporary roots, including the system temporary directory and inherited `TMPDIR`/`TEMP`/`TMP`. Symlink/case aliases into refused roots also fail with 24. If a helper is in one of those locations, set `OLD_ASKPASS` to its current executable and `TRUSTED_ASKPASS` to a new absolute destination in a private persistent directory outside all those roots, then relocate and select it in the launch environment:
+
+   ```sh
+   : "${OLD_ASKPASS:?Set the existing trusted executable}"
+   : "${TRUSTED_ASKPASS:?Set a new absolute path outside worktrees and temp roots}"
+   mkdir -p "$(dirname "$TRUSTED_ASKPASS")"
+   install -m 700 "$OLD_ASKPASS" "$TRUSTED_ASKPASS"
+   export GIT_ASKPASS="$TRUSTED_ASKPASS"
+   # For an SSH helper instead, export SSH_ASKPASS to its trusted path.
+   # Preserve a needed SSH_ASKPASS_REQUIRE as never, prefer or force.
+   ```
+
+   Preserve any helper-relative resources when relocating it. Already valid helpers need no move. For a trusted selection currently loaded through a system/global include, move that selection into the direct global file, or use the environment recipe above. For the direct global option, run `git config --global core.askPass "$TRUSTED_ASKPASS"` after setting its trusted executable path. Review precedence privately with `git config --no-includes --show-scope --get-all core.askPass`; system/global values are eligible, with the last global value winning, including XDG discovery. Repository/command/worktree askpass settings and all `include`/`includeIf` selections are ignored; includes produce a diagnostic while direct settings remain available. No existing remote URL needs changing, and repository `credential.helper` and `core.sshCommand` retain their existing behavior.
+
+   Helpers are pinned by resolved path without a hash or owner check. Pins require an `askpass_env` mapping with string helper paths; `SSH_ASKPASS_REQUIRE`, when present, must be `never`, `prefer` or `force`. An empty mapping is valid when no helper is selected. Older pins without the mapping, non-mapping records and wrongly typed values latch 24 during preparation, confirmation, publication, completion and status reads. Do not edit or reuse those pins; preserve their evidence and start fresh stage sessions in step 7 after resolving holds.
+
+5. **Preview and apply the complete scripts scope.** Use the existing installed target (`claude`, `codex` or `both`):
+
+   ```sh
+   BUREAU_TARGET=claude # replace with the installed target
+   python3 -B "$BUREAU_SOURCE/scripts/bureau_install.py" assets \
+     --repo "$PWD" --target "$BUREAU_TARGET" --scope scripts
+   ```
+
+   Resolve conflicts against the private backup and drift review. Add path-specific `--overwrite` options only for individually approved replacements, for example `--overwrite scripts/bureau-config.sh`, to both preview and apply. Preview again with those exact options and resolve all remaining conflicts before applying:
+
+   ```sh
+   python3 -B "$BUREAU_SOURCE/scripts/bureau_install.py" assets \
+     --repo "$PWD" --target "$BUREAU_TARGET" --scope scripts --apply
+   ```
+
+   Install `bureau-boundary.py`, `bureau-config.sh`, `bureau-provider.py`, `bureau-admission.py`, `bureau-acceptance.py`, `bureau-conflicts.py`, `bureau-stage.md`, `codex-stage-runner.sh` and every stage/publication caller together with the rest of the scripts scope. Partial helper updates or a running old driver are unsupported. No adopter interfaces, CI or workflows resync is required; `/bureau-init --update` remains configuration-only. If adopter tests extract single helpers, inspect them with `rg -l 'bureau-config[.]sh' tests` and apply the [three-redaction-helper recipe](#adopting-repository-tests-that-copy-single-helpers), including the complete scripts directory and `python3`; tests sourcing the whole library need no change.
+
+6. **Keep the advisor default or explicitly opt in, then diagnose.** No configuration edit is needed to keep unattended Claude's advisor off. To opt in for a selected Claude stage, edit the actual trusted configuration passed to the provider, preserving unrelated keys, and set the JSON boolean `agents.<stage>.advisor_enabled` to `true`. For example, merge `"advisor_enabled": true` into the existing `agents.implement` object for implementation; do not replace the rest of that object. Set false or remove the key to keep the default. Inspect only that key and describe the selected stage from the trusted launch environment:
+
+   ```sh
+   BUREAU_STAGE=implement # replace with the selected stage
+   : "${BUREAU_CONFIG:?Set the actual trusted configuration file}"
+   export BUREAU_CONFIG
+   jq --arg stage "$BUREAU_STAGE" '.agents[$stage].advisor_enabled' "$BUREAU_CONFIG"
+   python3 -B scripts/bureau-provider.py --config "$BUREAU_CONFIG" --stage "$BUREAU_STAGE" --describe
+   python3 -B scripts/bureau-doctor.py --mode background
+   # App-only alternative:
+   python3 -B scripts/bureau-doctor.py --mode app
+   python3 -B scripts/bureau-runtime.py status
+   ```
+
+   Only JSON true/false are accepted; a present null, string or number fails with 22. Absence or false forces `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`; true removes it, including an inherited value, and permits Claude's configured advisor without selecting a model. Codex ignores this key. There is no other configuration change. CI-cause evidence reuses `agents.merge_ci_queued_grace_seconds`; existing frozen briefs keep their bodies. Semgrep, Trivy, merge-charter enrollment and log scan/export remain opt-in; acceptance declarations remain optional and test-wrapper stage routing stays dormant. Doctor/describe are diagnostics, not live qualification, and do not load the secrets file themselves.
+
+7. **Restart with fresh stage sessions and resume dispatch.** Resolve inaccessible state, failed publications and interrupted-run/process holds through their owning recovery procedures. For a boundary hold, inspect the preserved `publication-boundary.json` provider event and `<git common dir>/bureau/agent-boundaries/` state privately, reconcile the observed remote refs and local work, and resolve its human hold before preparing a fresh stage. Initial remote-read failures remain latched even after connectivity recovers. Never delete leases, edit pins to clear a failure or reset user-owned worktrees. Confirm every old driver/provider has stopped; restart the installation's original launcher/scheduler on the complete script set. For the standard background launcher:
+
+   ```sh
+   bash scripts/start-agents.sh
+   python3 -B scripts/bureau-runtime.py unpause
+   python3 -B scripts/bureau-runtime.py status
+   ```
+
+   Running loops source helpers at startup, so a resync alone does not update them. For app-only operation, resume the existing automation with a new stage session instead of starting background agents, and run `unpause` if paused. Qualify one representative ticket through its intended path before leaving dispatch unattended. No combined suite, live authentication, advisor, Actions or adopter qualification is claimed by this preparation.
+
+**Source-repository maintainers only: Pages.** Adopters need no Pages or workflow action. In this repository's GitHub settings, open **Settings → Pages → Build and deployment**, select **GitHub Actions** as the source, then open **Settings → Environments → github-pages → Deployment branches and tags**, select **Selected branches and tags** and allow only the `main` branch. The workflow accepts only main and explicitly checks it out. Regenerate the manual from the Bureau source with `python3 -B scripts/render_docs.py`; optionally use `--ref v3.12.0` to pin repository links to the intended release tag. The ref must be a URL-safe single component; link validation uses exact local Git index entries, including staged additions but excluding intent-to-add, rather than a remote release tree. Pages/environment settings and deployment remain separate maintainer checks. The v3.11.0 publication record and helper-test note require only the source update themselves.
+
+**From earlier versions.** Apply the cumulative [v3.11.0 steps](#upgrade-from-v3100), then this ordered procedure.
+
+**Rollback to v3.11.0.** Run `python3 -B scripts/bureau-runtime.py pause`, drain/stop all drivers as in step 1 and follow [restore the pre-upgrade installation](#restore-the-pre-upgrade-installation) to select the recorded previous source commit and restore the complete previous assets and installer records. Preserve later work and shared holds/evidence; remove any newly added advisor opt-in from the trusted configuration if returning to the earlier configuration. Reconcile remote refs and ownership, run the restored diagnostics and start fresh stages before `python3 -B scripts/bureau-runtime.py unpause`. Rolling back removes publication-boundary safeguards and restores inherited unattended advisor behavior; it cannot reverse a remote write or retract published text.
+
 ## Upgrade from v3.10.0
 
-**v3.11.0**, dated **2026-12-02**, is a minor release on v3.10.0, published on **2026-12-02** as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0). No `.bureau.json` key is added, changed or given a new default; no configuration migration is required. Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. See the [release notes](release-notes.md) for change-level validation limits.
+**v3.11.0**, dated **2026-12-02**, is a minor release on v3.10.0, published on **2026-12-02** as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0). No `.bureau.json` key is added, changed or given a new default; no configuration migration is required. Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. See the [release notes](release-notes-v3.11.0.md) for change-level validation limits.
 
 ### Drain drivers and install the complete scripts scope
 
@@ -197,7 +319,7 @@ python3 -B scripts/release_preflight.py --ref "$BUREAU_RELEASE_REF" \
   --private-terms "$BUREAU_PRIVATE_TERMS"
 ```
 
-Exit 1 holds the candidate for findings; exit 2 blocks for usage/Git/input failures, including release blobs above 256 MiB, which require separate review before a candidate can pass. Neither means permission to bypass the scan. A generic pass without private terms cannot establish their absence. Follow [pre-flight scope, term format and limits](releases.md#pre-flight-the-published-text); this is not a history/binary audit and scans only full-line `#` comments under tests. For v3.11.0 the maintainer ran them with private terms after the publication go and before the merge, with 0 hits on the release head and on the tag; see the [release validation](release-notes.md#validation).
+Exit 1 holds the candidate for findings; exit 2 blocks for usage/Git/input failures, including release blobs above 256 MiB, which require separate review before a candidate can pass. Neither means permission to bypass the scan. A generic pass without private terms cannot establish their absence. Follow [pre-flight scope, term format and limits](releases.md#pre-flight-the-published-text); this is not a history/binary audit and scans only full-line `#` comments under tests. For v3.11.0 the maintainer ran them with private terms after the publication go and before the merge, with 0 hits on the release head and on the tag; see the [release validation](release-notes-v3.11.0.md#validation).
 
 ### Diagnose, restart drivers and resume dispatch
 
