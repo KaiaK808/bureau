@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="fde5bfb96901b288d07813db91156ebf372bbfc70f49756e82f280d5971d2d09">
+<meta name="bureau-source-sha256" content="530687b50b9dc2f5225ba35ba0cce4ce579a5a474ee01d03c2b1fb4d6b4dcbda">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -24,17 +24,23 @@ update and an adopting-repository resync are separate steps, so a
 release must document both the changes and the required operator
 actions.</p>
 <h2 id="current-release-status">Current release status</h2>
-<p><strong>Release preparation.</strong> This source tree prepares
-<strong>Bureau v3.12.0</strong>, planned for
-<strong>2026-12-11</strong>, a minor release on v3.11.0 with source tag
-<code>v3.12.0</code> once published. Tagging and publication remain
-separate maintainer operations. The title is "Bureau v3.12.0 — Agents
-publish only through the boundary". The <a
-href="release-notes.html">release notes</a> cover all eleven PRs in
+<p>This source tree contains <strong>Bureau v3.12.0</strong>, published
+<strong>2026-12-11</strong>, a minor release on v3.11.0. The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.0">GitHub
+Release</a>, "Bureau v3.12.0 — Agents publish only through the
+boundary", is published as latest on 2026-12-11, with <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/release-notes.md"><code>docs/release-notes.md</code>
+at the tag</a> as its body. Annotated tag <code>v3.12.0</code> (tag
+object <code>4b6b91fe3920c61a08739e9ce7847ebd02111050</code>) points at
+merge commit <code>b273fc18ab095075bff1da2294cc1a0f08e7461f</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/207">#207</a>, merged on
+2026-12-11. The merge has parents <code>47ae0f6</code> and
+<code>ffab0dc</code>; its tree equals release head <code>ffab0dc</code>.
+The <a href="release-notes.html">release notes</a> cover all eleven PRs in
 first-parent merge order through main <code>47ae0f6</code>; the <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md#3120---2026-12-11">changelog</a> contains all nine
-fragments. The notes also cover the kill-switch timeout and
-changelog-reading test merges without fragments.</p>
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3120---2026-12-11">changelog</a> contains all nine
+release fragments and entries for the three fragmentless test-only
+merges #198, #206 and #204.</p>
 <p>The release adds mandatory agent Git command/publication boundaries
 and pinned askpass authentication, defaults the advisor off in
 unattended Claude stages, and records CI-caused, code-caused or unknown
@@ -42,28 +48,29 @@ evidence per red acceptance check without changing merge gates.
 Admission snapshots avoid remote-tracking ref locks. Test fixtures, the
 GitHub Pages field manual, adopter helper-test guidance and the v3.11.0
 publication record complete the release.</p>
-<p>From v3.11.0, once published, pause/drain drivers, preserve work and
-shared records, compare installed script drift, resync the complete
-scripts scope and restart every driver with fresh stage sessions. Custom
-stages move publication into the trusted shell and required commit-hook
-validation into shell checks or CI. Askpass helpers must be selected by
-the trusted environment or a direct system/global setting outside
-worktrees/Git directories/temp roots; older pins latch 24 and need a
-fresh stage. Git 2.26+ is required for scoped askpass discovery. The new
-trusted boolean <code>agents.&lt;stage&gt;.advisor_enabled</code>
-defaults false for Claude; no other configuration change or adopter
-interfaces/CI/workflows resync is required. Existing optional features
-remain opt-in. Pages setup is for this repository's maintainers only.
-Follow <a href="migration.html#upgrade-from-v3110">Upgrade from
-v3.11.0</a> for the ordered operator procedure and runnable recipes.</p>
+<p>From v3.11.0, pause/drain drivers, preserve work and shared records,
+compare installed script drift, resync the complete scripts scope and
+restart every driver with fresh stage sessions. Custom stages move
+publication into the trusted shell and required commit-hook validation
+into shell checks or CI. Askpass helpers must be selected by the trusted
+environment or a direct system/global setting outside worktrees/Git
+directories/temp roots; older pins latch 24 and need a fresh stage. Git
+2.26+ is required for scoped askpass discovery. The new trusted boolean
+<code>agents.&lt;stage&gt;.advisor_enabled</code> defaults false for
+Claude; no other configuration change or adopter interfaces/CI/workflows
+resync is required. Existing optional features remain opt-in. Pages
+setup is for this repository's maintainers only. Follow <a
+href="migration.html#upgrade-from-v3110">Upgrade from v3.11.0</a> for the
+ordered operator procedure and runnable recipes.</p>
 <h3 id="v3120-validation-record">v3.12.0 validation record</h3>
 <p>The merged content baseline is main <code>47ae0f6</code>. Individual
 fragments record checks at their own revisions with explicit limits;
-they do not qualify the combined release. The release branch's own
-suites, review, CI, tested-tree comparison, pre-flight, publication and
-manual live injection sample remain to be recorded by the maintainer.
-This preparation changes documentation only; templates, tests and
-scripts must remain identical to that baseline.</p>
+they do not qualify the combined release. The maintainer-supplied
+release review, both gate suites, release CI, final candidate/tag tree
+comparisons and published-text pre-flight are recorded below. The
+release PR changed documentation only. No manual live injection sample
+was run for v3.12.0, and no adopting repository has resynced to v3.12.0;
+the maintained adopter plans one resync to the next patch release.</p>
 <table>
 <thead>
 <tr>
@@ -74,51 +81,121 @@ scripts must remain identical to that baseline.</p>
 <tbody>
 <tr>
 <td>Independent release review rounds</td>
-<td>TBD</td>
+<td>Three rounds on the release PR. Round 1 on <code>cbfbc8c</code>
+returned REQUEST_CHANGES with four P2 findings (stale changelog
+comparison links; the changelog omitted the three fragmentless test-only
+merges #198, #206 and #204; release notes overstated replacement-ref
+protection; the GitHub Pages hostname was misspelt in README and the
+site) and one P3 (fragmentless-merge count). Fixed in
+<code>0bc7261</code>. Round 2 on <code>0bc7261</code> confirmed all five
+fixes and raised one P2 (the inherited missing v3.8.0 comparison link),
+fixed in <code>a3bddee</code>. Round 3 on <code>a3bddee</code> returned
+APPROVE with no findings, a whole-PR verdict on
+<code>47ae0f6..a3bddee</code> and file-and-line evidence.</td>
 </tr>
 <tr>
 <td>macOS gate suite and tested ref</td>
-<td>TBD</td>
+<td>Full suite through the shared Mac slot on exactly
+<code>cbfbc8c</code>, two shards with 106 passed and 0 failed each (212
+passed), no reruns, from 2026-12-10 22:36 to 2026-12-11 01:42 CET.</td>
 </tr>
 <tr>
 <td>Remote gate suite and tested ref</td>
-<td>TBD</td>
+<td>Full suite on the remote suite host on exactly <code>cbfbc8c</code>,
+two shards with 106 passed and 0 failed each (212 passed), no reruns,
+finished 2026-12-11 about 01:45 CET.</td>
 </tr>
 <tr>
 <td>Release PR CI jobs, runs and results</td>
-<td>TBD</td>
+<td><a href="https://github.com/KaiaK808/bureau/pull/207">#207</a>:
+pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48686640651">run
+48686640651</a> on <code>a3bddee</code> succeeded; pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48733064307">run
+48733064307</a> on merged head <code>ffab0dc</code> succeeded.</td>
 </tr>
 <tr>
 <td>Release-branch and main push CI jobs, runs and results</td>
-<td>TBD</td>
+<td>Release-branch push on <code>a3bddee</code>: <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48686634008">run
+48686634008</a> succeeded. Release-branch push on <code>ffab0dc</code>:
+<a
+href="https://github.com/KaiaK808/bureau/actions/runs/48733056864">run
+48733056864</a> succeeded on attempt 2 after one rerun of macOS full
+shard 4/7; its first attempt failed <code>test_shared_runtime.sh</code>
+with "process-state inspection unavailable: unparsable process-state
+row", a known hosted-macOS process-listing flake. The same job passed on
+<code>a3bddee</code>, whose tree differs only in <code>docs/site</code>.
+Main push on merge commit <code>b273fc1</code>: <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48765073476">run
+48765073476</a> succeeded on attempt 2. Attempt 1 failed on two
+hosted-macOS jobs: full shard 7/7, where the review-convergence
+negative-control re-run of one unmutated test timed out after 60 seconds
+after its 29 tests had passed; and full shard 4/7, cancelled at the
+90-minute job limit after its last test passed. Both jobs passed when
+rerun once; the tag run on the same commit passed on its first
+attempt.</td>
 </tr>
 <tr>
 <td>Tag CI jobs, run and result</td>
-<td>TBD</td>
+<td>Tag <code>v3.12.0</code> (peeled <code>b273fc1</code>): <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48765143859">run
+48765143859</a> succeeded on the first attempt, all jobs including full
+macOS.</td>
 </tr>
 <tr>
 <td>Final candidate/tag tested-tree comparison
 (<code>release_verify</code>)</td>
-<td>TBD</td>
+<td><code>scripts/release_verify.py cbfbc8c a3bddee</code>,
+<code>scripts/release_verify.py cbfbc8c ffab0dc</code>,
+<code>scripts/release_verify.py cbfbc8c b273fc1</code> and
+<code>scripts/release_verify.py cbfbc8c v3.12.0</code> passed:
+<code>templates/</code>, <code>tests/</code> and <code>scripts/</code>
+are tree-identical to tested head <code>cbfbc8c</code>.</td>
 </tr>
 <tr>
 <td>Published-text pre-flight (<code>release_preflight</code>)</td>
-<td>TBD</td>
+<td><code>scripts/release_preflight.py</code> with generic rules: 0 hits
+on <code>ffab0dc</code>, on <code>b273fc1</code> and on tag
+<code>v3.12.0</code>. A run with a recreated private-terms list on
+<code>a3bddee</code> found 43 hits, all in text already published with
+v3.11.0 (its archived notes and validation record) or in license and
+decision-record author lines; none is new in v3.12.0. The private-terms
+list used for v3.11.0 was not available.</td>
 </tr>
 <tr>
 <td>Tag object and merge commit</td>
-<td>TBD</td>
+<td>Annotated tag <code>v3.12.0</code>, tag object
+<code>4b6b91fe3920c61a08739e9ce7847ebd02111050</code>, on merge commit
+<code>b273fc18ab095075bff1da2294cc1a0f08e7461f</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/207">#207</a>, merged
+2026-12-11. Parents: <code>47ae0f6</code> and <code>ffab0dc</code>; the
+merge tree equals release head <code>ffab0dc</code>.</td>
 </tr>
 <tr>
 <td>Publication date</td>
-<td>TBD</td>
+<td><a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.0">GitHub
+Release</a>, "Bureau v3.12.0 — Agents publish only through the
+boundary", published 2026-12-11 and marked latest, with <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/release-notes.md"><code>docs/release-notes.md</code>
+at the tag</a> as its body.</td>
 </tr>
 <tr>
 <td>Manual live injection sample and adopter qualification</td>
-<td>TBD</td>
+<td>Manual live injection sample: not run. Adopter qualification: none;
+no adopting repository has resynced to v3.12.0. The maintained adopter
+plans one resync to the next patch release.</td>
 </tr>
 </tbody>
 </table>
+<p>After approval, <code>ffab0dc</code> regenerated the tag-bound manual
+with <code>python3 -B scripts/render_docs.py --ref v3.12.0</code> as
+required by the release procedure (documentation only; not separately
+reviewed). This publication record lands on main after the tag and
+regenerates the manual with
+<code>python3 -B scripts/render_docs.py --ref main</code>, so main's
+manual repository links follow main again.</p>
 <p>See <a href="release-notes.html#validation">release validation</a>, <a
 href="release-notes.html#known-limitations">known limitations</a>, <a
 href="#verify-the-tested-release-trees">release tree verification</a>
@@ -130,14 +207,13 @@ v3.12.0.</p>
 <p><strong>Bureau v3.11.0</strong>, published
 <strong>2026-12-02</strong>, is a minor release on v3.10.0. The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.11.0">GitHub
-Release</a>, "Bureau v3.11.0 — Secrets stay on the machine", remains the
-latest published release until v3.12.0 is published. Annotated tag
-<code>v3.11.0</code> (tag object
+Release</a>, "Bureau v3.11.0 — Secrets stay on the machine", is now the
+previous stable release. Annotated tag <code>v3.11.0</code> (tag object
 <code>57f24b51eb9bbf7e2216cf9d0231185a859a9f67</code>) points at merge
 commit <code>7183012e271a0e898e02f0dd553cbac58ebdbabd</code> of <a
 href="https://github.com/KaiaK808/bureau/pull/194">#194</a>, merged on
 2026-12-02. The <a href="release-notes-v3.11.0.html">release notes</a> and
-<a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md#3110---2026-12-02">changelog</a> cover all six
+<a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3110---2026-12-02">changelog</a> cover all six
 PRs in first-parent merge order and all six fragments, including the
 locator-anchor fix in #189; #187 has no fragment, so its changelog entry
 is written directly.</p>
@@ -280,12 +356,12 @@ v3.11.0.</p>
 <strong>2026-11-28</strong>, is a minor release on v3.9.2. The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.10.0">GitHub
 Release</a>, "Bureau v3.10.0 — Merge charter, inherited-profile doctor
-and commit secret scan", is now the previous stable release. Annotated
-tag <code>v3.10.0</code> (tag object <code>2f67b67</code>) points at
-merge commit <code>d110d8b</code> of <a
+and commit secret scan", is an earlier stable release. Annotated tag
+<code>v3.10.0</code> (tag object <code>2f67b67</code>) points at merge
+commit <code>d110d8b</code> of <a
 href="https://github.com/KaiaK808/bureau/pull/184">#184</a>, merged on
 2026-11-28. The <a href="release-notes-v3.10.0.html">release notes</a> and
-<a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md#3100---2026-11-28">changelog</a> cover the
+<a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3100---2026-11-28">changelog</a> cover the
 merged changes; the notes list all 14 PRs in first-parent order,
 including the two test-only PRs without a fragment: the test timing
 update and the secret source check fix.</p>
@@ -439,7 +515,7 @@ href="https://github.com/KaiaK808/bureau/releases/tag/v3.9.2">GitHub
 Release</a>, "Bureau v3.9.2 — Decision answers, merge approval binding
 and Trivy parsing", is an earlier stable release. The <a
 href="release-notes-v3.9.2.html">release notes</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md#392---2026-11-24">changelog</a> cover <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#392---2026-11-24">changelog</a> cover <a
 href="https://github.com/KaiaK808/bureau/pull/165">#165</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/166">#166</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/167">#167</a>, <a
@@ -552,7 +628,7 @@ href="https://github.com/KaiaK808/bureau/releases/tag/v3.9.0">GitHub
 Release</a>, "Bureau v3.9.0 — Semgrep and Trivy evidence, Python
 bytecode fix", is an earlier stable release. The <a
 href="release-notes-v3.9.0.html">release notes</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md#390---2026-11-20">changelog</a> cover <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#390---2026-11-20">changelog</a> cover <a
 href="https://github.com/KaiaK808/bureau/pull/158">#158</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/159">#159</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/160">#160</a>, <a
@@ -667,7 +743,7 @@ href="https://github.com/KaiaK808/bureau/pull/157">#157</a>, merged on
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.8.0">GitHub
 Release</a> is now the previous release. The <a
 href="release-notes-v3.8.0.html">release notes</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md#380---2026-11-14">changelog</a> cover, in
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#380---2026-11-14">changelog</a> cover, in
 first-parent merge order: <a
 href="https://github.com/KaiaK808/bureau/pull/133">#133</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/134">#134</a>, <a
@@ -795,7 +871,7 @@ href="https://github.com/KaiaK808/bureau/pull/135">#135</a>, merged on
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.7.0">GitHub
 Release</a> was marked latest at publication. The <a
 href="release-notes-v3.7.0.html">release notes</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md#370---2026-11-09">changelog</a> cover, in
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#370---2026-11-09">changelog</a> cover, in
 first-parent merge order: <a
 href="https://github.com/KaiaK808/bureau/pull/114">#114</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/115">#115</a>, <a
@@ -971,7 +1047,7 @@ href="https://github.com/KaiaK808/bureau/pull/111">#111</a>, the
 <code>actions/checkout</code> 7.0.1 update <a
 href="https://github.com/KaiaK808/bureau/pull/8">#8</a>, and <a
 href="https://github.com/KaiaK808/bureau/pull/112">#112</a>. The <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> section
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> section
 <code>[3.6.0] - 2026-11-03</code> records the release.</p>
 <p>Default changes include review/QA configuration isolation with pinned
 base instructions and advisory <code>AGENT_CONFIG</code> findings,
@@ -1039,7 +1115,7 @@ limitations</a>.</p>
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.5.1">GitHub
 Release</a> records the exact tagged commit. Tagging and publication
 remain separate maintainer operations. The <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> and <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> and <a
 href="release-notes-v3.5.1.html">release notes</a> cover only <a
 href="https://github.com/KaiaK808/bureau/pull/98">#98</a>: Spec Review
 and UX fail closed on invalid results, and overlap readiness requires a
@@ -1079,7 +1155,7 @@ changes address this limitation.</p>
 <strong>2026-10-28</strong> (prepared 2026-10-27). Its <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.5.0">GitHub
 Release</a> records the exact tagged commit. The <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> and <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> and <a
 href="release-notes-v3.5.0.html">release notes</a> cover PRs #76–#94 and
 the Spec Kit 1.2.2 upgrade in #75. New quiet-wait exits 28/29 require
 coordinated consumers. Default changes include manual-Merge capacity
@@ -1125,7 +1201,7 @@ href="https://github.com/KaiaK808/bureau/actions/runs/40573763078">run
 <strong>2026-10-20</strong>. Its <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.4.1">GitHub
 Release</a> records the exact tagged commit; the <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> and <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> and <a
 href="release-notes-v3.4.1.html">release notes</a> describe the changes
 and the upgrade. v3.4.1 is a patch release on v3.4.0 with three fixes in
 one pull request, <a
@@ -1158,7 +1234,7 @@ final tagged commit is recorded in the GitHub Release body.</p>
 <strong>2026-10-09</strong>. Its <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.4.0">GitHub
 Release</a> records the exact tagged commit; the <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> and <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> and <a
 href="release-notes-v3.4.0.html">release notes</a> describe the changes
 and the upgrade. v3.4 is a minor release on v3.3.0 and keeps the v3
 exit-code contract. It contains six pull requests: operator hooks
@@ -1201,7 +1277,7 @@ recorded in the GitHub Release body.</p>
 <strong>2026-10-07</strong>. Its <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.3.0">GitHub
 Release</a> records the exact tagged commit; the <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> and <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> and <a
 href="release-notes-v3.3.0.html">release notes</a> describe the changes
 and the upgrade. v3.3 is a minor release on v3.2.1 with shell gates for
 Codex implement (<a
@@ -1253,7 +1329,7 @@ final tagged commit is recorded in the GitHub Release body.</p>
 <strong>2026-10-06</strong>. Its <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.2.1">GitHub
 Release</a> identifies the exact tagged commit; the <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> and <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> and <a
 href="release-notes-v3.2.1.html">release notes</a> describe the changes
 and the upgrade. v3.2.1 is a patch on v3.2.0 that removes internal
 ticket references and incident dates without behaviour change, uses
@@ -1322,7 +1398,7 @@ recorded in its GitHub Release body.</p>
 <strong>2026-09-30</strong>. Its <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.1.0">GitHub
 Release</a> identifies the exact tagged commit; the <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> and <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> and <a
 href="release-notes-v3.1.0.html">release notes</a> describe the changes
 and the upgrade. v3.1 is a minor release on v3.0.2 and keeps the v3
 exit-code contract. It collects six pull requests: code a branch
@@ -1472,7 +1548,7 @@ compatible.</li>
 <li>Treat published tags as immutable. Correct a bad release with a new
 release and an explicit notice; never move the old tag to different
 source.</li>
-<li>Use <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">CHANGELOG.md</a> as the canonical
+<li>Use <a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">CHANGELOG.md</a> as the canonical
 user-facing record. Each version gets a date, comparison link,
 additions/changes/fixes, upgrade actions and known limitations. Keep
 older untagged history separate instead of inventing past version
@@ -1506,7 +1582,7 @@ notes. This manual check never runs in CI.</li>
 each required resync scope, any configuration/provider changes, new
 dependencies, protected old worktrees and rollback limits. Include what
 remains opt-in.</li>
-<li>Preview the pending <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/changes/README.md">changelog
+<li>Preview the pending <a href="https://github.com/KaiaK808/bureau/blob/main/changes/README.md">changelog
 fragments</a> with <code>python3 scripts/changelog.py render</code>,
 then run <code>python3 scripts/changelog.py release VERSION DATE</code>
 with the actual version and <code>YYYY-MM-DD</code> date. This inserts

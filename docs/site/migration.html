@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="a07e4dd0fdf5f182fcef9a6567b552605950dfd0fdb78f6148ac52198e8625b6">
+<meta name="bureau-source-sha256" content="2c2de457b7826be273dc1788004ecebf01807cf5f2ff18f6b531fd013946670d">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -51,11 +51,12 @@ legacy untagged installations, v2.0.0 installations, the v3 release
 candidates, v3.0.0, v3.0.1, v3.0.2, the v3.1 release candidates, v3.1.0,
 the v3.2 release candidate, v3.2.0, v3.2.1, the v3.3 release candidates,
 v3.3.0, v3.4.0, v3.4.1, v3.5.0, v3.5.1, v3.6.0, v3.7.0, v3.8.0, v3.9.0,
-v3.9.2, v3.10.0 and v3.11.0 to <strong>Bureau v3.12.0</strong>, planned
-for 2026-12-11, in release preparation. Tagging and publication remain
-separate maintainer operations. The commands below require the selected
-release's source skill. See the <a href="release-notes.html">v3.12.0
-release notes</a>, the previous stable <a
+v3.9.2, v3.10.0 and v3.11.0 to <strong>Bureau v3.12.0</strong>, dated
+2026-12-11, published on 2026-12-11 as the latest <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.0">GitHub
+Release</a>. The commands below require the selected release's source
+skill. See the <a href="release-notes.html">v3.12.0 release notes</a>, the
+previous stable <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.11.0">v3.11.0
 release</a> and its <a href="release-notes-v3.11.0.html">release
 notes</a>, the earlier <a
@@ -112,7 +113,7 @@ href="release-notes-v3.0.0.html">v3.0.0 release notes</a> (the candidates:
 href="release-notes-v3.0.0-rc.1.html">v3.0.0-rc.1</a>), the previous major
 <a href="https://github.com/KaiaK808/bureau/releases/tag/v2.0.0">v2.0.0
 release</a> and its <a href="release-notes-v2.0.0.html">release notes</a>,
-the <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> and the <a
+the <a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> and the <a
 href="releases.html">release process</a>. A Bureau major version marks
 operational changes (v2.0.0: explicit worker ownership; v3: the
 exit-code contract, see <a href="#upgrade-to-v3">Upgrade to v3</a>); it
@@ -218,16 +219,15 @@ installed commit.</p>
 <code>KaiaK808/bureau</code> repository (HTTPS or SSH). Preserve local
 source changes before continuing; do not reset the skill clone. Use a
 clean checkout to select the published release's exact tag
-(<code>v3.12.0</code> once published for this release,
-<code>v3.11.0</code> for the previous stable release,
-<code>v3.10.0</code>, <code>v3.9.2</code>, <code>v3.9.0</code>,
-<code>v3.8.0</code>, <code>v3.7.0</code>, <code>v3.6.0</code>,
-<code>v3.5.1</code>, <code>v3.5.0</code>, <code>v3.4.1</code>,
-<code>v3.4.0</code>, <code>v3.3.0</code>, <code>v3.2.1</code>,
-<code>v3.2.0</code>, <code>v3.1.0</code>, <code>v3.0.2</code>,
-<code>v3.0.1</code>, <code>v3.0.0</code> or <code>v2.0.0</code> for an
-earlier one):</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_RELEASE</span><span class="op">=</span>v3.12.0 <span class="co"># once published, or v3.11.0, v3.10.0, v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0</span></span>
+(<code>v3.12.0</code> for this release, <code>v3.11.0</code> for the
+previous stable release, <code>v3.10.0</code>, <code>v3.9.2</code>,
+<code>v3.9.0</code>, <code>v3.8.0</code>, <code>v3.7.0</code>,
+<code>v3.6.0</code>, <code>v3.5.1</code>, <code>v3.5.0</code>,
+<code>v3.4.1</code>, <code>v3.4.0</code>, <code>v3.3.0</code>,
+<code>v3.2.1</code>, <code>v3.2.0</code>, <code>v3.1.0</code>,
+<code>v3.0.2</code>, <code>v3.0.1</code>, <code>v3.0.0</code> or
+<code>v2.0.0</code> for an earlier one):</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_RELEASE</span><span class="op">=</span>v3.12.0 <span class="co"># or v3.11.0, v3.10.0, v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">&quot;</span> fetch origin tag <span class="st">&quot;</span><span class="va">$BUREAU_RELEASE</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">&quot;</span> switch <span class="at">--detach</span> <span class="st">&quot;refs/tags/</span><span class="va">$BUREAU_RELEASE</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
 <span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">&quot;</span> rev-parse HEAD</span></code></pre></div>
@@ -248,9 +248,11 @@ loaded skill entry point should move before replacing any link. Do not
 merge unrelated histories or change the old checkout's remote as an
 upgrade shortcut.</p>
 <h2 id="upgrade-from-v3110">Upgrade from v3.11.0</h2>
-<p><strong>v3.12.0</strong>, planned for <strong>2026-12-11</strong>, is
-a minor release on v3.11.0 in release preparation. Use this ordered
-procedure once published. The new trusted Claude-only boolean
+<p><strong>v3.12.0</strong>, dated <strong>2026-12-11</strong>, is a
+minor release on v3.11.0, published on <strong>2026-12-11</strong> as
+the latest <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.0">GitHub
+Release</a>. The new trusted Claude-only boolean
 <code>agents.&lt;stage&gt;.advisor_enabled</code> defaults to false; no
 other configuration change is required. Git 2.26+ is required for scoped
 askpass discovery. Configuration schema versions 1 and 2, Spec Kit
@@ -468,9 +470,12 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb13-1"><a href="#
 update them. For app-only operation, resume the existing automation with
 a new stage session instead of starting background agents, and run
 <code>unpause</code> if paused. Qualify one representative ticket
-through its intended path before leaving dispatch unattended. No
-combined suite, live authentication, advisor, Actions or adopter
-qualification is claimed by this preparation.</p></li>
+through its intended path before leaving dispatch unattended. The <a
+href="release-notes.html#validation">release validation</a> records both
+full gate suites and release CI; live authentication, advisor behavior,
+Actions cause attribution and adopter qualification remain unverified.
+No adopting repository has resynced to v3.12.0; the maintained adopter
+plans one resync to the next patch release.</p></li>
 </ol>
 <p><strong>Source-repository maintainers only: Pages.</strong> Adopters
 need no Pages or workflow action. In this repository's GitHub settings,
@@ -479,15 +484,29 @@ open <strong>Settings → Pages → Build and deployment</strong>, select
 <strong>Settings → Environments → github-pages → Deployment branches and
 tags</strong>, select <strong>Selected branches and tags</strong> and
 allow only the <code>main</code> branch. The workflow accepts only main
-and explicitly checks it out. Regenerate the manual from the Bureau
-source with <code>python3 -B scripts/render_docs.py</code>; optionally
-use <code>--ref v3.12.0</code> to pin repository links to the intended
-release tag. The ref must be a URL-safe single component; link
-validation uses exact local Git index entries, including staged
-additions but excluding intent-to-add, rather than a remote release
-tree. Pages/environment settings and deployment remain separate
-maintainer checks. The v3.11.0 publication record and helper-test note
-require only the source update themselves.</p>
+and explicitly checks it out. The tag-bound manual was regenerated in
+<code>ffab0dc</code> with
+<code>python3 -B scripts/render_docs.py --ref v3.12.0</code>; this
+publication record lands on main after the tag and uses
+<code>python3 -B scripts/render_docs.py --ref main</code>, so main's
+manual repository links follow main again. The ref must be a URL-safe
+single component; link validation uses exact local Git index entries,
+including staged additions but excluding intent-to-add, rather than a
+remote release tree. Pages/environment settings and deployment remain
+separate maintainer checks. The v3.11.0 publication record and
+helper-test note require only the source update themselves.</p>
+<p><strong>Maintainer-only published-text pre-flight.</strong> For
+v3.12.0, <code>scripts/release_preflight.py</code> with generic rules
+found 0 hits on <code>ffab0dc</code>, on merge commit
+<code>b273fc1</code> and on tag <code>v3.12.0</code>. A recreated
+private-terms list found 43 hits on <code>a3bddee</code>, all in text
+already published with v3.11.0 (its archived notes and validation
+record) or in license and decision-record author lines; none is new in
+v3.12.0. The v3.11.0 private-terms list was not available. A generic
+pass does not establish absence of private terms; see <a
+href="releases.html#pre-flight-the-published-text">pre-flight scope and
+limits</a> and the <a href="release-notes.html#validation">release
+validation</a>. Adopters have no pre-flight action.</p>
 <p><strong>From earlier versions.</strong> Apply the cumulative <a
 href="#upgrade-from-v3100">v3.11.0 steps</a>, then this ordered
 procedure.</p>
@@ -1128,7 +1147,7 @@ that root:</p>
 class="sourceCode sh"><code class="sourceCode bash"><span id="cb41-1"><a href="#cb41-1" aria-hidden="true" tabindex="-1"></a><span class="va">FEATURE_DIR</span><span class="op">=</span>specs/001-example <span class="co"># replace with the actual feature directory</span></span>
 <span id="cb41-2"><a href="#cb41-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-acceptance-contract.py validate <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/acceptance.json&quot;</span> <span class="dt">\</span></span>
 <span id="cb41-3"><a href="#cb41-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--spec</span> <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/spec.md&quot;</span> <span class="at">--tasks</span> <span class="st">&quot;</span><span class="va">$FEATURE_DIR</span><span class="st">/tasks.md&quot;</span></span></code></pre></div>
-<p>Use the <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/references/acceptance-contracts.md">format and
+<p>Use the <a href="https://github.com/KaiaK808/bureau/blob/main/references/acceptance-contracts.md">format and
 synthetic examples</a> to author inputs. No stage enforcement, verifier
 execution or enablement key exists. A well formed declaration does not
 prove completeness or product acceptance.</p>
@@ -1248,7 +1267,7 @@ proposal, then acknowledge it with its real ID:</p>
 <div class="sourceCode" id="cb44"><pre
 class="sourceCode sh"><code class="sourceCode bash"><span id="cb44-1"><a href="#cb44-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> tests/run_suite.py <span class="at">--state-dir</span> <span class="st">&quot;</span><span class="va">$SUITE_STATE</span><span class="st">&quot;</span> <span class="at">--project</span> <span class="st">&quot;</span><span class="va">$SUITE_PROJECT</span><span class="st">&quot;</span> <span class="at">--resolve-proposal</span> ID</span></code></pre></div>
 <p>See the <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/tests/README.md#local-full-suite-and-serial-reruns">complete
+href="https://github.com/KaiaK808/bureau/blob/main/tests/README.md#local-full-suite-and-serial-reruns">complete
 receipt/proposal contract</a>. Recovered green is an observed file-level
 flake, not a cause; hosted CI and direct <code>tests/run.sh</code> never
 retry.</p>
@@ -1718,7 +1737,7 @@ Add platform-sensitive tests to the manifest with a reason; do not infer
 full macOS coverage from focused PR CI.
 <code>BUREAU_TEST_MANIFEST</code> filters before sharding, and
 deadlines/timing records are described in the <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/tests/README.md">test harness</a>. The baseline report and
+href="https://github.com/KaiaK808/bureau/blob/main/tests/README.md">test harness</a>. The baseline report and
 release verifier run from the source checkout and need no asset resync.
 Use the <a href="releases.html#verify-the-tested-release-trees">release
 verification check</a> before tagging.</p>
@@ -2778,7 +2797,7 @@ login, and a Git LFS checkout that authenticated only through
 <code>GH_TOKEN</code> needs <code>gh</code>'s stored login or a
 credential helper. QA's test command runs in a child bash without the
 stage's variables, functions and <code>set -u</code>. See <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.0/SECURITY.md">SECURITY.md</a> for what stays readable.</li>
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md">SECURITY.md</a> for what stays readable.</li>
 <li>Remove <code>.env*</code> entries, and directories that hold a
 <code>.env</code>, from <code>repo.worktree_links</code>: the stages
 skip both, and doctor reports a <code>.env*</code> entry as an error
@@ -3126,7 +3145,7 @@ and the updated doctor warns with each non-executable helper's path
 one or more execute bits before apply. It does not predict helpers that
 init will create or executable helpers whose modes init will reset. An
 empty list still leads to mode repair during apply.</p>
-<p>See the <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/references/resync.md">Spec Kit resync
+<p>See the <a href="https://github.com/KaiaK808/bureau/blob/main/references/resync.md">Spec Kit resync
 procedure</a> for the forced-init fallback: initialize the first host,
 install further hosts with
 <code>specify integration install &lt;host&gt;</code>, then select the
@@ -3470,7 +3489,7 @@ private files refuse publication</td>
 </tr>
 </tbody>
 </table>
-<p>The <a href="https://github.com/KaiaK808/bureau/blob/v3.12.0/CHANGELOG.md">changelog</a> links the individual
+<p>The <a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md">changelog</a> links the individual
 changes. Custom scripts that call internal helpers should be reviewed
 against the complete new runtime rather than mixed with selected old
 scripts.</p>
