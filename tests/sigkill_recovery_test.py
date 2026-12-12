@@ -931,7 +931,7 @@ fi
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         expected_repo = str(self.workspace if action == 'local' else repo_alias)
-        self.assertEqual(result.stdout.split('\0')[:-1], ['python3', str(runtime), 'recovery-report', '--repo',
+        self.assertEqual(result.stdout.split('\0')[:-1], ['python3', '-I', str(runtime), 'recovery-report', '--repo',
                                                          expected_repo, '--ticket', self.issue])
         self.shell_probe.write_text('set -eu\n' + pointer + '\n')
         result = subprocess.run(['/bin/bash', str(self.shell_probe)], cwd=self.root, env=env,

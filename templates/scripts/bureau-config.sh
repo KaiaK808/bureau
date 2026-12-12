@@ -3531,7 +3531,7 @@ PY
   echo "HOLD: local-only commits would be lost resetting to origin/$branch (exit 30):" >&2
   while read -r sha subject; do printf '  %.12s %s\n' "$sha" "$subject" >&2; done <<< "$commits"
   echo "Push these commits to origin/$branch, or explicitly drop them with BUREAU_DROP_LOCAL_COMMITS=1 for one run. Branch and worktree were left untouched." >&2
-  printf 'Recovery report: python3 %q recovery-report --repo %q --ticket %q\n' \
+  printf 'Recovery report: python3 -I %q recovery-report --repo %q --ticket %q\n' \
     "${BUREAU_RUNTIME:-scripts/bureau-runtime.py}" "$repo" "${issue:-<ticket>}" >&2
   if [ -n "$issue" ]; then
     ( mark_needs_human "$issue" "${stage%-pipeline.sh}" 30 decision "local-only commits require push or explicit drop" ) || true
@@ -3705,7 +3705,7 @@ reset_worktree() {
     else
       BUREAU_RESET_REFUSAL=unregistered
       echo "ERROR: refusing to reset unregistered worktree $wt" >&2
-      printf 'Recovery report: python3 %q recovery-report --repo %q --ticket %q\n' \
+      printf 'Recovery report: python3 -I %q recovery-report --repo %q --ticket %q\n' \
         "${BUREAU_RUNTIME:-scripts/bureau-runtime.py}" "$REPO_DIR" "${BUREAU_CURRENT_ISSUE:-<ticket>}" >&2
       return 21
     fi
