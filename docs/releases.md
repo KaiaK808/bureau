@@ -4,7 +4,37 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-This source tree contains **Bureau v3.12.0**, published **2026-12-11**, a minor release on v3.11.0. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.0), "Bureau v3.12.0 — Agents publish only through the boundary", is published as latest on 2026-12-11, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/release-notes.md) as its body. Annotated tag `v3.12.0` (tag object `4b6b91fe3920c61a08739e9ce7847ebd02111050`) points at merge commit `b273fc18ab095075bff1da2294cc1a0f08e7461f` of [#207](https://github.com/KaiaK808/bureau/pull/207), merged on 2026-12-11. The merge has parents `47ae0f6` and `ffab0dc`; its tree equals release head `ffab0dc`. The [release notes](release-notes.md) cover all eleven PRs in first-parent merge order through main `47ae0f6`; the [changelog](../CHANGELOG.md#3120---2026-12-11) contains all nine release fragments and entries for the three fragmentless test-only merges #198, #206 and #204.
+**Release preparation.** This source tree prepares **Bureau v3.12.1**, planned for **2026-12-12**, a patch release on v3.12.0 with source tag `v3.12.1` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.12.1 — Acceptance gaps and merge authority stated correctly". The [release notes](release-notes.md) cover all three PRs in first-parent merge order through main `5a8c68b`; the [changelog](../CHANGELOG.md#3121---2026-12-12) contains all three fragments, with no fragmentless merges.
+
+The release excludes pipeline-only checks from acceptance gaps and names the actual convergence reason. Acceptance briefs name `agents.merge_mode` as merge authority, and reviewer guidance asks for human inspection before any merge without changing dispositions. Documentation clarifies the existing automatic merge default and gates, Linear secrets-file resolution and the decision record, retires the landscape page and records the published v3.12.0.
+
+From v3.12.0, once published, pause/drain and preserve work, select the source and compare installed script drift, resync the complete scripts scope so `bureau-config.sh` and `code-review-pipeline.sh` change together, then diagnose and restart every driver with fresh stage sessions before dispatch. Include the acceptance and review helpers in the same scope. No configuration key, default, protocol value or dependency changes; no adopter interfaces/CI/workflows resync is required. Existing optional features remain opt-in. The publication record itself requires only a source checkout update. Adopters on v3.11.0 or earlier follow the v3.12.0 upgrade first. See [Upgrade from v3.12.0](migration.md#upgrade-from-v3120) for runnable commands and rollback.
+
+### v3.12.1 validation record
+
+The merged content baseline is main `5a8c68b`. Individual fragments record checks at their own revisions with explicit limits; they do not qualify the combined patch. The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
+
+| Release check | Result / reference |
+|---|---|
+| Independent release review rounds | TBD |
+| macOS gate suite and tested ref | TBD |
+| Remote gate suite and tested ref | TBD |
+| Release PR CI jobs, runs and results | TBD |
+| Release-branch and main push CI jobs, runs and results | TBD |
+| Tag CI jobs, run and result | TBD |
+| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
+| Published-text pre-flight (`release_preflight`) | TBD |
+| Tag object and merge commit | TBD |
+| Publication date | TBD |
+| Manual live injection sample and adopter qualification | TBD |
+
+See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.12.0 validation below does not validate v3.12.1.
+
+## Previous stable releases
+
+### v3.12.0
+
+**Bureau v3.12.0**, published **2026-12-11**, is a minor release on v3.11.0. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.0), "Bureau v3.12.0 — Agents publish only through the boundary", remains the latest published release until v3.12.1 is published, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/release-notes.md) as its body. Annotated tag `v3.12.0` (tag object `4b6b91fe3920c61a08739e9ce7847ebd02111050`) points at merge commit `b273fc18ab095075bff1da2294cc1a0f08e7461f` of [#207](https://github.com/KaiaK808/bureau/pull/207), merged on 2026-12-11. The merge has parents `47ae0f6` and `ffab0dc`; its tree equals release head `ffab0dc`. The [release notes](release-notes-v3.12.0.md) cover all eleven PRs in first-parent merge order through main `47ae0f6`; the [changelog](../CHANGELOG.md#3120---2026-12-11) contains all nine release fragments and entries for the three fragmentless test-only merges #198, #206 and #204.
 
 The release adds mandatory agent Git command/publication boundaries and pinned askpass authentication, defaults the advisor off in unattended Claude stages, and records CI-caused, code-caused or unknown evidence per red acceptance check without changing merge gates. Admission snapshots avoid remote-tracking ref locks. Test fixtures, the GitHub Pages field manual, adopter helper-test guidance and the v3.11.0 publication record complete the release.
 
@@ -30,9 +60,7 @@ The merged content baseline is main `47ae0f6`. Individual fragments record check
 
 After approval, `ffab0dc` regenerated the tag-bound manual with `python3 -B scripts/render_docs.py --ref v3.12.0` as required by the release procedure (documentation only; not separately reviewed). This publication record lands on main after the tag and regenerates the manual with `python3 -B scripts/render_docs.py --ref main`, so main's manual repository links follow main again.
 
-See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.11.0 validation below does not validate v3.12.0.
-
-## Previous stable releases
+See [release validation](release-notes-v3.12.0.md#validation), [known limitations](release-notes-v3.12.0.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.11.0 validation below does not validate v3.12.0.
 
 ### v3.11.0
 

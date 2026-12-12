@@ -8,6 +8,20 @@ Refreshing installed assets requires **updating the source skill and resyncing e
 
 Pending changes are recorded in [changes/unreleased/](changes/unreleased/).
 
+## [3.12.1] - 2026-12-12
+
+### Fixed
+
+- State the merge default and the checks before an automatic merge in the README. Name the secrets file where setup puts the Linear key and the older adjacent `.env` fallback, document the complete resolution order, and preserve record boundaries while enforcing private directory and file permissions in the append example. Correct the configuration reference and stage protocol, and add a dated clarification to one decision record about who merges. Retire the outdated landscape page from the manual. Correct the acceptance brief line so it names `agents.merge_mode` as the authority for who merges, and make reviewer guidance request human inspection before the merge regardless of merge mode. **Upgrade:** resync the scripts scope to get the corrected acceptance brief and reviewer wording; no configuration, protocol value or logic change. **Validation:** `python3 -B scripts/render_docs.py`, `python3 -B scripts/changelog.py check`, `bash tests/test_docs.sh`, `bash tests/test_no_internal_refs.sh`, the single test methods `ChangedTests.test_disabled_fixture_and_brief_match_golden`, `AcceptanceInsightsTests.test_risk_tiers_and_facts`, `ReviewConfigTests.test_review_uses_base_config_and_reports_changes` `ReviewConfigTests.test_configuration_findings_preserve_specialist_request_changes` and `ReviewConfigTests.test_configuration_findings_preserve_specialist_request_changes_fallback` covering reviewer wording and unchanged dispositions, a grep check of prompt goldens for obsolete wording, and `git diff --check`. The full suite and live merge behavior are not verified locally.
+
+- Exclude tasks that only request Bureau's own post-review checks from specialist acceptance gaps and merged missing acceptance, and name the actual convergence reason with security issue and acceptance gap counts. Verdict rules, human holds and configuration remain unchanged. Validation: regression methods for the gap, security and findings wording, the reason precedence and the exact prompt sentences, each failing on the unchanged scripts, plus the full suite. Whether a live reviewer model follows the prompt rule is not verified.
+
+  **Upgrade:** Resync the scripts scope and restart drivers; no configuration change. Compare installation drift before resyncing both runtime scripts together.
+
+### Documentation
+
+- Record the published v3.12.0 tag and merge commit, the GitHub Release, all three release review rounds, both full gate suites passing without reruns, release CI including the hosted-macOS job reruns, the tested-tree comparisons and published-text pre-flight results with the recreated private-terms list limits; refresh install and upgrade markers and regenerate the static manual with `--ref main` after the tag. Documentation only; update the source checkout for this record, with no adopting-repository resync or compatibility change. Validated with `python3 -B scripts/changelog.py check`, `python3 -B scripts/render_docs.py --ref main` and `git diff --check`; shell test drivers were not run under the documentation-only execution limit. Release and CI facts are maintainer-supplied; the tag CI passed on the first attempt, no manual live injection sample was run and adopter qualification remains pending, with no v3.12.0 resync and the maintained adopter planning one resync to the next patch release.
+
 ## [3.12.0] - 2026-12-11
 
 ### Added
@@ -1027,7 +1041,8 @@ The following history predates versioned releases. It does not assign release nu
 
 For changes since the public initial snapshot, `git log --oneline main` is authoritative.
 
-[Unreleased]: https://github.com/KaiaK808/bureau/compare/v3.12.0...main
+[Unreleased]: https://github.com/KaiaK808/bureau/compare/v3.12.1...main
+[3.12.1]: https://github.com/KaiaK808/bureau/compare/v3.12.0...v3.12.1
 [3.12.0]: https://github.com/KaiaK808/bureau/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/KaiaK808/bureau/compare/v3.10.0...v3.11.0
 [3.10.0]: https://github.com/KaiaK808/bureau/compare/v3.9.2...v3.10.0
