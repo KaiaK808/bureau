@@ -21,7 +21,7 @@
 
 set -uo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")" && cd .. && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && cd .. && pwd)"
 REAL_BUREAU_CONFIG="$REPO_ROOT/templates/scripts/bureau-config.sh"
 REAL_MERGE_PIPELINE="$REPO_ROOT/templates/scripts/merge-pipeline.sh"
 export MERGE_REVIEW_FAKE="$REPO_ROOT/tests/lib/merge-review-fake.py"

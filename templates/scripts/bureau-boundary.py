@@ -845,8 +845,7 @@ class Boundary:
             if sha in seen: continue
             seen.add(sha)
             present = self.history_read(context, 'cat-file', '-e', sha + '^{commit}').returncode == 0
-            if present and (not trees or self.history_read(context, 'cat-file', '-e', sha + '^{tree}').returncode == 0):
-                continue
+            if present: continue
             command = [self.git, '-C', str(self.repo), '--no-replace-objects', '-c', 'core.commitGraph=false',
                        '-c', 'core.fsmonitor=false', 'cat-file', 'commit', sha]
             try:
@@ -862,12 +861,18 @@ class Boundary:
             if stored.returncode or stored.stdout.decode().strip() != sha:
                 raise BoundaryError(18, 'Stage commit import failed')
             for line in data.split(b'\n\n', 1)[0].splitlines():
-                if trees and line.startswith(b'tree '): roots.append(line[5:].decode('ascii'))
                 if line.startswith(b'parent '):
                     if not re.fullmatch(rb'parent (?:[0-9a-f]{40}|[0-9a-f]{64})', line):
                         raise BoundaryError(18, 'Invalid stage parent')
                     parent = line[7:].decode('ascii')
                     pending.append(parent)
+        if trees:
+            # Earlier provenance reads may have imported only commits. A
+            # restored tip can reuse a trusted tree while its intervening
+            # commits still lack trees. Walk all stage ancestry, excluding
+            # only complete, credential-fetched histories, not present objects.
+            roots = self.checked_history(context, 'rev-list', '--format=%T', '--no-commit-header',
+                                         *tips, '--not', '--glob=refs/heads/validated/*', '--').decode().splitlines()
         # Validation needs raw trees, never rename similarity or blob filters.
         # Copy hash-checked trees into the same independent history store.
         while roots:

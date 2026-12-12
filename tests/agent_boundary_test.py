@@ -1787,8 +1787,6 @@ bureau_agent_boundary_begin implement "$2"
                         if location == 'reused-pass-temp':
                             helper = trusted
                             os.environ[variable] = str(helper)
-                            self.assertEqual(f.begin(), 0)
-                            f.snapshot.unlink()
                             extra = ['--agent-temp', str(helper.parent)]
                         elif location == 'linked':
                             linked = f.root / 'linked checkout'
@@ -1826,6 +1824,16 @@ bureau_agent_boundary_begin implement "$2"
                                       'bureau_agent_boundary_begin implement "$2" "$3"')
                             command = ['/bin/bash', '-c', script, 'fixture', str(SCRIPTS / 'bureau-config.sh'),
                                        str(f.snapshot), extra[1]]
+                            if location == 'reused-pass-temp':
+                                # Establish the first pass through the same shell
+                                # so its pin includes the frozen validator. A
+                                # Python-only pin is refused before askpass checks.
+                                first = subprocess.run(command[:-1] + [''], cwd=f.repo, env=env,
+                                                       capture_output=True, text=True, timeout=15)
+                                self.assertEqual(first.returncode, 0, first.stderr)
+                                self.assertTrue(Path(str(f.state) + '.code/bureau-boundary.py').is_file())
+                                self.assertTrue(Path(str(f.state) + '.checksums').is_file())
+                                f.snapshot.unlink()
                         result = subprocess.run(command, cwd=f.repo,
                                                 env=env, capture_output=True, text=True, timeout=15)
                         self.assertEqual(result.returncode, 24, result.stderr)
