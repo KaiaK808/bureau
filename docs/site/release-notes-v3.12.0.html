@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="bureau-source-sha256" content="91b0aa8c0645920a6c6f91c4ade4812bdb4d0d1270c622e648876bfa0fb320c1">
+<title>release-notes-v3.12.0 · Bureau</title>
+<link rel="stylesheet" href="assets/colors_and_type.css">
+<link rel="stylesheet" href="assets/docs.css">
+<style>pre{overflow:auto}img{max-width:100%;height:auto}table{display:block;overflow:auto}.bhb-main{min-width:0}code{overflow-wrap:anywhere}</style>
+</head>
+<body>
+<header class="bhb-topbar"><a class="wordmark" href="index.html">BUREAU <span class="accent">/</span> FIELD MANUAL</a><div class="meta"><a href="https://github.com/KaiaK808/bureau">SOURCE</a></div></header>
+<div class="bhb-shell">
+<aside class="bhb-sidebar"><div class="group-label">App and background workflows</div><nav>
+<a href="index.html">Quickstart</a><a href="configuration.html">Configuration</a><a href="provider-runtime.html">Providers</a><a href="stage-protocol.html">Stage protocol</a><a href="operator-cheatsheet.html">Operator guide</a><a href="exit-codes.html">Exit codes</a><a href="recipes.html">Recipes</a><a href="troubleshooting.html">Troubleshooting</a><a href="migration.html">Upgrade and rollback</a><a href="releases.html">Releases</a><a href="codex-acceptance.html">Acceptance record</a><a href="token-efficiency.html">Optional efficiency settings</a>
+</nav></aside>
+<main class="bhb-main"><h1
+id="bureau-v3120--agents-publish-only-through-the-boundary">Bureau
+v3.12.0 — Agents publish only through the boundary</h1>
+<p><strong>Published release · 2026-12-11 · source tag
+<code>v3.12.0</code>.</strong> The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.0">GitHub
+Release</a>, "Bureau v3.12.0 — Agents publish only through the
+boundary", is published as latest on 2026-12-11, with <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/release-notes.md"><code>docs/release-notes.md</code>
+at the tag</a> as its body. Annotated tag <code>v3.12.0</code> (tag
+object <code>4b6b91fe3920c61a08739e9ce7847ebd02111050</code>) points at
+merge commit <code>b273fc18ab095075bff1da2294cc1a0f08e7461f</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/207">#207</a>, merged on
+2026-12-11. The merge has parents <code>47ae0f6</code> and
+<code>ffab0dc</code>; its tree equals release head <code>ffab0dc</code>.
+v3.12.0 is a minor release on <a
+href="release-notes-v3.11.0.html">v3.11.0</a>.</p>
+<p>The release includes <a
+href="https://github.com/KaiaK808/bureau/pull/195">#195</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/196">#196</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/197">#197</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/198">#198</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/199">#199</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/191">#191</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/200">#200</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/201">#201</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/206">#206</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/202">#202</a> and <a
+href="https://github.com/KaiaK808/bureau/pull/204">#204</a> in
+first-parent merge order, through main <code>47ae0f6</code>. The <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.1/CHANGELOG.md#3120---2026-12-11">changelog</a> collects all nine
+release fragments. The three test-only merges without fragments, #198,
+#206 and #204, are covered below.</p>
+<h2 id="what-changed-since-v3110">What changed since v3.11.0</h2>
+<h3 id="security">Security</h3>
+<p><strong>Agent Git publication boundary (#195).</strong> Every
+unattended Claude and Codex creative pass receives a mandatory
+child-only Git wrapper that denies pushes, including ticket-branch
+pushes, and remote-write helpers. Nested plain Git remains wrapped
+through a private helper path. Agent hooks and command-executing
+transport overrides are disabled, and agent <code>git replace</code> is
+denied while trusted boundary checks ignore replacement refs; read and
+pack-transfer helpers remain available under restricted protocols.
+Agents can still edit and, where permitted, commit locally. Custom
+stages must hand publication to the trusted shell and run required
+commit-hook validation as shell checks or CI.</p>
+<p>Bureau's shell publisher pins the destination, exact commit SHA,
+explicit ticket ref and transport configuration outside the agent
+environment without mutating existing remote URLs or Git configuration.
+It serializes private credentials without values in argv and suppresses
+xtrace during setup. Before and after agent work, Bureau reads observed
+ticket and protected-base refs from that destination with its own
+credentials; local tracking refs and object presence provide no
+exemption. Stage-added history is end HEAD minus start HEAD and the
+protected base tips read from the pinned remote. Trusted ancestry and
+confirmation use fresh private bare repositories with independent
+complete history, replacement refs/grafts and commit-graph reads
+disabled, inherited Git selectors cleared and no checkout alternates or
+shallow metadata. Relative credential helpers retain their pinned
+repository working directory. Unchanged passes skip history fetching;
+optional stage evidence may be null without changing the boundary
+decision.</p>
+<p>Denied publication, unexplained ticket changes and protected-base
+deletion or non-forward rewrite hold for a human with 25. An
+independently advanced base returns 20 for fresh preparation; this also
+covers a bypass publication indistinguishable from that advance, so
+server-side protection denying direct base pushes by the automation
+identity remains the backstop. Setup failures return 24, remote-read
+failures return 18 and block that session until a fresh stage; known
+denials survive later read failures, while timeout 124 and cancellation
+130 keep precedence. Holds preserve local work and require
+reconciliation. This is a command/publication guard with detection of
+some bypasses, not same-user containment or a way to undo remote
+effects. See <a
+href="configuration.html#agent-git-publication-boundary">boundary behavior
+and limits</a>.</p>
+<p><strong>Pinned askpass transport (#201).</strong> Trusted-shell
+<code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> and valid
+<code>SSH_ASKPASS_REQUIRE</code> values, plus a direct system/global
+<code>core.askPass</code>, are captured before launch and restored only
+from that pin. Git's normal discovery includes XDG global configuration
+and uses the last system/global value; absent global files or
+<code>HOME</code> do not prevent preparation. Repository askpass and
+system/global <code>include</code> or <code>includeIf</code> selections
+are ignored, with a diagnostic for includes. Direct settings remain
+available. Helper paths resolve once to absolute executables and are
+refused with 24 inside worktrees, Git administrative directories or
+temporary roots, including symlink/case aliases. Pins are by resolved
+path without a content hash or owner check. Older or malformed
+<code>askpass_env</code> records latch 24 and require a fresh stage.
+Repository <code>credential.helper</code> and
+<code>core.sshCommand</code> retain their existing behavior. Scoped
+discovery requires Git 2.26+; authenticated network publication remains
+unverified.</p>
+<h3 id="changed">Changed</h3>
+<p><strong>Advisor off in unattended Claude stages (#200).</strong>
+Bureau forces <code>CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1</code> unless the
+trusted per-stage boolean
+<code>agents.&lt;stage&gt;.advisor_enabled</code> is <code>true</code>.
+Opt-in removes that variable, including an inherited value, and permits
+Claude's configured advisor without selecting a model. Missing or false
+keeps it off; invalid values, including null, fail with 22.
+Review/verifier phases share their stage's setting. Interactive Claude
+and Codex stages are unchanged. No configuration edit is needed to keep
+the new default.</p>
+<h3 id="added">Added</h3>
+<p><strong>Cause evidence for each red CI check (#202).</strong>
+Acceptance briefs show a failing total and CI-caused, code-caused or
+unknown evidence per failing check, with cancelled and expired queued
+checks kept separate. CI-caused needs <code>startup_failure</code> or an
+expired no-runner queue measured from the Actions job's own readable
+<code>created_at</code> and
+<code>agents.merge_ci_queued_grace_seconds</code>. Check-run timestamps,
+output and annotations cannot establish a platform cause. Code-caused
+needs an assigned runner and a complete prefix numbered from 1 through
+the first failed step, with known completed statuses and preceding
+success/skipped conclusions. Step names, missing/truncated steps,
+pagination gaps, ambiguous binding and exhausted collection budgets
+leave the cause unknown. Collection shares the existing 90-second
+deadline. This is evidence only: routing, holds, verdicts and the
+stricter merge gate are unchanged, and existing frozen brief bodies stay
+frozen.</p>
+<h3 id="fixed">Fixed</h3>
+<p><strong>Admission snapshots avoid tracking-ref locks (#199).</strong>
+Branch and base snapshot fetches use an empty <code>--refmap=</code> to
+write only private refs. Another lane's push can no longer make
+admission fail with 18 merely by holding a remote-tracking ref lock.
+Missing branches and other fetch failures retain their stop codes and
+messages; no configuration changes.</p>
+<p><strong>Kill-switch test stage limit (#198).</strong> The per-call
+test timeout rises from 45 to 120 seconds to leave headroom on hosted
+macOS. It remains a hung-stage guard; assertions and runtime stage
+limits are unchanged. This test-only merge has no fragment or adopter
+resync.</p>
+<p><strong>Publication-boundary fixtures (#195, #206, #204).</strong>
+Private runtime fixtures, push observers, environment comparisons,
+resolver outcomes, base holds and provider signalling probes reflect the
+boundary without changing runtime behavior. The askpass include fixture
+derives its path from Git's absolute Git directory, and the review base
+fixture advances the remote only after all three specialists start,
+making those probes deterministic. The documented-limit test reads its
+fragment before a release and the released changelog after consumption,
+so removing fragments does not break release CI. These
+test/documentation corrections need no separate runtime resync; use the
+complete boundary upgrade.</p>
+<h3 id="documentation">Documentation</h3>
+<p><strong>Field manual on GitHub Pages (#191).</strong>
+<code>docs/site</code> keeps site navigation relative and rewrites
+repository links to GitHub blob/tree URLs at a selectable URL-safe
+single-component ref, default <code>main</code>. Exact indexed paths and
+kinds are checked, including staged additions and implied directories;
+intent-to-add entries are excluded. Query-only links stay on their page,
+embeds require <code>raw=true</code>, and fragment/directory-index
+checks cover the manual. Deployment accepts and explicitly checks out
+only main. Repository maintainers must enable Pages with GitHub Actions
+and restrict the <code>github-pages</code> environment to main; adopters
+have no Pages action. Rendering checks the local index, not the contents
+of a remote release ref.</p>
+<p><strong>Adopter tests extracting single helpers (#197).</strong> The
+<a
+href="migration.html#adopting-repository-tests-that-copy-single-helpers">v3.11.0
+upgrade note</a> explains copying <code>bureau_redact</code>,
+<code>_bureau_redact_snapshot</code> and
+<code>_bureau_redact_python</code> alongside individual callers, setting
+<code>_BUREAU_SCRIPTS_DIR</code> to the complete installed scripts
+directory and keeping <code>python3</code> on <code>PATH</code>. Tests
+sourcing the whole library need no change. This is guidance only, with
+no script or configuration change.</p>
+<p><strong>Published v3.11.0 record (#196).</strong> The unchanged <a
+href="release-notes-v3.11.0.html">archived notes</a> and <a
+href="releases.html#v3110-validation-record">historical validation
+record</a> preserve the tag/merge, GitHub Release, both review rounds,
+first-pass gate suites, CI including the earlier content-baseline rerun,
+tested-tree comparisons and published-text pre-flight with its late
+pre-merge timing. These historical results do not validate v3.12.0 and
+require no adopter resync themselves.</p>
+<h2 id="new-files">New files</h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Installation and purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>templates/scripts/bureau-boundary.py</code></td>
+<td>Complete scripts scope; boundary state, agent Git wrapper and pinned
+shell publication transport.</td>
+</tr>
+<tr>
+<td><code>.github/workflows/pages.yml</code></td>
+<td>Source repository only; main-only field-manual deployment.</td>
+</tr>
+<tr>
+<td><code>docs/release-notes-v3.11.0.md</code></td>
+<td>Unchanged archive of the previous release notes.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="configuration-and-exit-code-changes">Configuration and exit-code
+changes</h2>
+<table>
+<thead>
+<tr>
+<th>Behavior</th>
+<th>Default and operator action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Agent Git publication</td>
+<td>Mandatory for both providers; no opt-out. Publish from the trusted
+shell and move required agent commit-hook checks into shell gates or
+CI.</td>
+</tr>
+<tr>
+<td><code>agents.&lt;stage&gt;.advisor_enabled</code></td>
+<td>New trusted Claude-only boolean, default <code>false</code>;
+explicitly set <code>true</code> per stage to permit its configured
+advisor. Invalid values fail with 22. Codex ignores it.</td>
+</tr>
+<tr>
+<td>Askpass transport</td>
+<td>Pin trusted environment or direct system/global helpers outside
+worktrees/Git directories/temp roots; includes and repository askpass
+cannot select a helper. Old pins require fresh stage sessions.</td>
+</tr>
+<tr>
+<td>CI cause evidence</td>
+<td>On after scripts resync; existing queue-grace configuration is
+reused and frozen briefs are unchanged. No new key.</td>
+</tr>
+<tr>
+<td>Existing optional features</td>
+<td>Semgrep, Trivy and merge-charter enrollment remain opt-in; log
+scan/export stay optional, acceptance declarations remain optional and
+test-wrapper stage routing stays dormant.</td>
+</tr>
+</tbody>
+</table>
+<p>There is no other configuration change or remote-URL migration.
+Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit
+vocabulary and current-workspace prepare/finish protocol remain. Git
+2.26+ is required for scoped askpass discovery; the other dependencies
+remain Bash 3.2+, Python 3.9+, jq, Node 18+ for the shared scheduler and
+authenticated <code>gh</code> for GitHub stages. No new package,
+provider or external scanner is required.</p>
+<h2 id="upgrade-an-existing-installation">Upgrade an existing
+installation</h2>
+<p><strong>From v3.11.0.</strong> Follow the ordered <a
+href="migration.html#upgrade-from-v3110">Upgrade from v3.11.0</a>:
+pause/drain and preserve work, select the source, compare installed
+script drift, adapt custom publication/hook checks and askpass
+selection, preview/apply the complete scripts scope, diagnose, then
+restart all drivers with fresh stage sessions before resuming dispatch.
+Do not mix old pins or running drivers with the new helpers. No
+interfaces, CI or workflows resync is required for adopters;
+<code>--update</code> alone changes configuration only.</p>
+<p><strong>From earlier versions.</strong> Apply the cumulative steps
+through <a href="migration.html#upgrade-from-v3100">v3.11.0</a>, including
+the extracted-helper test note, then this upgrade. Pages is a separate
+source-repository maintainer recipe, not an adopter deployment
+requirement.</p>
+<h2 id="compatibility-and-rollback">Compatibility and rollback</h2>
+<p>Agent pre-commit/post-commit hooks are skipped independently of
+<code>repo.remote_git_runs_hooks</code>; trusted shell commits and
+remote publication retain their existing hook policies. Boundary
+failures preserve work and can require a fresh stage even after the
+underlying transport recovers. Askpass helpers selected by repository
+configuration, includes or temporary paths must be relocated/reselected
+before restart. The CI cause split does not soften merge gates.</p>
+<p>For rollback, pause dispatch, stop drivers and follow the <a
+href="migration.html#restore-the-pre-upgrade-installation">restore
+procedure</a> to restore the complete previous asset/installer set and
+recorded source commit, preserving subsequent work and shared
+holds/evidence. Reconcile remote refs before restarting fresh stages;
+never remove a lease or reset a user-owned checkout to clear a hold.
+Restoring v3.11.0 removes these publication guards and restores
+inherited unattended advisor behavior; it cannot reverse a remote write
+or retract published text. Remove any newly added advisor opt-in if
+returning to the earlier configuration.</p>
+<h2 id="validation">Validation</h2>
+<p>The merged content baseline is main <code>47ae0f6</code>. Changes
+follow first-parent merge order:</p>
+<table>
+<thead>
+<tr>
+<th>PR</th>
+<th>Merge commit</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/195">#195</a></td>
+<td><code>41beb5d</code></td>
+<td>Agent Git publication boundary and aligned fixtures</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/196">#196</a></td>
+<td><code>3c52ff7</code></td>
+<td>v3.11.0 publication record</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/197">#197</a></td>
+<td><code>5c38996</code></td>
+<td>Adopter extracted-helper test guidance</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/198">#198</a></td>
+<td><code>01dc2d9</code></td>
+<td>Kill-switch test timeout; no fragment</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/199">#199</a></td>
+<td><code>b67996a</code></td>
+<td>Private admission snapshots</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/191">#191</a></td>
+<td><code>8debba8</code></td>
+<td>Pages field manual and exact link checks</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/200">#200</a></td>
+<td><code>5de67ee</code></td>
+<td>Unattended Claude advisor default off</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/201">#201</a></td>
+<td><code>94964eb</code></td>
+<td>Pinned askpass transport</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/206">#206</a></td>
+<td><code>b63b2da</code></td>
+<td>Deterministic askpass include and review base fixtures; test
+only</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/202">#202</a></td>
+<td><code>808a8f2</code></td>
+<td>Per-check CI cause evidence</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/204">#204</a></td>
+<td><code>47ae0f6</code></td>
+<td>Boundary test reads released changelog; test only, no fragment</td>
+</tr>
+</tbody>
+</table>
+<p>The <a href="https://github.com/KaiaK808/bureau/blob/v3.12.1/CHANGELOG.md#3120---2026-12-11">fragments</a> record
+focused offline boundary/provenance, askpass, fake-provider, CI
+attribution and documentation checks at their individual revisions. The
+admission fragment records a Git 2.50.1 lock probe, regression and full
+suite; it does not qualify other Git versions or the combined release.
+The v3.11.0 publication facts are historical maintainer-supplied
+records. Authenticated network publication, live Claude advisor
+behavior, live Actions attribution, Git 2.26 execution,
+Pages/environment settings and live adopters remain outside those
+focused records.</p>
+<p>The maintainer-supplied release review, both gate suites, release CI,
+final candidate/tag tree comparisons and published-text pre-flight are
+recorded below. The release PR changed documentation only. No manual
+live injection sample was run for v3.12.0, and no adopting repository
+has resynced to v3.12.0; the maintained adopter plans one resync to the
+next patch release.</p>
+<table>
+<thead>
+<tr>
+<th>Release check</th>
+<th>Result / reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Independent release review rounds</td>
+<td>Three rounds on the release PR. Round 1 on <code>cbfbc8c</code>
+returned REQUEST_CHANGES with four P2 findings (stale changelog
+comparison links; the changelog omitted the three fragmentless test-only
+merges #198, #206 and #204; release notes overstated replacement-ref
+protection; the GitHub Pages hostname was misspelt in README and the
+site) and one P3 (fragmentless-merge count). Fixed in
+<code>0bc7261</code>. Round 2 on <code>0bc7261</code> confirmed all five
+fixes and raised one P2 (the inherited missing v3.8.0 comparison link),
+fixed in <code>a3bddee</code>. Round 3 on <code>a3bddee</code> returned
+APPROVE with no findings, a whole-PR verdict on
+<code>47ae0f6..a3bddee</code> and file-and-line evidence.</td>
+</tr>
+<tr>
+<td>macOS gate suite and tested ref</td>
+<td>Full suite through the shared Mac slot on exactly
+<code>cbfbc8c</code>, two shards with 106 passed and 0 failed each (212
+passed), no reruns, from 2026-12-10 22:36 to 2026-12-11 01:42 CET.</td>
+</tr>
+<tr>
+<td>Remote gate suite and tested ref</td>
+<td>Full suite on the remote suite host on exactly <code>cbfbc8c</code>,
+two shards with 106 passed and 0 failed each (212 passed), no reruns,
+finished 2026-12-11 about 01:45 CET.</td>
+</tr>
+<tr>
+<td>Release PR CI jobs, runs and results</td>
+<td><a href="https://github.com/KaiaK808/bureau/pull/207">#207</a>:
+pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48686640651">run
+48686640651</a> on <code>a3bddee</code> succeeded; pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48733064307">run
+48733064307</a> on merged head <code>ffab0dc</code> succeeded.</td>
+</tr>
+<tr>
+<td>Release-branch and main push CI jobs, runs and results</td>
+<td>Release-branch push on <code>a3bddee</code>: <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48686634008">run
+48686634008</a> succeeded. Release-branch push on <code>ffab0dc</code>:
+<a
+href="https://github.com/KaiaK808/bureau/actions/runs/48733056864">run
+48733056864</a> succeeded on attempt 2 after one rerun of macOS full
+shard 4/7; its first attempt failed <code>test_shared_runtime.sh</code>
+with "process-state inspection unavailable: unparsable process-state
+row", a known hosted-macOS process-listing flake. The same job passed on
+<code>a3bddee</code>, whose tree differs only in <code>docs/site</code>.
+Main push on merge commit <code>b273fc1</code>: <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48765073476">run
+48765073476</a> succeeded on attempt 2. Attempt 1 failed on two
+hosted-macOS jobs: full shard 7/7, where the review-convergence
+negative-control re-run of one unmutated test timed out after 60 seconds
+after its 29 tests had passed; and full shard 4/7, cancelled at the
+90-minute job limit after its last test passed. Both jobs passed when
+rerun once; the tag run on the same commit passed on its first
+attempt.</td>
+</tr>
+<tr>
+<td>Tag CI jobs, run and result</td>
+<td>Tag <code>v3.12.0</code> (peeled <code>b273fc1</code>): <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48765143859">run
+48765143859</a> succeeded on the first attempt, all jobs including full
+macOS.</td>
+</tr>
+<tr>
+<td>Final candidate/tag tested-tree comparison
+(<code>release_verify</code>)</td>
+<td><code>scripts/release_verify.py cbfbc8c a3bddee</code>,
+<code>scripts/release_verify.py cbfbc8c ffab0dc</code>,
+<code>scripts/release_verify.py cbfbc8c b273fc1</code> and
+<code>scripts/release_verify.py cbfbc8c v3.12.0</code> passed:
+<code>templates/</code>, <code>tests/</code> and <code>scripts/</code>
+are tree-identical to tested head <code>cbfbc8c</code>.</td>
+</tr>
+<tr>
+<td>Published-text pre-flight (<code>release_preflight</code>)</td>
+<td><code>scripts/release_preflight.py</code> with generic rules: 0 hits
+on <code>ffab0dc</code>, on <code>b273fc1</code> and on tag
+<code>v3.12.0</code>. A run with a recreated private-terms list on
+<code>a3bddee</code> found 43 hits, all in text already published with
+v3.11.0 (its archived notes and validation record) or in license and
+decision-record author lines; none is new in v3.12.0. The private-terms
+list used for v3.11.0 was not available.</td>
+</tr>
+<tr>
+<td>Tag object and merge commit</td>
+<td>Annotated tag <code>v3.12.0</code>, tag object
+<code>4b6b91fe3920c61a08739e9ce7847ebd02111050</code>, on merge commit
+<code>b273fc18ab095075bff1da2294cc1a0f08e7461f</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/207">#207</a>, merged
+2026-12-11. Parents: <code>47ae0f6</code> and <code>ffab0dc</code>; the
+merge tree equals release head <code>ffab0dc</code>.</td>
+</tr>
+<tr>
+<td>Publication date</td>
+<td><a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.0">GitHub
+Release</a>, "Bureau v3.12.0 — Agents publish only through the
+boundary", published 2026-12-11 and marked latest, with <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/release-notes.md"><code>docs/release-notes.md</code>
+at the tag</a> as its body.</td>
+</tr>
+<tr>
+<td>Manual live injection sample and adopter qualification</td>
+<td>Manual live injection sample: not run. Adopter qualification: none;
+no adopting repository has resynced to v3.12.0. The maintained adopter
+plans one resync to the next patch release.</td>
+</tr>
+</tbody>
+</table>
+<p>After approval, <code>ffab0dc</code> regenerated the tag-bound manual
+with <code>python3 -B scripts/render_docs.py --ref v3.12.0</code> as
+required by the release procedure (documentation only; not separately
+reviewed). This publication record lands on main after the tag and
+regenerates the manual with
+<code>python3 -B scripts/render_docs.py --ref main</code>, so main's
+manual repository links follow main again.</p>
+<p>See <a href="releases.html#verify-the-tested-release-trees">release
+tree verification</a> and the <a
+href="releases.html#pre-flight-the-published-text">published-text
+pre-flight</a> for the procedures. The manual live injection sample
+remains a separate release-checklist item.</p>
+<h2 id="known-limitations">Known limitations</h2>
+<ul>
+<li>The boundary cannot contain arbitrary code with the same user's
+permissions. Absolute Git/direct helpers, replaced executables, direct
+SSH, other clones, <code>gh</code>, unobserved refs, transient
+push-and-restore, protected paths, write scope and same-user evidence
+edits remain outside it. Snapshots detect persistent changes to observed
+refs only; already completed remote writes cannot be undone.</li>
+<li>A bypass base push indistinguishable from an independent forward
+advance returns 20. Denying direct protected-base pushes by the
+automation identity at the server is the backstop. Optional stage
+history may be null; unchanged passes skip its fetch.</li>
+<li>Askpass pins protect resolved paths, without content hashes or owner
+checks. Same-user replacement outside refused roots remains possible.
+Authenticated network publication and Git 2.26 execution remain
+unverified by the offline askpass checks.</li>
+<li>CI cause evidence is conservative and may remain unknown. Check
+output and step names establish no platform cause; incomplete steps or
+missing job creation times cannot qualify attribution. No merge gate is
+relaxed.</li>
+<li>The recorded combined gate suites and focused offline checks do not
+establish live-provider, Pages, manual injection or adopter
+qualification. Existing redaction/scanner, merge-charter,
+acceptance-contract and dormant-wrapper limits continue; the design
+foundation remains a specification.</li>
+</ul></main>
+</div>
+</body>
+</html>
