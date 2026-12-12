@@ -499,7 +499,7 @@ def render(store, repo, issue, pr, head, url, spec=None, base=None, verdict=None
     tier, facts = risk_tier(size, settings)
     ci_lines = ci.splitlines() if ci else ['unavailable']
     lines += [f'- Risk tier: {tier}; {facts}.',
-              '- Risk tier is advisory only: it changes no routing, holds, verdicts or merges. A human merges every PR.',
+              '- Risk tier is advisory only: it changes no routing, holds, verdicts or merge decision; `agents.merge_mode` decides who merges.',
               '- CI status: ' + ci_lines[0] + f' (HEAD={head}).', *ci_lines[1:]]
     if ci: lines += ['- CI cause labels are evidence only; routing, holds, verdicts and merge rules are unchanged.']
     manifests = []

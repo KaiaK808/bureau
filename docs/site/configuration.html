@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b97929df45520892f4e6a43d4600f2a751070d896c29aee160110ee56ef6efd1">
+<meta name="bureau-source-sha256" content="b282841f914aa7bec11d82b60d376ff48c5032f96df59aa36cd7c1ce9004fbd3">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4523,8 +4523,9 @@ behavior and make no publication calls.</p>
 <h3 id="risk-tier">Risk tier</h3>
 <p>The acceptance brief includes a mechanical <code>low</code>,
 <code>normal</code> or <code>high</code> tier and the counts/paths
-supporting it. The tier changes no routing, holds, verdicts or merges; a
-human merges every PR. It does not enable automatic merging or change
+supporting it. The tier changes no routing, holds, verdicts or merge
+decision; <code>agents.merge_mode</code> decides who merges. The tier
+does not enable automatic merging or change
 <code>agents.merge_mode</code>. Omitting <code>agents.risk_tier</code>
 uses these defaults:</p>
 <div class="sourceCode" id="cb20"><pre
