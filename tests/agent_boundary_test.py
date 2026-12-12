@@ -1283,7 +1283,9 @@ bureau_agent_boundary_begin implement "$2"
                         self.assertEqual(json.loads(f.state.read_text())['blocked'], code)
                         self.assertNotIn(b'fixture-private-state', result.stdout + result.stderr)
             for key in original:
-                if key == 'pr_target': continue  # Optional until PR discovery completes.
+                # Optional until PR discovery completes, or filled in lazily by the
+                # protected-path checks; a pin without them is an earlier valid state.
+                if key in ('pr_target', 'paths', 'history_limits'): continue
                 with self.subTest(missing=key):
                     damaged = dict(original); del damaged[key]
                     boundary.atomic(f.state, damaged)
