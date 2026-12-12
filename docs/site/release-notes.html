@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="d1efc75c395f6096bf7ca82eeb0d679b2db8ab2bd15bb4e1cc245ebb1e4ead6f">
+<meta name="bureau-source-sha256" content="eb6be00d3c7f5d78ff8cca89d86f45bf6adc3c9ce25330a523dae3db5ef24ba5">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -16,156 +16,87 @@
 <a href="index.html">Quickstart</a><a href="configuration.html">Configuration</a><a href="provider-runtime.html">Providers</a><a href="stage-protocol.html">Stage protocol</a><a href="operator-cheatsheet.html">Operator guide</a><a href="exit-codes.html">Exit codes</a><a href="recipes.html">Recipes</a><a href="troubleshooting.html">Troubleshooting</a><a href="migration.html">Upgrade and rollback</a><a href="releases.html">Releases</a><a href="codex-acceptance.html">Acceptance record</a><a href="token-efficiency.html">Optional efficiency settings</a>
 </nav></aside>
 <main class="bhb-main"><h1
-id="bureau-v3110--secrets-stay-on-the-machine">Bureau v3.11.0 — Secrets
-stay on the machine</h1>
-<p><strong>Published release · 2026-12-02 · source tag
-<code>v3.11.0</code>.</strong> The <a
-href="https://github.com/KaiaK808/bureau/releases/tag/v3.11.0">GitHub
-Release</a>, "Bureau v3.11.0 — Secrets stay on the machine", is
-published as latest on 2026-12-02. Annotated tag <code>v3.11.0</code>
-(tag object <code>57f24b51eb9bbf7e2216cf9d0231185a859a9f67</code>)
-points at merge commit
-<code>7183012e271a0e898e02f0dd553cbac58ebdbabd</code> of <a
-href="https://github.com/KaiaK808/bureau/pull/194">#194</a>, merged on
-2026-12-02. v3.11.0 is a minor release on <a
-href="release-notes-v3.10.0.html">v3.10.0</a>.</p>
+id="bureau-v3121--acceptance-gaps-and-merge-authority-stated-correctly">Bureau
+v3.12.1 — Acceptance gaps and merge authority stated correctly</h1>
+<p><strong>Release preparation · planned 2026-12-12 · source tag
+<code>v3.12.1</code> once published.</strong> v3.12.1 is a patch release
+on <a href="release-notes-v3.12.0.html">v3.12.0</a>, with compatible fixes
+only. Tagging and publication remain separate maintainer operations.</p>
 <p>The release includes <a
-href="https://github.com/KaiaK808/bureau/pull/186">#186</a>, <a
-href="https://github.com/KaiaK808/bureau/pull/187">#187</a>, <a
-href="https://github.com/KaiaK808/bureau/pull/188">#188</a>, <a
-href="https://github.com/KaiaK808/bureau/pull/189">#189</a>, <a
-href="https://github.com/KaiaK808/bureau/pull/190">#190</a> and <a
-href="https://github.com/KaiaK808/bureau/pull/192">#192</a> in
-first-parent merge order. All content changes are merged. The <a
-href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3110---2026-12-02">changelog</a> collects all six
-release fragments; #187 contains design documentation without a
-fragment. The locator-anchor fix belongs to #189.</p>
-<h2 id="what-changed-since-v3100">What changed since v3.10.0</h2>
-<h3 id="security">Security</h3>
-<p><strong>Redact outbound publication before transport (#190).</strong>
-Generated Linear comments, implementation holds and acceptance briefs,
-GitHub PR comments, titles, bodies and squash/merge messages, and
-Telegram alerts and log tails pass through local secret redaction before
-delivery. The scanner combines shared rules, log/publication extensions
-and exact caller credentials from a private snapshot. It separates its
-status, bounded notice and body so comment capping cannot remove the
-scanner notice or mistake body text for one. The optional notice follows
-the review binding footer. Large same-attempt hold retries drain their
-input before returning the saved envelope, and every failed hold
-publication names its failed step without printing the body.</p>
-<p>Publication input for Linear, GitHub and Telegram now refuses CR
-(including CRLF), NUL, other C0 controls except HT/tab and LF, DEL and
-C1 controls (U+007F through U+009F) before scanning. The scanner exits 2
-with no stdout; helpers withhold publication and log
-<code>Secret scanner failed; publication stopped.</code> Required review
-reservation/verdict, PR creation and merge-message failures retain stage
-exit 18; required implementation holds retain 24 with a step-specific
-diagnostic. Diagnostic comments and alerts remain best effort;
-withholding them cannot override a selected human hold or stage exit.
-Acceptance delivery remains pending for retry. A failed review
-reservation stops before paid specialist calls and retains local
-<code>not_measured</code> evidence and <code>REQUEST_CHANGES</code> when
-the secret check is unavailable.</p>
-<p>Hits add
-<code>Bureau redacted N value(s) before publishing (rules: a, b).</code>;
-exact caller-credential hits also warn that the secret should be
-rotated. Helpers suspend xtrace while copying credentials, scanning and
-handing text to transports, restoring the caller's trace state on
-return. Stage-level <code>bash -x</code> can still trace unredacted
-input before the helper call; that local debug output must not be
-shared. Import output and scanner failures cannot forge a successful
-publication result. Dry runs retain their behavior. Rebase merge
-messages and direct Git pushes are outside this publication path. See <a
-href="configuration.html#secret-scanning-and-provider-log-exports">publication
-redaction</a>.</p>
-<h3 id="added">Added</h3>
-<p><strong>Local provider-log scanning and redacted exports
-(#189).</strong> <code>bureau-redact.py scan</code> reports
-per-file/rule counts without changing originals; <code>export</code>
-creates a separate private copy with original SHA-256 digests and a
-<code>REDACTION.txt</code> manifest. Both inspect raw and decoded JSON
-strings using shared secret rules, log-only extensions and exact
-inherited credentials. These extensions do not widen the blocking
-committed-secret rules.</p>
-<p>Exports replace every Claude/Codex streaming payload subtree and
-initial Claude block, including harmless prose and nested dynamic keys,
-with a fixed marker. Fragment envelopes retain only known event names,
-integer indices from 0 to 1,000,000 and opaque export-local references
-whose mapping stays in memory; other values and unknown names are
-masked. Malformed fragments and unexpected walker failures omit the
-whole affected record. Complete messages, snapshots, done records and
-tool results receive normal scanning. Original detection spans remain
-binding across omissions, including private-key blocks crossing fragment
-and complete-record boundaries. Output JSON keeps valid container
-whitespace and closing delimiters.
-<code>fragment_payloads_omitted</code> counts replaced subtrees, not
-nested strings, or one per malformed omitted record. Consumers must
-accept marker strings and opaque IDs.</p>
-<p>Only <code>scan</code> assembles recognized fragments for lifetime
-and lifecycle-segment counts. Above 16,777,216 characters or 262,144
-relevant records per file, it records one <code>stream-limit</code> note
-and continues individual-record scanning, so fragment-spanning counts
-may be incomplete. Nested decoding allows four levels and 4,194,304
-decoded characters per JSONL record. Export never assembles fragments,
-follows no source symlinks, writes through held directory descriptors
-and rescans outputs; unsafe files are omitted. Raw logs remain
-unchanged. Other encodings, cross-file secrets and arbitrary private
-prose remain outside coverage. See <a
-href="configuration.html#secret-scanning-and-provider-log-exports">operator
-commands and export limits</a>.</p>
-<p><strong>Offline release pre-flight (#188).</strong> Maintainers can
-check every tracked text blob in an immutable commit/tag or tracked plus
-non-ignored untracked working files for internal references and shared
-secret patterns. Optional private terms stay outside repository trees.
-Whole-run masking protects diagnostics even when a secret is detected
-later or overlaps another match. Original-line matching preserves
-literal underscores, asterisks and punctuation; only ASCII
-letters/digits exclude outer boundaries. Generic private host suffixes
-require host context; tailnet and configured hosts remain strict. Bare
-all-letter private hosts without context need explicit
-configuration.</p>
-<p>Working-file reads refuse symlink traversal and scan replacement
-links as text. Immutable blobs stream once per distinct object ID in
-chunks of at most 1 MiB, with a 256 MiB blob bound and strict response
-checks. Usage/Git/input failures block with exit 2 without argument
-values or tracebacks; findings block with 1. Binary files are counted
-but not audited. Under <code>tests/</code>, every rule scans only
-full-line <code>#</code> comments; test bodies remain outside this
-check. This is a maintainer release step with no adopter action or
-runtime change. See <a
-href="releases.html#pre-flight-the-published-text">published-text
-pre-flight</a>.</p>
+href="https://github.com/KaiaK808/bureau/pull/208">#208</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/203">#203</a> and <a
+href="https://github.com/KaiaK808/bureau/pull/205">#205</a> in
+first-parent merge order, through main <code>5a8c68b</code>. The <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3121---2026-12-12">changelog</a> collects all
+three fragments; there are no fragmentless merges in this release.</p>
+<h2 id="what-changed-since-v3120">What changed since v3.12.0</h2>
 <h3 id="fixed">Fixed</h3>
-<p><strong>Measure committed-secret ranges up to 5,000 changed files
-(#192).</strong> The review scanner measures surviving changed paths in
-one sorted pass, checking the fixed total bound after unsafe-path
-validation and before any blob read, including exception policy. Larger
-ranges still hold review as blocking <code>not_measured</code> with the
-distinct reason <code>changed files exceed the secret scan limit</code>;
-other failures keep the generic reason. The 1 MiB per-version blob
-bound, 15-second Git command timeout, per-file patch validation, global
-20-finding cap, suppression counts and metadata masking remain. There is
-no limit override or configuration migration.</p>
-<p><strong>Anchor finding locators at the absolute end (#189).</strong>
-The parser rejects trailing newlines in blob IDs, path digests and rule
-IDs and requires head OIDs of exactly 40 or 64 hexadecimal characters.
-Malformed helper output remains unmeasured and held. Resync the review
-parser/pipeline with the secret helper.</p>
+<p><strong>Acceptance gaps and the actual convergence reason
+(#203).</strong> Specialist and merger prompts exclude tasks that only
+ask to run Bureau's own post-review checks from
+<code>acceptance_gaps</code> and <code>missing_acceptance</code>. These
+include the selected build/test command, PR identity/head/base freshness
+and configured merge gates. Previously such tasks could force repeated
+REQUEST_CHANGES and eventually BLOCK even when every reviewer approved,
+because implementation could not close work owned by the pipeline.
+Failed checks and criteria the diff does not meet still count as
+acceptance gaps; verdict rules and human holds are unchanged.</p>
+<p>When convergence changes the provider verdict, its explanation now
+names the deciding rule with security issue or acceptance gap counts,
+retaining findings wording when findings decide. The specialist sentence
+uses generic blocking security scan gates rather than naming optional
+scanners whose evidence arrives later. Prompt goldens and the ADR
+fixture reflect the wording without changing frozen legacy prompts.
+Install <code>bureau-config.sh</code> and
+<code>code-review-pipeline.sh</code> together through the complete
+scripts scope.</p>
+<p><strong>Merge authority in acceptance briefs and reviewer guidance
+(#205).</strong> The advisory risk tier changes no routing, holds,
+verdicts or merge decision; the brief now names
+<code>agents.merge_mode</code> as the authority for who merges. Agent
+configuration findings ask for human inspection before the merge
+regardless of merge mode, retaining the existing
+<code>human_merge</code> disposition and requiring no implementation
+fix. This corrects output and prompt text without changing merge logic
+or protocol values.</p>
 <h3 id="documentation">Documentation</h3>
-<p><strong>Published v3.10.0 record (#186).</strong> The tag/merge,
-GitHub Release, six review rounds and their limits, first-pass gate
-suites, CI history including the earlier artifact-upload job rerun, and
-tested-tree comparisons remain in the unchanged <a
-href="release-notes-v3.10.0.html">archived notes</a> and <a
-href="releases.html#v3100-validation-record">historical validation
-record</a>. These are historical facts, not v3.11.0 validation; only a
-source checkout update is needed for this record.</p>
-<p><strong>Design foundation specification (#187).</strong> The <a
-href="https://github.com/KaiaK808/bureau/blob/main/specs/001-design-foundation/spec.md">specification</a>, plan,
-tasks, data model, research and contracts describe a future design
-foundation, brand import, UX holds and review evidence. This merge is
-documentation only: its proposed commands, gates and configuration are
-not installed features and require no adopter action.</p>
+<p><strong>Merge default and automatic-merge checks (#205).</strong> The
+README now states that <code>agents.merge_mode: "auto"</code> is the
+existing default. Bureau merges an approved PR after its checks,
+including exact-commit review binding, CI and base freshness rechecked
+just before merge when their gates are enabled, and a stop for
+<code>needs-human</code>. Explicit <code>"manual"</code> mode plus a
+Merge state parks approved work for a person. The configuration
+reference, stage protocol and dated decision-record clarification
+describe that existing authority consistently.</p>
+<p><strong>Linear key location and resolution order (#205).</strong>
+Setup writes the key to
+<code>~/.config/bureau/&lt;repository directory name&gt;.env</code> and
+records <code>repo.env_file</code>; older installations can retain
+<code>.env</code> next to <code>.bureau.json</code>. A non-empty process
+<code>BUREAU_ENV_FILE</code> wins, then <code>repo.env_file</code>, then
+the adjacent <code>.env</code>. A relative process override resolves
+from the JSON file's directory; <code>repo.env_file</code> must be
+absolute or start with <code>~/</code>. The troubleshooting append
+recipe uses the resolved file, enforces directory mode 0700 and file
+mode 0600, preserves existing records and inserts a separating newline
+only when needed. This is guidance for existing behavior, with no
+secrets migration required. See <a
+href="troubleshooting.html#linear_api_key-not-set">the runnable key
+recipe</a>.</p>
+<p><strong>Retired landscape page (#205).</strong> The outdated
+landscape page and its manual navigation are removed. This retires
+documentation only and adds no adopter action.</p>
+<p><strong>Published v3.12.0 record (#208).</strong> The unchanged <a
+href="release-notes-v3.12.0.html">archived notes</a> and <a
+href="releases.html#v3120-validation-record">historical validation
+record</a> preserve the published tag/merge and GitHub Release, three
+release review rounds, both full gate suites without reruns, release CI
+including hosted-macOS job reruns, tested-tree comparisons and
+published-text pre-flight with the recreated private-terms list limits.
+That record regenerated the manual for <code>main</code> after the tag.
+These historical results do not validate v3.12.1; the record itself
+requires only a source checkout update.</p>
 <h2 id="new-files">New files</h2>
 <table>
 <thead>
@@ -176,117 +107,70 @@ not installed features and require no adopter action.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>templates/scripts/bureau-redact.py</code></td>
-<td>Scripts scope; local log scan/export and outbound publication
-redaction.</td>
-</tr>
-<tr>
-<td><code>scripts/release_preflight.py</code>,
-<code>scripts/release-preflight-exceptions.json</code></td>
-<td>Source-only offline release pre-flight and narrowly scoped exception
-policy.</td>
-</tr>
-<tr>
-<td><code>specs/001-design-foundation/</code></td>
-<td>Source-only design specification, plan, tasks and contracts; no
-runtime activation.</td>
-</tr>
-<tr>
-<td><code>docs/release-notes-v3.10.0.md</code></td>
+<td><code>docs/release-notes-v3.12.0.md</code></td>
 <td>Unchanged archive of the previous release notes.</td>
 </tr>
 </tbody>
 </table>
+<p>No new runtime file is introduced. The manual also retains the <a
+href="release-notes-v3.11.0.html">v3.11.0 archive</a> and earlier release
+notes.</p>
 <h2 id="configuration-and-exit-code-changes">Configuration and exit-code
 changes</h2>
-<p>No <code>.bureau.json</code> key is added, changed or given a new
-default in v3.11.0; no configuration migration is required.</p>
-<table>
-<thead>
-<tr>
-<th>Behavior</th>
-<th>Default and operator action</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Outbound generated prose</td>
-<td>Redaction and control-character refusal apply by default after
-scripts resync; no enable switch. Produce LF-only text without forbidden
-controls.</td>
-</tr>
-<tr>
-<td>Committed-secret review floor</td>
-<td>Remains always on; one pass measures up to 5,000 changed files,
-larger ranges remain held with the distinct limit reason. No limit
-overrides.</td>
-</tr>
-<tr>
-<td>Provider-log <code>scan</code> / <code>export</code></td>
-<td>Optional local operator commands; originals stay local and
-unchanged. Review copies before sharing.</td>
-</tr>
-<tr>
-<td>Release pre-flight</td>
-<td>Required maintainer step before tag authorization and against the
-tag; no adopter resync for this source-only tool.</td>
-</tr>
-<tr>
-<td>Existing optional features</td>
-<td>Semgrep, Trivy and merge-charter enrollment remain opt-in;
-acceptance declarations remain optional and test-wrapper stage routing
-stays dormant.</td>
-</tr>
-</tbody>
-</table>
-<p>The v3 exit vocabulary is unchanged. Scanner exit 2 is a local
-scanner failure, not the queue-empty meaning of a top-level stage exit
-2; required publication failures keep stage exits 18/24 as described
-above. No new dependency is required: Bash 3.2+, Python 3.9+, git and jq
-remain, with Node 18+ for the shared scheduler and authenticated
-<code>gh</code> for background GitHub stages. Redaction and release
-pre-flight use the Python standard library and local Git, without a
-scanner binary, database or live provider.</p>
+<p>No configuration key, default, protocol value or dependency changes
+in v3.12.1. Configuration schema versions 1 and 2, the v3 exit
+vocabulary, Spec Kit 1.2.2 and the current-workspace prepare/finish
+protocol remain. <code>agents.merge_mode</code> keeps its existing
+<code>auto</code> default; choosing <code>manual</code> remains an
+explicit operator decision. The corrected prompts and output apply after
+scripts resync; already frozen acceptance briefs retain their
+bodies.</p>
+<p>Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required;
+merge-only worker reuse still needs Git 2.38+, and the shared scheduler
+needs Node 18+. Existing authenticated provider/GitHub CLI requirements
+remain. Semgrep, Trivy and merge-charter enrollment remain opt-in, log
+scan/export and acceptance declarations remain optional, test-wrapper
+stage routing stays dormant, and unattended Claude's advisor remains off
+unless its existing trusted per-stage setting enables it.</p>
 <h2 id="upgrade-an-existing-installation">Upgrade an existing
 installation</h2>
-<p><strong>From v3.10.0.</strong> Follow <a
-href="migration.html#upgrade-from-v3100">Upgrade from v3.10.0</a> for
-source selection, drain/backup, drift comparison, complete scripts
-preview/apply, optional local log commands, refusal recovery,
-diagnostics and restart/dispatch recipes. Resync
-<code>bureau-redact.py</code> with the provider, secrets, scan,
-acceptance, review-context and hold-context helpers,
-<code>bureau-config.sh</code> and <code>code-review-pipeline.sh</code>,
-plus the remaining scripts scope. Restart every driver together. No
-interfaces, CI or workflows resync is required; <code>--update</code>
-remains configuration-only.</p>
-<p>Outbound redaction and control-character refusal take effect without
-opt-in. The committed-secret floor stays on. Log scan/export remain
-explicit local commands; release pre-flight and the two documentation
-merges require no adopter action beyond the source update. There is no
-new design-foundation runtime to enable.</p>
-<p><strong>From earlier versions.</strong> Apply the cumulative steps
-through <a href="migration.html#upgrade-from-v392">v3.10.0</a>, then this
-upgrade. Live adopter qualification remains pending.</p>
+<p><strong>From v3.12.0, once v3.12.1 is published.</strong> Follow the
+single ordered <a href="migration.html#upgrade-from-v3120">Upgrade from
+v3.12.0</a>: pause/drain and preserve work, select the source and
+compare installed script drift, preview/apply the complete scripts
+scope, diagnose, then restart all drivers with fresh stage sessions
+before resuming dispatch. Install both <code>bureau-config.sh</code> and
+<code>code-review-pipeline.sh</code> together, along with
+<code>bureau-acceptance.py</code>,
+<code>bureau-review-context.py</code>, <code>bureau-review.py</code> and
+the rest of the scripts scope. Do not copy individual changed scripts
+over a locally hardened installation. No configuration change or
+interfaces, CI or workflows resync is needed; <code>--update</code>
+alone changes configuration only.</p>
+<p><strong>From v3.11.0 or earlier.</strong> Follow the <a
+href="migration.html#upgrade-from-v3110">v3.12.0 upgrade</a> and its
+cumulative prerequisites first, including publication boundaries,
+askpass and the advisor default, then this patch procedure. The v3.12.0
+publication record itself needs only the <a
+href="migration.html#select-the-source-release">source checkout
+update</a>.</p>
 <h2 id="compatibility-and-rollback">Compatibility and rollback</h2>
-<p>Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit
-vocabulary and current-workspace prepare/finish protocol remain. CRLF
-publication sources must be regenerated with LF; embedded forbidden
-controls require correction before retry. Log exports are incomplete by
-design and may replace payload objects with marker strings. Pattern
-detection cannot guarantee that arbitrary prose or encodings are safe to
-share.</p>
-<p>For rollback, pause dispatch, stop drivers and follow the <a
+<p>The fixes change review instructions, convergence explanations and
+merge-authority wording; they do not relax build or merge gates, change
+verdict rules, alter human holds or choose a merge mode. A live reviewer
+may still misclassify a pipeline-only task, and existing frozen
+acceptance briefs are not rewritten.</p>
+<p>For rollback, pause dispatch, drain/stop drivers and follow the <a
 href="migration.html#restore-the-pre-upgrade-installation">restore
-procedure</a> to restore the complete v3.10.0 asset and installer set
-from the private backup, preserving subsequent work and shared
-holds/evidence. Restoring v3.10.0 removes outbound redaction and refusal
-safeguards; it cannot retract already published text, undo credential
-exposure or revoke credentials. Rotate exposed credentials through their
-issuer before reusing them. Never delete leases or reset user-owned
-worktrees to clear a hold.</p>
+procedure</a> to select the recorded previous source commit and restore
+the complete previous asset/installer set. Preserve subsequent work and
+shared holds/evidence, reconcile ownership and remote refs, diagnose and
+restart fresh stages before resuming dispatch. No configuration reversal
+or dependency downgrade is required for this patch. Rollback restores
+the earlier prompt/output wording and cannot undo comments, merges or
+other remote effects.</p>
 <h2 id="validation">Validation</h2>
-<p>The merged content baseline is main <code>dd7449b</code>. Changes
+<p>The merged content baseline is main <code>5a8c68b</code>. Changes
 follow first-parent merge order:</p>
 <table>
 <thead>
@@ -298,52 +182,40 @@ follow first-parent merge order:</p>
 </thead>
 <tbody>
 <tr>
-<td><a href="https://github.com/KaiaK808/bureau/pull/186">#186</a></td>
-<td><code>2aec296</code></td>
-<td>v3.10.0 publication record</td>
+<td><a href="https://github.com/KaiaK808/bureau/pull/208">#208</a></td>
+<td><code>afd9d18</code></td>
+<td>v3.12.0 publication record</td>
 </tr>
 <tr>
-<td><a href="https://github.com/KaiaK808/bureau/pull/187">#187</a></td>
-<td><code>cb64794</code></td>
-<td>Design foundation specification, plan and tasks; no fragment</td>
+<td><a href="https://github.com/KaiaK808/bureau/pull/203">#203</a></td>
+<td><code>c6640d4</code></td>
+<td>Pipeline-only acceptance exclusions and actual convergence
+reason</td>
 </tr>
 <tr>
-<td><a href="https://github.com/KaiaK808/bureau/pull/188">#188</a></td>
-<td><code>2db6334</code></td>
-<td>Offline release pre-flight</td>
-</tr>
-<tr>
-<td><a href="https://github.com/KaiaK808/bureau/pull/189">#189</a></td>
-<td><code>2062a7c</code></td>
-<td>Provider-log scan/export and absolute-end locator anchors</td>
-</tr>
-<tr>
-<td><a href="https://github.com/KaiaK808/bureau/pull/190">#190</a></td>
-<td><code>2e79d1e</code></td>
-<td>Outbound publication redaction and control-character refusal</td>
-</tr>
-<tr>
-<td><a href="https://github.com/KaiaK808/bureau/pull/192">#192</a></td>
-<td><code>dd7449b</code></td>
-<td>Committed-secret scan in one pass up to 5,000 changed files</td>
+<td><a href="https://github.com/KaiaK808/bureau/pull/205">#205</a></td>
+<td><code>5a8c68b</code></td>
+<td>Merge-authority wording, secrets guidance and landscape
+retirement</td>
 </tr>
 </tbody>
 </table>
-<p>The fragments record focused offline checks at their individual
-revisions: pre-flight matcher/tree/batch/symlink/scaling cases on
-current and system Python; log export regressions, negative controls and
-performance checks on Python 3.9.6 and 3.14.7; real-jq malformed-locator
-regressions; and 40 outbound-publication plus 42 secret tests in the
-publication fix round. The committed-scan bound fragment states no
-separate validation result. The v3.10.0 publication facts are
-maintainer-supplied. See <a
-href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3110---2026-12-02">fragment validation</a>; these
-historical checks do not qualify the combined release.</p>
-<p>The maintainer-supplied release review, both gate suites, release CI,
-final candidate/tag tree comparisons and published-text pre-flight are
-recorded below. The release PR changed documentation only. No manual
-live injection sample was run for v3.11.0, and adopter qualification
-remains pending.</p>
+<p>The <a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3121---2026-12-12">fragments</a> record
+checks at their individual revisions. The acceptance-gap fragment
+records regression methods for gap/security/findings wording, precedence
+and exact prompt sentences, failing against unchanged scripts, plus the
+full suite. Its merge record also records three fixture failures on an
+earlier revision and the subsequent generic scan-gate sentence and
+fixture corrections. The merge-authority fragment records focused
+acceptance/reviewer methods, prompt-golden checks and
+documentation/static checks; it explicitly leaves the full suite and
+live merge behavior unverified locally. The publication record's release
+and CI facts are historical maintainer-supplied results. None of these
+records establishes combined v3.12.1 qualification or live reviewer
+compliance.</p>
+<p>The release branch's own validation remains to be recorded by the
+maintainer. No combined gate suite, release CI, live endpoint, manual
+live injection sample or adopter qualification is claimed here:</p>
 <table>
 <thead>
 <tr>
@@ -354,124 +226,76 @@ remains pending.</p>
 <tbody>
 <tr>
 <td>Independent release review rounds</td>
-<td>Two rounds on the release PR. Round 1 on <code>2a17110</code>
-returned CHANGES with one P2 finding: the changelog's Documentation
-section did not list #187 (design-foundation specification), so the
-release status wrongly said both documents cover every PR. Fixed in
-<code>b4896d8</code> (documentation only), which describes #187 as
-proposed functionality with no installed feature or adopter action.
-Round 2 on <code>b4896d8</code> approved with no findings, with file and
-line evidence.</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>macOS gate suite and tested ref</td>
-<td>Exactly <code>2a17110</code>, two shards: 211 of 211 (105 and 106)
-on the first pass, no reruns (2026-12-02).</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>Remote gate suite and tested ref</td>
-<td><code>openclaw-01</code>, exactly <code>2a17110</code>, two shards:
-211 of 211 (105 and 106) on the first pass, no reruns (2026-12-02).</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>Release PR CI jobs, runs and results</td>
-<td><a href="https://github.com/KaiaK808/bureau/pull/194">#194</a> at
-<code>b4896d8</code>: <code>test</code> workflow pull-request <a
-href="https://github.com/KaiaK808/bureau/actions/runs/46883332742">run
-46883332742</a>, passed on the first attempt.</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>Release-branch and main push CI jobs, runs and results</td>
-<td>Release-branch push at <code>b4896d8</code>: <code>test</code>
-workflow <a
-href="https://github.com/KaiaK808/bureau/actions/runs/46883322074">run
-46883322074</a>, passed on the first attempt. Main push on merge commit
-<code>7183012</code>: <code>test</code> workflow <a
-href="https://github.com/KaiaK808/bureau/actions/runs/46907451678">run
-46907451678</a>, passed on the first attempt. Content baseline main
-<code>dd7449b</code> (before the release branch): <code>test</code>
-workflow <a
-href="https://github.com/KaiaK808/bureau/actions/runs/46833371673">run
-46833371673</a>, passed on its second attempt; on the first attempt
-hosted macOS full shard 4/7 failed in the ticket kill-switch test with a
-45-second subprocess timeout, and the rerun of the failed job
-passed.</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>Tag CI jobs, run and result</td>
-<td>Tag <code>v3.11.0</code>: <code>test</code> workflow <a
-href="https://github.com/KaiaK808/bureau/actions/runs/46907480298">run
-46907480298</a>, passed on the first attempt.</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>Final candidate/tag tested-tree comparison
 (<code>release_verify</code>)</td>
-<td><code>python3 scripts/release_verify.py 2a17110 b4896d8</code>,
-<code>python3 scripts/release_verify.py 2a17110 7183012</code> and
-<code>python3 scripts/release_verify.py 2a17110 v3.11.0</code> passed:
-<code>templates/</code>, <code>tests/</code> and <code>scripts/</code>
-are tree-identical to the tested head <code>2a17110</code>;
-<code>b4896d8</code> changed documentation only.</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>Published-text pre-flight (<code>release_preflight</code>)</td>
-<td><code>scripts/release_preflight.py</code> with private terms: 0 hits
-on the release head before merge and 0 hits on the tag.</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>Tag object and merge commit</td>
-<td>Annotated tag <code>v3.11.0</code>, tag object
-<code>57f24b51eb9bbf7e2216cf9d0231185a859a9f67</code>, on merge commit
-<code>7183012e271a0e898e02f0dd553cbac58ebdbabd</code> of <a
-href="https://github.com/KaiaK808/bureau/pull/194">#194</a>, merged
-2026-12-02.</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>Publication date</td>
-<td><a
-href="https://github.com/KaiaK808/bureau/releases/tag/v3.11.0">GitHub
-Release</a>, "Bureau v3.11.0 — Secrets stay on the machine", published
-2026-12-02 and marked latest.</td>
+<td>TBD</td>
 </tr>
 <tr>
 <td>Manual live injection sample and adopter qualification</td>
-<td>Manual live injection sample: not run for v3.11.0. Adopter
-qualification: none recorded yet; adopting installations resync later,
-each on a separate maintainer decision.</td>
+<td>TBD</td>
 </tr>
 </tbody>
 </table>
-<p>The published-text pre-flight ran after the maintainer's publication
-go and before the merge; the documented order runs it before the
-publication question.</p>
-<p>See <a href="releases.html#verify-the-tested-release-trees">release
-tree verification</a> and the <a
+<p>Before publication, record exact refs and results, run <a
+href="releases.html#verify-the-tested-release-trees">release tree
+verification</a> and the <a
 href="releases.html#pre-flight-the-published-text">published-text
-pre-flight</a> for the procedures. The manual live injection sample
-remains a separate release-checklist item.</p>
+pre-flight</a>. This release preparation changes documentation only;
+templates, tests and scripts must remain identical to
+<code>5a8c68b</code>. The manual is regenerated with
+<code>python3 -B scripts/render_docs.py --ref v3.12.1</code> so
+repository links bind to the planned release tag; this does not verify
+remote tag contents or deployment.</p>
 <h2 id="known-limitations">Known limitations</h2>
 <ul>
-<li>Outbound redaction detects bounded formats and exact available
-caller credentials; arbitrary encodings, rebase merge messages, direct
-Git pushes and local pre-call xtrace are outside that publication
-guarantee. Dry runs retain their behavior.</li>
-<li>Log exports intentionally omit streaming payloads, including
-harmless text. Scan-only assembly limits and unknown/malformed
-identities can make fragment-spanning counts incomplete. Cross-file
-secrets and arbitrary private prose remain outside coverage.</li>
-<li>Release pre-flight scans text, not history or binary content, and
-under tests only full-line <code>#</code> comments. Without private
-terms, a generic pass cannot establish their absence. Blobs above 256
-MiB block with exit 2 and require separate review.</li>
-<li>Committed-secret review covers added committed physical lines within
-its fixed bounds, not decoded/split secrets or complete history. Ranges
-above 5,000 changed files remain held; malformed locators and
-unavailable measurements prevent approval.</li>
-<li>Live providers, transports, manual injection and adopting
-installations remain unqualified by the focused offline fragment
-records. Existing merge-charter, acceptance-contract and dormant-wrapper
-limitations continue; the design foundation remains a
-specification.</li>
+<li>Whether a live reviewer model follows the acceptance-gap exclusion
+remains unverified. Failed checks and unmet criteria still count; the
+prompt correction is no guarantee of model compliance.</li>
+<li>Human inspection guidance does not add a new gate to automatic
+merging. Merge authority, review dispositions and all existing merge
+checks retain their behavior.</li>
+<li>Already frozen briefs keep their bodies. Source updates alone do not
+update installed scripts or running drivers.</li>
+<li>Historical v3.12.0 validation and focused fragment checks do not
+qualify this combined patch. Live merge/provider behavior, manual
+injection and adopter qualification require separate evidence; the <a
+href="release-notes-v3.12.0.html#known-limitations">v3.12.0 compatibility
+and limitations</a> continue to apply.</li>
 </ul></main>
 </div>
 </body>
