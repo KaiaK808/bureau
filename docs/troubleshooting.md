@@ -29,10 +29,17 @@ Spec Kit skills are local to the adopting repository. Claude uses `.claude/skill
 Start the session/helper from the repository root. If discovery still uses another directory, give the helper the absolute paths to that repository's `speckit-specify/SKILL.md`, `speckit-plan/SKILL.md` and `speckit-tasks/SKILL.md`, tell it to read them directly, and set its working directory to that repository for all file/helper operations. Do not copy another repository's skills or constitution into a global location: their relative paths, templates and feature context belong to their target. Bureau intentionally leaves host skill discovery local.
 
 ### `LINEAR_API_KEY` not set
-Interactive setup completes without it, but agents fail on first run. Add to `.env` before launching:
+Interactive setup completes without it, but agents fail on first run. Add the key to the resolved secrets file before launching: a non-empty `BUREAU_ENV_FILE` override wins, otherwise use `repo.env_file` in `.bureau.json`, otherwise `.env` next to `.bureau.json`. A relative override counts from that JSON file's directory; expand a `~/` prefix in `repo.env_file` to your home directory. From the repository root, the example below appends to the new setup default with file mode 0600; change `env_file` if your resolved path differs.
 
 ```sh
-echo 'LINEAR_API_KEY=lin_api_xxxxxxxxxxxx' >> .env
+env_file="$HOME/.config/bureau/$(basename "$PWD").env"
+(umask 077
+ mkdir -p "$(dirname "$env_file")" && chmod 700 "$(dirname "$env_file")" &&
+ touch "$env_file" && chmod 600 "$env_file" || exit
+ if [ -s "$env_file" ] && [ -n "$(tail -c 1 "$env_file")" ]; then
+   printf '\n' >> "$env_file" || exit
+ fi
+ printf '%s\n' 'LINEAR_API_KEY=lin_api_xxxxxxxxxxxx' >> "$env_file")
 ```
 
 ---
@@ -420,7 +427,7 @@ To check a ticket now, run its stage for it (`bash scripts/code-review-pipeline.
 
 ### Doctor warns `repo.test_command is missing; required for Codex background implementation`
 
-Implement on Codex runs `repo.test_command` itself once the agent reports the work complete, as a check independent of the agent, and stops with `24` when none is set (absent, `null`, `false` or `""`). The warning appears only when implement resolves to Codex: `BUREAU_RUNNER_IMPLEMENT` as the stage sees it (the value in the `.env` the stages read, `BUREAU_ENV_FILE` or else the one next to `.bureau.json`, a relative `BUREAU_ENV_FILE` counted from the directory of `.bureau.json`, never a `.env` of the checkout doctor runs in; doctor reads it with the stages' own reader and never executes it; else doctor's environment), else `agents.implement.runner` when `agents.implement` is an object, else `agents.runner`. It appears with `agents.implement` off as well, because the shepherd runs every stage unless `--respect-config`. Set `repo.test_command` to the project's real test command. Doctor before v3.2 warned on every installation, Claude-only ones included.
+Implement on Codex runs `repo.test_command` itself once the agent reports the work complete, as a check independent of the agent, and stops with `24` when none is set (absent, `null`, `false` or `""`). The warning appears only when implement resolves to Codex: `BUREAU_RUNNER_IMPLEMENT` as the stage sees it (the value in the secrets file the stages read: a non-empty `BUREAU_ENV_FILE` override, then `repo.env_file`, then `.env` next to `.bureau.json`; a relative `BUREAU_ENV_FILE` counts from that JSON file's directory and a `~/` prefix in `repo.env_file` expands to your home directory; doctor reads it with the stages' own reader and never executes it; else doctor's environment), else `agents.implement.runner` when `agents.implement` is an object, else `agents.runner`. It appears with `agents.implement` off as well, because the shepherd runs every stage unless `--respect-config`. Set `repo.test_command` to the project's real test command. Doctor before v3.2 warned on every installation, Claude-only ones included.
 
 ### Code-review hit `BUREAU_MAX_REVIEW_CYCLES` — what now?
 

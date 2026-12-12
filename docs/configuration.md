@@ -865,7 +865,7 @@ A failed interpreter or scanner publishes nothing, including any partial scanner
 
 ### Risk tier
 
-The acceptance brief includes a mechanical `low`, `normal` or `high` tier and the counts/paths supporting it. The tier changes no routing, holds, verdicts or merges; a human merges every PR. It does not enable automatic merging or change `agents.merge_mode`. Omitting `agents.risk_tier` uses these defaults:
+The acceptance brief includes a mechanical `low`, `normal` or `high` tier and the counts/paths supporting it. The tier changes no routing, holds, verdicts or merge decision; `agents.merge_mode` decides who merges. The tier does not enable automatic merging or change `agents.merge_mode`. Omitting `agents.risk_tier` uses these defaults:
 
 ```json
 {

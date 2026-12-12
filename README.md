@@ -10,7 +10,7 @@ The diagram shows human-merge mode; Design and QA run when enabled. A `needs-hum
 
 ## Safety model
 
-- **A person merges:** set `agents.merge_mode: "manual"` and configure a Merge state to park approved work for a human. The default is `auto`, so select manual mode explicitly. See [merge authority](docs/adr/0002-explicit-merge-authority.md).
+- **You decide who merges:** by default (`agents.merge_mode: "auto"`) Bureau merges an approved PR after its checks: the review is bound to the exact commit, CI and the base branch are checked again just before the merge when their gates are enabled, and a `needs-human` hold stops it. Set `"manual"` and a Merge state to park approved work for a person instead. See [merge authority](docs/adr/0002-explicit-merge-authority.md).
 - **Secrets stay filtered:** branch-controlled code runs with Bureau service secrets and their environment carriers removed. This filters the environment; it does not hide files readable by the same account. See [environment filtering](docs/configuration.md#repo).
 - **Each background run owns a disposable worktree:** workers claim the ticket and checkout before running; held branches and unfinished work are preserved. App tasks use their current checkout. See [workspace isolation](docs/stage-protocol.md).
 
@@ -20,7 +20,7 @@ The diagram shows human-merge mode; Design and QA run when enabled. A `needs-hum
 |---|---|
 | Python 3.9+, Bash 3.2+, Git 2.26+, jq, curl | Installation and shared runtime. The shell filter needs Python on the system default PATH and `env` with `-0`; merge-only worker reuse needs Git 2.38+ |
 | `specify-cli` 1.2.2 (`uv tool install specify-cli==1.2.2`) | Spec Kit initialization and resync, pinned by the installer |
-| Linear account and `LINEAR_API_KEY` in ignored `.env` | Shared ticket reads and transitions |
+| Linear account and `LINEAR_API_KEY` in a secrets file outside the checkout: setup writes `~/.config/bureau/<repository directory name>.env` and records it in [`repo.env_file`](docs/configuration.md#repo); older installations may keep `.env` next to `.bureau.json` | Shared ticket reads and transitions |
 | GitHub CLI (`gh`), authenticated | PR creation and merge operations |
 | Claude CLI and/or Codex CLI, authenticated | Providers selected for background stages; no provider CLI is required for a current Codex app task |
 | tmux | Persistent pane launchers; app tasks and one-shot ticks do not need it |

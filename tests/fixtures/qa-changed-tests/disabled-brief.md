@@ -11,7 +11,7 @@ Awaiting human decision. This brief does not establish acceptance, merge or fres
 - Diff size: 3 files, 11 insertions, 1 deletions, 0 binary files (base..HEAD; renames counted as delete/add).
 - declared files: missing.
 - Risk tier: normal; 3 files, 12 changed lines, 0 binary files; docs/test paths=1/3, sensitive paths=0; low limits: files <= 5, changed lines <= 100; high threshold: 1000 changed lines.
-- Risk tier is advisory only: it changes no routing, holds, verdicts or merges. A human merges every PR.
+- Risk tier is advisory only: it changes no routing, holds, verdicts or merge decision; `agents.merge_mode` decides who merges.
 - CI status: unavailable (HEAD={head}).
 
 **Stage verdicts**
