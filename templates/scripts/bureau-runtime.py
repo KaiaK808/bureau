@@ -390,7 +390,7 @@ def linked_worktree(store, path):
 
 
 def recovery_pointer(repo, issue):
-    return ('Recovery report: python3 -I ' + shlex.quote(str(SCRIPTS / 'bureau-runtime.py'))
+    return ('Recovery report: python3 -I -B ' + shlex.quote(str(SCRIPTS / 'bureau-runtime.py'))
             + ' recovery-report --repo ' + shlex.quote(str(repo)) + ' --ticket ' + shlex.quote(issue or '<ticket>'))
 
 
