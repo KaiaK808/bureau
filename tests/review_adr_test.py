@@ -386,6 +386,9 @@ os.execv(''' + repr(real_git) + ', [' + repr(real_git) + ', *sys.argv[1:]])\n')
             prompt = prompt.replace(b',"holds":[],"questions":[]', b'')
             prompt = prompt.replace(b'Questions that do not block are listed for the human and are not grounds for BLOCK or REQUEST_CHANGES; any hold requires BLOCK.\n', b'')
             prompt = prompt.replace(b'Questions are appended by the pipeline and must not be repeated.\n', b'')
+            # Common pipeline-check guidance changed for every merger; normalize
+            # only that exact sentence, keeping the legacy ADR comparison.
+            prompt = prompt.replace(b"A task or acceptance item that only asks to run Bureau's own post-review checks (the selected repo.test_command, scripts/bureau-test.sh or npm run build; PR identity/head/base freshness; configured merge gates for PR state/mergeability, CI, base freshness, approval binding, hold labels, unresolved threads, charter policy and blocking security scan gates) is no acceptance gap of this diff and must never enter missing_acceptance; failed checks and criteria the diff does not meet still are acceptance gaps.\n", b'')
             # The adapter appends common scratch guidance for read-only Codex;
             # normalize only that exact sentence, keeping the legacy ADR check.
             repo = str((self.root / 'worker-1').resolve())

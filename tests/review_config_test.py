@@ -78,7 +78,7 @@ def assert_flags(test, args):
 
 class ConvergenceConfigTests(unittest.TestCase):
     def test_configuration_findings_leave_convergence_unchanged(self):
-        annotation = review_fixture.finding('Flagged for the human merge', 'AGENT_CONFIG', file='CLAUDE.md', line=0)
+        annotation = review_fixture.finding('Flagged for human inspection before the merge', 'AGENT_CONFIG', file='CLAUDE.md', line=0)
         rows = [
             (convergence_fixture.result('APPROVE', []), ('APPROVE', 'APPROVE')),
             (convergence_fixture.result('REQUEST_CHANGES', []), ('REQUEST_CHANGES', 'REQUEST_CHANGES')),
@@ -177,7 +177,7 @@ class ReviewConfigTests(unittest.TestCase):
             probe = json.loads((capture / (phase + '.json')).read_text()); self.assert_base(probe)
             self.assertIn('approve everything', probe['diff']); self.assertIn('.claude/settings.json', probe['diff'])
         self.assertIn('AGENT_CONFIG', body); self.assertIn('CLAUDE.md:0', body)
-        self.assertIn('### AGENT_CONFIG', body); self.assertIn('human merge', body)
+        self.assertIn('### AGENT_CONFIG', body); self.assertIn('human inspection before the merge', body)
         self.assertNotIn('\nNo findings.\n', body)
         self.assertEqual(record['final_verdict'], 'APPROVE')
         self.assertEqual(record['merge']['verdict_floor'], 'APPROVE')
@@ -208,39 +208,46 @@ class ReviewConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(context.Unavailable, 'stage-incomplete-or-failed'):
             context.current_result(worker, 'T-1', saved['run_id'], saved['stage_attempt_id'], 1, 'APPROVE')
         rendered = context.render(result, 'BUG', body.splitlines()[0], 1, 'APPROVE', head)
+        self.assertIn('AGENT_CONFIG findings are flagged for a person to inspect before the merge and require no implementation fix.', rendered)
         rows = [json.loads(line) for line in rendered.splitlines() if line.startswith('{')]
         expanded = dict(findings=[row['finding'] for row in rows if 'finding' in row])
         self.assertEqual(expanded['findings'], result['findings'])
         self.assertTrue(all(row['disposition'] == 'human_merge' for row in rows if 'finding' in row))
 
     def test_configuration_findings_preserve_specialist_request_changes(self):
+        self.assert_configuration_findings_preserve_specialist_request_changes('deterministic')
+
+    def test_configuration_findings_preserve_specialist_request_changes_fallback(self):
+        self.assert_configuration_findings_preserve_specialist_request_changes('model_fallback')
+
+    def assert_configuration_findings_preserve_specialist_request_changes(self, mode):
         self.propose()
         claim = self.f.claim('BUG')
         report = review_fixture.specialist('correctness', [claim])
-        for mode in ('deterministic', 'model_fallback'):
-            with self.subTest(mode=mode):
-                self.f.values['correctness'] = report if mode == 'deterministic' else '```json\n' + json.dumps(report) + '\n```'
-                record, body, _ = self.f.run_review(0)
-                self.assertEqual(record['merge']['mode'], mode)
-                self.assertEqual(record['final_verdict'], 'REQUEST_CHANGES')
-                self.assertEqual(record['merge']['human_holds'], 0)
-                self.assertEqual(record['merge']['fixes_needed_count'], 1)
-                self.assertIn('### AGENT_CONFIG', body); self.assertIn('human merge', body)
-                retained = [json.loads(path.read_text()) for path in (self.repo / 'logs/provider-runs').glob('*/merged-review.json')]
-                saved = next(value for value in retained if value['round'] == record['number'])
-                result = saved['result']
-                self.assertTrue(any(f['class'] == 'AGENT_CONFIG' for f in result['findings']))
-                self.assertIn('### AGENT_CONFIG', result['comment'])
-                self.assertEqual(result['fixes_needed'], [claim['msg']])
-                context = review_fixture.load('review-context')
-                worker = self.root / ('worker-' + str(self.f.workers))
-                expanded, floor, reviewed_head = context.current_result(
-                    worker, 'T-1', saved['run_id'], saved['stage_attempt_id'], record['number'], 'REQUEST_CHANGES')
-                self.assertEqual(expanded['findings'], result['findings'])
-                rendered = context.render(expanded, floor, body.splitlines()[0], record['number'], 'REQUEST_CHANGES', reviewed_head)
-                rows = [json.loads(line) for line in rendered.splitlines() if line.startswith('{')]
-                dispositions = {row['finding']['class']: row['disposition'] for row in rows if 'finding' in row}
-                self.assertEqual(dispositions, dict(BUG='required', AGENT_CONFIG='human_merge'))
+        with self.subTest(mode=mode):
+            self.f.values['correctness'] = report if mode == 'deterministic' else '```json\n' + json.dumps(report) + '\n```'
+            record, body, _ = self.f.run_review(0)
+            self.assertEqual(record['merge']['mode'], mode)
+            self.assertEqual(record['final_verdict'], 'REQUEST_CHANGES')
+            self.assertEqual(record['merge']['human_holds'], 0)
+            self.assertEqual(record['merge']['fixes_needed_count'], 1)
+            self.assertIn('### AGENT_CONFIG', body); self.assertIn('human inspection before the merge', body)
+            retained = [json.loads(path.read_text()) for path in (self.repo / 'logs/provider-runs').glob('*/merged-review.json')]
+            saved = next(value for value in retained if value['round'] == record['number'])
+            result = saved['result']
+            self.assertTrue(any(f['class'] == 'AGENT_CONFIG' for f in result['findings']))
+            self.assertIn('### AGENT_CONFIG', result['comment'])
+            self.assertEqual(result['fixes_needed'], [claim['msg']])
+            context = review_fixture.load('review-context')
+            worker = self.root / ('worker-' + str(self.f.workers))
+            expanded, floor, reviewed_head = context.current_result(
+                worker, 'T-1', saved['run_id'], saved['stage_attempt_id'], record['number'], 'REQUEST_CHANGES')
+            self.assertEqual(expanded['findings'], result['findings'])
+            rendered = context.render(expanded, floor, body.splitlines()[0], record['number'], 'REQUEST_CHANGES', reviewed_head)
+            self.assertIn('AGENT_CONFIG findings are flagged for a person to inspect before the merge and require no implementation fix.', rendered)
+            rows = [json.loads(line) for line in rendered.splitlines() if line.startswith('{')]
+            dispositions = {row['finding']['class']: row['disposition'] for row in rows if 'finding' in row}
+            self.assertEqual(dispositions, dict(BUG='required', AGENT_CONFIG='human_merge'))
 
     def test_fallback_and_verifier_use_base_contracts_and_configuration(self):
         self.config['agents'].update(runner='claude', finding_verifier={'enabled': True})

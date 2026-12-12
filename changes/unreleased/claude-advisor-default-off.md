@@ -1,3 +1,0 @@
-section: Changed
-
-- Unattended Claude stages disable the experimental advisor tool by default so interactive user settings cannot silently change stage cost and behavior. The trusted per-stage boolean `agents.<stage>.advisor_enabled` permits an explicit opt-in; invalid values fail with configuration error 22, and Codex stages are unchanged. **Upgrade:** resync the scripts scope and restart drivers; no configuration change is needed, the advisor stays off unless enabled. Validation: focused fake-provider tests and local documentation/static checks; live Claude behavior and the full suite require separate host validation.
