@@ -1069,7 +1069,9 @@ bureau_publication_prepare() {
 }
 
 bureau_agent_boundary_begin() {
-  bureau_boundary_command begin --stage "$1" --snapshot "$2"
+  local args=()
+  [ -z "${3:-}" ] || args+=(--agent-temp "$3")
+  bureau_boundary_command begin --stage "$1" --snapshot "$2" ${args[@]+"${args[@]}"}
 }
 
 bureau_agent_boundary_end() {
@@ -1172,7 +1174,7 @@ run_stage_for() {
   [ -n "$gate_context" ] && args+=(--gate-context "$gate_context")
   [ -z "${BUREAU_PROVIDER_CANCEL_FILE:-}" ] || args+=(--cancel-file "$BUREAU_PROVIDER_CANCEL_FILE")
   local boundary_rc=0
-  bureau_agent_boundary_begin "$stage" "$temp/snapshot" || boundary_rc=$?
+  bureau_agent_boundary_begin "$stage" "$temp/snapshot" "$temp" || boundary_rc=$?
   if [ "$boundary_rc" != 0 ]; then
     rm -rf "$temp"
     [ "$boundary_rc" != 25 ] || bureau_boundary_hold "$stage"
