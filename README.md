@@ -32,10 +32,10 @@ See [setup prerequisites](references/setup.md) and [provider configuration](docs
 
 ## Install
 
-Keep one source clone at the published release tag `v3.11.0`, dated 2026-12-02, and expose it to the assistants you use. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0) is published as latest on 2026-12-02. See [release status](docs/releases.md#current-release-status) for validation and limitations.
+Keep one source clone at the published release tag `v3.12.0`, dated 2026-12-11, and expose it to the assistants you use. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.0) is published as latest on 2026-12-11. See [release status](docs/releases.md#current-release-status) for validation and limitations.
 
 ```sh
-git clone --branch v3.11.0 --single-branch https://github.com/KaiaK808/bureau.git "$HOME/bureau-init"
+git clone --branch v3.12.0 --single-branch https://github.com/KaiaK808/bureau.git "$HOME/bureau-init"
 mkdir -p "$HOME/.agents/skills"
 ln -s "$HOME/bureau-init" "$HOME/.agents/skills/bureau-init"
 # Optional Claude Code entry point:
@@ -105,7 +105,7 @@ $bureau-init --resync-interfaces --resync-scripts --target both
 
 ## Documentation
 
-Read the [Bureau field manual](https://kaiaak808.github.io/bureau/) on GitHub Pages. Site pages link to each other locally; repository files and directories open on GitHub at the rendered ref, which defaults to `main`.
+Read the [Bureau field manual](https://kaiak808.github.io/bureau/) on GitHub Pages. Site pages link to each other locally; repository files and directories open on GitHub at the rendered ref, which defaults to `main`.
 
 | Reference | Contents |
 |---|---|

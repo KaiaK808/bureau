@@ -151,6 +151,76 @@ class DecisionTests(unittest.TestCase):
                 self.assertEqual(output.splitlines()[0], expected)
 
 
+class ConvergenceExplanationTests(unittest.TestCase):
+    def reason(self, value, floor='BUG'):
+        return shell('raw=$(cat); review_convergence "$raw" "$FLOOR" reason', json.dumps(value), FLOOR=floor)
+
+    def comment(self, value):
+        # Execute the production convergence/comment block without starting a stage.
+        source = REVIEW.read_text()
+        start = source.index('PROVIDER_VERDICT="$VERDICT"')
+        end = source.index('\n# Grounding is an additional deterministic hold', start)
+        output = shell('MERGED_RAW=$(cat)\nVERDICT=$(parse_claude_json "$MERGED_RAW" ".verdict")\n'
+                       'MERGED_REVIEW=""\nREUSED_APPROVAL=0\nBUREAU_REVIEW_MIN_SEVERITY=BUG\n'
+                       + source[start:end] + '\nprintf "%s\\n%s" "$VERDICT" "$MERGED_REVIEW"', json.dumps(value))
+        verdict, comment = output.split('\n', 1)
+        self.assertEqual(verdict, 'REQUEST_CHANGES')
+        return comment
+
+    def test_acceptance_only_change_names_gap_count(self):
+        value = result('APPROVE', findings=[], missing_acceptance=['Missing behavior', 'Missing error handling'])
+        self.assertIn('**Convergence**: 2 unresolved acceptance gaps changed provider APPROVE to REQUEST_CHANGES before security/build/cap rules.', self.comment(value))
+        self.assertEqual(self.reason(value), '2 unresolved acceptance gaps')
+
+    def test_bug_only_change_keeps_findings_wording(self):
+        value = result('APPROVE', findings=[finding('BUG')])
+        self.assertIn('**Convergence**: validated findings at floor BUG changed provider APPROVE to REQUEST_CHANGES before security/build/cap rules.', self.comment(value))
+        self.assertEqual(self.reason(value), 'validated findings at floor BUG')
+
+    def test_security_only_change_names_security_count(self):
+        value = result('APPROVE', findings=[], security_issues=2)
+        self.assertIn('**Convergence**: 2 security issues changed provider APPROVE to REQUEST_CHANGES before security/build/cap rules.', self.comment(value))
+        self.assertEqual(self.reason(value), '2 security issues')
+
+    def test_reason_follows_verdict_precedence(self):
+        blockers = dict(security_issues=2, missing_acceptance=['Missing behavior'])
+        rows = [
+            ([], 'BUG', 'invalid merger result'),
+            (result('UNKNOWN', findings=[finding('CRITICAL')], **blockers), 'BUG', 'invalid merger result'),
+            (result('BLOCK', findings=[], bugs='invalid'), 'BUG', 'provider BLOCK verdict'),
+            (result('APPROVE', findings=[finding('CRITICAL')], bugs='invalid'), 'BUG', 'invalid merger result'),
+            (result('APPROVE', findings=[finding('CRITICAL')], bugs=1, **blockers), 'BUG', 'CRITICAL findings'),
+            (result('APPROVE', findings=[], bugs=1, fixes_needed=['Unmatched fix'], **blockers), 'BUG', 'bug-count mismatch'),
+            (result('APPROVE', findings=[], fixes_needed=['Unmatched fix'], **blockers), 'BUG', 'required fixes without findings'),
+            (result('APPROVE', findings=[finding('BUG')], **blockers), 'BUG', '2 security issues and 1 unresolved acceptance gap'),
+            (result('APPROVE', findings=[], security_issues=1), 'BUG', '1 security issue'),
+            (result('APPROVE', findings=[finding('BUG')], fixes_needed=['Unmatched fix']), 'BUG', 'validated findings at floor BUG'),
+            (result('APPROVE', findings=[finding('MINOR')]), 'MINOR', 'validated findings at floor MINOR'),
+            (result(), 'invalid', 'invalid severity floor'),
+            (result('APPROVE', fixes_needed=['Unmatched fix']), 'BUG', 'unmatched required fixes'),
+            (result(findings=[]), 'BUG', 'provider REQUEST_CHANGES with no findings'),
+            (result(), 'BUG', 'validated findings at floor BUG'),
+            (result('APPROVE', findings=[{**finding('BUG'), 'class': 'AGENT_CONFIG'}]), 'BUG', 'validated findings at floor BUG'),
+        ]
+        for value, floor, expected in rows:
+            with self.subTest(value=value, floor=floor):
+                self.assertEqual(self.reason(value, floor), expected)
+        self.assertEqual(shell('raw=$(cat); review_convergence "$raw" BUG reason', 'unreadable'), 'invalid merger result')
+
+    def test_specialist_and_merger_prompts_exclude_pipeline_checks(self):
+        source = REVIEW.read_text()
+        sentence = "A task or acceptance item that only asks to run Bureau's own post-review checks (the selected repo.test_command, scripts/bureau-test.sh or npm run build; PR identity/head/base freshness; configured merge gates for PR state/mergeability, CI, base freshness, approval binding, hold labels, unresolved threads, charter policy and blocking security scan gates) is no acceptance gap of this diff and must never enter acceptance_gaps; failed checks and criteria the diff does not meet still are acceptance gaps."
+        shared = re.search(r'^REVIEW_HUMAN_FIELDS="(.*?)"$', source, re.M | re.S)[1]
+        self.assertIn(sentence, shared)
+        for role in ('CORRECTNESS', 'SECURITY', 'PERFORMANCE'):
+            prompt = source.split('You are a ' + role + ' specialist reviewing', 1)[1].split('> "$REVIEW_TMP/', 1)[0]
+            self.assertIn(sentence, prompt.replace('$REVIEW_HUMAN_FIELDS', shared))
+        late = source.split('LATE_REVIEW_PROMPT="', 1)[1].split('\nPreserve the specialist JSON contract', 1)[0]
+        self.assertIn(sentence, late.replace('$REVIEW_HUMAN_FIELDS', shared))
+        merger = source.split('Merge these three specialist reviews', 1)[1].split('2>"$REVIEW_TMP/merge.stderr"', 1)[0]
+        self.assertIn(sentence.replace('enter acceptance_gaps;', 'enter missing_acceptance;'), merger)
+
+
 class CountsTests(unittest.TestCase):
     def counts(self, bodies):
         return json.loads(shell('review_counts', json.dumps([dict(body=b) for b in bodies])))

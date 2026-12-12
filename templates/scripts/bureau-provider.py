@@ -106,7 +106,11 @@ def configuration(stage, config, env):
         outside = provider.get('gate_outside_sandbox', False)
         if type(outside) is not bool: raise ValueError('agents.providers.codex.gate_outside_sandbox must be a boolean')
         if outside: options['gate_outside_sandbox'] = True
-    if runner == 'claude': options['config_dir'] = claude_config_dir(provider, env)
+    if runner == 'claude':
+        advisor = item.get('advisor_enabled', False)
+        if type(advisor) is not bool: raise ValueError('agents.' + stage + '.advisor_enabled must be a boolean')
+        options['advisor_enabled'] = advisor
+        options['config_dir'] = claude_config_dir(provider, env)
     return options
 
 
@@ -132,6 +136,12 @@ def claude_env(options, env):
     if options.get('runner') != 'claude': return env
     result = {**(os.environ if env is None else env)}
     result['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
+    # Only the trusted stage configuration can enable the advisor. Apply this
+    # after filtering so a parent value cannot relax the unattended default.
+    if options.get('advisor_enabled') is True:
+        result.pop('CLAUDE_CODE_DISABLE_ADVISOR_TOOL', None)
+    else:
+        result['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'] = '1'
     if options.get('config_dir'):
         result['CLAUDE_CONFIG_DIR'] = options['config_dir']
     return result

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f79169d651dd346bd01795cea7a3a2381ff80ea0ce78c370e39ea964000bdac5">
+<meta name="bureau-source-sha256" content="b282841f914aa7bec11d82b60d376ff48c5032f96df59aa36cd7c1ce9004fbd3">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1798,6 +1798,16 @@ compatibility marker from a version 2 config or setting it to
 runner under v2 semantics</td>
 </tr>
 <tr>
+<td><code>agents.&lt;stage&gt;.advisor_enabled</code></td>
+<td><code>false</code></td>
+<td>Claude-only boolean. Enables the experimental advisor tool for this
+stage through the trusted configuration passed to the provider,
+alongside the stage model. Only JSON <code>true</code> or
+<code>false</code> is accepted; other values, including null, fail with
+22 before any Claude call. No environment, global or provider-default
+opt-in; Codex ignores this key</td>
+</tr>
+<tr>
 <td><code>agents.model_compatibility</code></td>
 <td>based on schema version</td>
 <td><code>v1</code> preserves legacy model meaning; migration retains it
@@ -1926,6 +1936,25 @@ write within the permitted workspace. The executor runs actual
 implementation/QA tests separately. Unknown runners, malformed results
 and denied permissions are errors, never automatic fallback to
 Claude.</p>
+<p>All unattended Claude stages default to
+<code>CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1</code> in their child
+environment. Claude Code's experimental advisor can inherit
+<code>advisorModel</code> from user settings, including when protected
+stages use <code>--setting-sources user</code>; defaulting it off keeps
+interactive preferences from silently changing unattended cost and
+behavior. Set <code>agents.&lt;stage&gt;.advisor_enabled: true</code> in
+the trusted configuration to permit that stage to use the advisor;
+Bureau removes the variable from that child's environment, including an
+inherited value of <code>1</code>. Absent or false always forces
+<code>1</code>, overriding any inherited value, after default or clean
+environment filtering and through Headroom. This permits Claude Code's
+configured advisor; it does not select an advisor model. The adapter
+reads the same explicitly passed, resolved configuration as the
+per-stage model, with no lookup in the stage checkout or PR head.
+Review/verifier phases share their stage's setting. Interactive Claude
+and Codex stages retain their own behavior. Resync the complete scripts
+scope and restart drivers; no configuration change is needed to keep the
+advisor off.</p>
 <p>All background Claude stages force
 <code>CLAUDE_CODE_DISABLE_AUTO_MEMORY=1</code> in the child environment,
 including review/verifier and optional helper calls, with Headroom or
@@ -4816,6 +4845,62 @@ failed publication. Spec, Spec Review, UX, Copy, implementation, QA,
 review conflict refresh, merge base refresh, rebase and upstream port
 all use this publisher, including implementation preservation and EXIT
 paths.</p>
+<p>At initial boundary preparation, Bureau captures
+<code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> and, when set,
+<code>SSH_ASKPASS_REQUIRE</code> from its trusted shell environment. It
+also captures <code>core.askPass</code> with Git's normal configuration
+discovery and includes disabled, selecting the last system/global value
+reported by
+<code>git config --no-includes --show-scope --get-all core.askPass</code>
+(with NUL-delimited output). Global settings take precedence over system
+settings; Git reads the XDG global file before
+<code>~/.gitconfig</code>, so the last setting in
+<code>~/.gitconfig</code> wins when both define it. Missing
+<code>HOME</code> or absent global files leave global askpass unset
+without preventing boundary preparation. This requires
+<code>--show-scope</code>, available since Git 2.26; repository,
+worktree and command scopes cannot select this fallback. Values from
+<code>include</code> and <code>includeIf</code> files are ignored,
+including <code>gitdir</code>, <code>gitdir/i</code>,
+<code>onbranch</code> and <code>hasconfig</code> conditions. Include
+directives produce a boundary diagnostic while direct system/global
+settings remain available. Helper filenames and PATH lookups resolve to
+absolute executable paths once; later environment or configuration
+changes cannot replace or add helpers. A helper in the stage checkout,
+primary repository worktree, Git administrative directories,
+<code>/tmp</code>, <code>/var/tmp</code>, Python's default temporary
+directory, inherited
+<code>TMPDIR</code>/<code>TEMP</code>/<code>TMP</code> roots or the
+per-pass scratch directory is refused with exit 24 before provider
+launch. Default temporary roots remain refused when those environment
+variables are unset. Symlinks through those directories, including case
+aliases on case-insensitive volumes, are refused too, and existing pins
+are checked against each pass's scratch directory. Keep helpers outside
+these agent-writable locations; missing or non-executable helpers also
+return 24 with the setting name and reason, including when a pinned
+helper disappears between stages. The <code>askpass_env</code> pin must
+be a mapping; recognized helper paths must be strings, and
+<code>SSH_ASKPASS_REQUIRE</code>, when present, must be
+<code>never</code>, <code>prefer</code> or <code>force</code>. Missing,
+null, false, non-mapping or wrongly typed records return and latch 24
+with a fresh-stage message during preparation, confirmation,
+publication, completion and status reads. An empty mapping and empty
+helper strings are valid when no helper is selected. An invalid initial
+<code>SSH_ASKPASS_REQUIRE</code> also returns and latches 24 before
+provider launch. Private transport configuration selects the captured
+<code>GIT_ASKPASS</code>, then <code>SSH_ASKPASS</code>, then trusted
+<code>core.askPass</code>, or an empty value when none is available, so
+repository-config askpass commands cannot supply credentials, including
+settings left by an earlier agent. Repository
+<code>credential.helper</code> (including <code>!command</code> forms)
+and <code>core.sshCommand</code> retain their existing behavior; this
+change does not restrict those settings. A helper is pinned by its
+resolved path, without a content hash or owner check; same-user
+replacement outside the refused roots remains outside this boundary.
+Configuration-injection environment variables such as
+<code>GIT_CONFIG_COUNT</code>, <code>GIT_CONFIG_KEY_*</code> and
+<code>GIT_CONFIG_VALUE_*</code> remain excluded from private
+transport.</p>
 <p>A denied command records a provider-owned
 <code>publication-boundary.json</code> event even when the agent ignores
 the command's failure. Denied publication or an unexplained ticket-ref
@@ -4883,9 +4968,10 @@ run only in the private store, and unavailable commits leave evidence
 null. Trusted commands clear inherited Git environment variables,
 including repository, worktree, common directory, object directory,
 alternates, index, namespace, shallow file, configuration injection and
-executable-path selectors. Only the shell's protocol restriction, SSH
-selection and terminal-prompt settings are retained. They use an empty
-graft file, an empty replacement-ref namespace,
+executable-path selectors. The shell's protocol restriction, SSH
+selection and terminal-prompt settings are retained, together with the
+askpass values captured at boundary preparation. They use an empty graft
+file, an empty replacement-ref namespace,
 <code>--no-replace-objects</code>,
 <code>GIT_NO_REPLACE_OBJECTS=1</code>, <code>GIT_NO_LAZY_FETCH=1</code>
 and <code>core.commitGraph=false</code>; global and system configuration
