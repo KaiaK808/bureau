@@ -85,6 +85,8 @@ SCRIPTS="$REPO_ROOT/templates/scripts"
 TMP=$(mktemp -d -t bureau-test.remote-hooks.XXXXXXXX)
 TMP=$(cd "$TMP" && pwd -P)
 export GIT_CEILING_DIRECTORIES="$TMP"
+python3 -B "$REPO_ROOT/tests/boundary_gh.py" --install "$TMP/bin"
+export PATH="$TMP/bin:$PATH"
 trap 'rm -rf "$TMP"' EXIT
 fail() { pr1_fail "$@"; }
 # run_case <label> <command> [arguments] — one stage shell gets at most 60 s.

@@ -1,4 +1,5 @@
 """Real local Git through the production merge hook; no remote service calls."""
+from boundary_gh import install as install_boundary_gh
 import errno
 import importlib.util
 import json
@@ -30,8 +31,10 @@ class ConflictTests(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.repo = self.root / 'owned checkout'; self.repo.mkdir()
         self.config = self.root / 'configuration.json'
+        boundary_bin = self.root / 'boundary-bin'
+        install_boundary_gh(boundary_bin)
         self.comments = self.root / 'linear-comments'
-        self.env = {**os.environ, 'BUREAU_CONFIG': str(self.config), 'BUREAU_ENV_FILE': str(self.root / 'no-env'),
+        self.env = {**os.environ, 'PATH': str(boundary_bin) + os.pathsep + os.environ['PATH'], 'BUREAU_CONFIG': str(self.config), 'BUREAU_ENV_FILE': str(self.root / 'no-env'),
                     'PYTHONDONTWRITEBYTECODE': '1', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
         for key in ('BUREAU_DRY_RUN', 'BUREAU_RUN_ID', 'BUREAU_STAGE_ATTEMPT_ID', 'BUREAU_ACTIVE_ENTRY', 'BUREAU_CALLER_STOP'):
             self.env.pop(key, None)

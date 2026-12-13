@@ -30,6 +30,7 @@ git -C "$SB" push -q origin main
 git -C "$SB" checkout -q -b ticket
 git -C "$SB" push -q origin ticket
 mkdir -p "$SB/bin" "$SB/evidence"
+python3 -B "$REPO_ROOT/tests/boundary_gh.py" --install "$SB/bin"
 cat > "$SB/bin/claude" <<EOF
 #!/bin/bash
 if [ "\$1" = auth ]; then echo '{"loggedIn": true}'; exit 0; fi

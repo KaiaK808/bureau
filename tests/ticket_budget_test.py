@@ -1,4 +1,5 @@
 """Ticket policy with real adapters, shell checkpoints and fake providers only."""
+from boundary_gh import install as install_boundary_gh
 import importlib.util
 import json
 import os
@@ -185,6 +186,7 @@ class AdapterFixture(unittest.TestCase):
         self.repo = self.root/'repo with spaces'; self.repo.mkdir()
         self.scripts = self.repo/'scripts'; shutil.copytree(ROOT/'templates/scripts',self.scripts)
         self.bin = self.root/'bin'; self.bin.mkdir()
+        install_boundary_gh(self.bin)
         for name in ('codex','claude'):
             path=self.bin/name; path.write_text(FAKE.replace('#!/usr/bin/env python3','#!'+sys.executable)); path.chmod(0o755)
         # Runtime admission now reads the complete comment connection before ownership.

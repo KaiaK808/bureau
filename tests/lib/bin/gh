@@ -72,7 +72,7 @@ if [ "${1:-}" = "pr" ]; then
       case " $* " in
         *' --json title,body '*) cat "${GH_STUB_TITLE_BODY:?title/body fixture required}" ;;
         *' --json number,state,headRefOid,headRefName,baseRefName,mergeCommit '*)
-          jq -n --argjson number "${GH_STUB_EXISTING_PR:-99}" --arg branch "${BUREAU_STUB_BRANCH:-test-branch}" \
+          jq -n --argjson number "$num" --arg branch "${BUREAU_STUB_BRANCH:-test-branch}" \
             --arg head "$(git rev-parse "origin/${BUREAU_STUB_BRANCH:-test-branch}")" \
             '{number:$number,state:"OPEN",headRefOid:$head,headRefName:$branch,baseRefName:"main",mergeCommit:null}' ;;
         *' --json comments '*) echo '{"comments":[]}' ;;

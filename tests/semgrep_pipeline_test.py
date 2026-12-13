@@ -50,9 +50,14 @@ class ReviewPipelineTests(unittest.TestCase):
     def setUp(self):
         self.f = review.PipelineTests(); self.f.setUp(); self.addCleanup(self.f.doCleanups)
         self.repo, self.root = self.f.repo, self.f.root
-        self.installation = fixture.fake_install(self.root, self.repo/'scripts')
-        fixture.inject_isolation(self.repo/'scripts', self.installation)
-        self.f.f.env['BUREAU_SEMGREP_VENV'] = str(self.installation['venv'])
+        disabled = self._testMethodName in (
+            'test_off_prompts_comment_verdict_and_reuse_identity_match_golden',
+            'test_explicitly_disabled_matches_golden')
+        self.installation = dict(calls=self.root/'scanner-calls.jsonl')
+        if not disabled:
+            self.installation = fixture.fake_install(self.root, self.repo/'scripts')
+            fixture.inject_isolation(self.repo/'scripts', self.installation)
+            self.f.f.env['BUREAU_SEMGREP_VENV'] = str(self.installation['venv'])
         self.f.config['review'] = dict(semgrep=dict(enabled=True))
         for role in ('correctness','security','performance'):
             self.f.values[role+'_late'] = review.specialist(role)
