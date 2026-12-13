@@ -85,12 +85,17 @@ sandbox_init() {
 EOF
   mkdir -p "$SANDBOX/logs" || return
 
+  # Installed fixture tooling is not provider-authored work. In real adopters
+  # these assets are installed/ignored before a stage begins (4e54ee0:1311).
+  printf '/scripts/\n/.specify/scripts/\n' >> "$SANDBOX/.git/info/exclude"
+
   # Scripts dir with EVERY real pipeline + STUB bureau-config.sh on top.
   # Copy all so tests can target any pipeline without per-test wiring; the
   # stub bureau-config.sh wins because it's copied last under the same name.
   SCRIPTS_DIR="$SANDBOX/scripts"
   mkdir -p "$SCRIPTS_DIR" || return
   copy_runtime_scripts || return
+  python3 -I -B "$TESTS_DIR/runtime_fixture.py" "$SCRIPTS_DIR" || return
   cp "$LIB_DIR/stub-bureau-config.sh" "$SCRIPTS_DIR/bureau-config.sh" || return
   # Exercise the pinned upstream feature helper offline; providers remain faked.
   python3 - "$REPO_ROOT/tests/fixtures/speckit-1.2.2.zip" "$SANDBOX/.specify" <<'PY' || return

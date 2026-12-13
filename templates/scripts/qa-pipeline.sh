@@ -391,6 +391,19 @@ fi
 # The executor publishes tracked edits and newly created tests, including when
 # Codex intentionally leaves all Git writes to us. A failed push must not route
 # the issue onward with tests that exist only in this disposable checkout.
+# A green provider-free run has no agent begin/end to initialize publication.
+# Prepare its trusted shell publication directly: no creative worker ran, so
+# do not add a provider PR-discovery call to the unchanged disabled path.
+if [ "$QA_PROVIDER_RAN" = false ]; then
+  QA_BOUNDARY_SNAPSHOT=$(mktemp) || exit 24
+  QA_BOUNDARY_RC=0
+  bureau_boundary_command begin --resolved-branch "$BRANCH" --stage preparation --snapshot "$QA_BOUNDARY_SNAPSHOT" || QA_BOUNDARY_RC=$?
+  rm -f "$QA_BOUNDARY_SNAPSHOT"
+  if [ "$QA_BOUNDARY_RC" != 0 ]; then
+    [ "$QA_BOUNDARY_RC" != 25 ] || bureau_boundary_hold qa
+    exit "$QA_BOUNDARY_RC"
+  fi
+fi
 commit_stage_changes qa "$ISSUE" "$QA_GATE_CONTEXT"
 if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
   echo "  [DRY_RUN] would: git push origin HEAD ($BRANCH)"

@@ -622,6 +622,9 @@ STATUS=COMPLETE; COMMITS_TOTAL=1; THIS_TIMEOUT=1; PROMPT=fixture
 trap _push_on_exit EXIT
 bureau_boundary_session_ending() { :; }
 bureau_boundary_session_cleanup() { :; }
+# Content validation is outside this isolated process/ownership harness.
+bureau_agent_boundary_begin() { :; }
+bureau_agent_boundary_end() { :; }
 push_branch_loud() { echo publication >> events; }
 bureau_outcome_signal() { echo "$1" >> causes; }
 bureau_ticket_checkpoint() { :; }

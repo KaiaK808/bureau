@@ -16,6 +16,7 @@ import zipfile
 from unittest.mock import patch
 
 import git_maintenance
+from publication_fixture import publish_existing
 from process_helpers import process_group_running, process_running, running_processes
 
 sys.dont_write_bytecode = True
@@ -275,6 +276,8 @@ class DispatcherFixture(unittest.TestCase):
         git_maintenance.disable(self.root/'origin.git')
         self.g('remote','add','origin',str(self.root/'origin.git')); self.g('push','-q','origin','main')
         shutil.copytree(SCRIPTS,self.repo/'scripts')
+        from runtime_fixture import confine_codex_tmp
+        confine_codex_tmp(self.repo/'scripts')
         for file in (self.repo/'scripts').glob('*.sh'): file.chmod(0o755)
         self.config = dict(linear=dict(teams=[dict(key='TST',id='T',name='Test',states={k:'id-'+k for k in NAMES if k!='qa'})],
                                       labels=dict(lane2=dict(id='L:lane-2',name='lane-2'))),
@@ -307,7 +310,10 @@ class DispatcherFixture(unittest.TestCase):
             (directory/'tasks.md').write_text('- [ ] T001 Update `'+path+'`\n')
             (directory/'spec.md').write_text('# Spec\n## Governance and security\nDecision: not required\nRationale: local files only.\n')
             (directory/'plan.md').write_text('# Plan\n'); self.commit('spec '+issue)
-            self.g('push','-q','origin',branch); self.g('checkout','-q','main')
+            self.g('push','-q','origin',branch)
+            if state in ('merge', 'build_review'):
+                publish_existing(self.repo, branch)
+            self.g('checkout','-q','main')
         comments=[] if state=='triage' else [dict(body='<!-- bureau-branch: '+branch+' -->',createdAt='2026-10-26T00:00:00Z')]
         row=dict(id=issue,identifier=issue,title='Ticket '+str(number),description='Local fixture',project=None,path=path,
                  branch='' if state=='triage' else branch,branchName='wrong-auto-branch',state=dict(id='id-'+state,name=NAMES[state],type='started'),

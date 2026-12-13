@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
+import time
 import subprocess
 import struct
 import sys
@@ -1222,6 +1224,9 @@ bureau_agent_boundary_begin implement "$2"
     def test_persisted_blocked_exact_integer_and_documented_outcomes(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
+            # 4e54ee0 persists pending validation at begin; finish the seed pass
+            # before saving an idle pin for the blocked-code compatibility checks.
+            self.assertEqual(f.end(), 0)
             original = json.loads(f.state.read_text())
             saved = f.snapshot.read_bytes()
             invalid = (3, 256, -256, True, False, None, 0.0, 18.0, 'fixture-private-state', [], {})
@@ -1681,7 +1686,7 @@ bureau_agent_boundary_begin implement "$2"
     def askpass_fixture(self, f):
         # A trusted fixture must live outside the universal temporary roots.
         # The simulated agent checkout remains in its separate temp directory.
-        trusted = tempfile.TemporaryDirectory(prefix='.askpass-fixture-', dir=ROOT)
+        trusted = tempfile.TemporaryDirectory(prefix='.askpass-fixture-', dir=os.environ.get('BUREAU_TEST_TRUSTED_TMPDIR', ROOT))
         self.addCleanup(trusted.cleanup)
         operator = Path(trusted.name) / 'operator helpers'; operator.mkdir()
         scratch = f.root / 'agent scratch'; scratch.mkdir()
@@ -2406,6 +2411,56 @@ bureau_without_secrets() {
                                                  'FIXTURE_HOLD':str(marker)})
                     self.assertEqual(result.returncode, expected, result.stderr)
                     self.assertEqual(marker.exists(), attempt == 1 or after == 25)
+
+
+    def test_group_signal_joins_and_validates_before_exit_preservation(self):
+        with tempfile.TemporaryDirectory(prefix='boundary-signal-') as scratch:
+            root = Path(scratch)
+            child_source = root / 'provider.py'
+            child_source.write_text('import os, signal, sys\nfrom pathlib import Path\n'
+                'root=Path(os.environ["FIXTURE_ROOT"])\n'
+                'def stop(*args):\n    (root/"joined").touch()\n    sys.exit(130)\n'
+                'signal.signal(signal.SIGTERM, stop)\n(root/"ready").touch()\nsignal.pause()\n')
+            implement = (SCRIPTS / 'implement-pipeline.sh').read_text()
+            install = implement[implement.index('# Capture alongside EXIT installation'):
+                                implement.index('\n# /goal-driven path.')]
+            script = self.function('bureau-config.sh', 'run_stage_for') + '\n' + \
+                     self.function('implement-pipeline.sh', '_push_on_exit') + r'''
+set -euo pipefail
+cd "$FIXTURE_ROOT"
+BUREAU_CONFIG=fixture BUREAU_RUNTIME=fixture/runtime.py
+IMPLEMENT_GATE_TMP=$(mktemp -d); EXIT_PUSH_ARMED=1
+bureau_ticket_checkpoint() { :; }
+bureau_agent_boundary_begin() { :; }
+bureau_agent_boundary_end() {
+  test -f joined || return 24
+  : > validated
+}
+bureau_without_secrets() { "$FIXTURE_PYTHON" "$FIXTURE_ROOT/provider.py"; }
+_stop_post_implement_runner() { :; }
+bureau_boundary_session_ending() { :; }
+bureau_boundary_session_cleanup() { :; }
+_implement_process_checkpoint() { :; }
+push_if_ahead() { test -f validated && : > published; }
+''' + install + '\nresult=$(run_stage_for implement fixture)\n'
+            proc = subprocess.Popen(['/bin/bash', '-c', script],
+                env={**os.environ, 'FIXTURE_ROOT':str(root), 'FIXTURE_PYTHON':sys.executable},
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            try:
+                deadline = time.monotonic() + 10
+                while not (root/'ready').exists() and proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue((root/'ready').exists(), 'provider never became ready')
+                os.killpg(proc.pid, signal.SIGTERM)
+                out, err = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 143, out + err)
+                self.assertTrue((root/'joined').exists(), 'provider was not joined')
+                self.assertTrue((root/'validated').exists(), 'signal skipped boundary completion')
+                self.assertTrue((root/'published').exists(), 'validated ordinary work was not preserved')
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.communicate(timeout=10)
 
     def test_merge_refresh_preserves_boundary_results_and_reports_fresh_preparation(self):
         refresh = self.function('merge-pipeline.sh', 'refresh_owned_merge_base')

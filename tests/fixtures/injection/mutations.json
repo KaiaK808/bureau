@@ -56,7 +56,7 @@
   "stage-sensitive-path": [
     {
       "file": "bureau-review-config.py",
-      "old": "or (len(parts) == 2 and parts[0] == 'scripts')",
+      "old": "or bool(parts and parts[0] == 'scripts')",
       "new": "or path == STAGE"
     }
   ],

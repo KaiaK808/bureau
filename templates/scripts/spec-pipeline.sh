@@ -72,8 +72,21 @@ _spec_recovery() {
   bureau_boundary_session_ending
   bureau_boundary_session_cleanup
   [ "$rc" = 0 ] && return 0
-  # Publication holds were already reported and must stay parked for a human.
-  [ "$rc" != 25 ] || return 25
+  # Publication holds stay parked. Other human stops (such as divergence
+  # before preparation) retain the existing Triage recovery contract.
+  if [ "$rc" = 25 ]; then
+    [ "${_BUREAU_PUBLICATION_HELD:-0}" != 1 ] || return 25
+    local publication_state publication_rc=0
+    publication_state=$(bureau_boundary_path) || return 25
+    if [ -e "$publication_state" ]; then
+      bureau_boundary_command status >/dev/null 2>&1 || publication_rc=$?
+      # An unreadable existing boundary cannot authorize recovery/routing.
+      [ "$publication_rc" = 0 ] || return 25
+    elif [ -n "${_BUREAU_BOUNDARY_STATE:-}" ]; then
+      # A previously prepared boundary disappeared; absence is not clearance.
+      return 25
+    fi
+  fi
   # A provider/subshell may already have latched withdrawal. A fresh checkpoint
   # also covers withdrawal during a failed local unit: never reverse that move.
   [ "$rc" != 130 ] || return 130

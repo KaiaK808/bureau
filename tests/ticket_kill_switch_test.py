@@ -258,11 +258,16 @@ class WithdrawalFixture(unittest.TestCase):
         self.git('commit','-qam','feature implementation'); self.git('push','-q','origin',self.branch)
         self.git('checkout','-q','main')
         shutil.copytree(ROOT/'templates/scripts',self.repo/'scripts')
+        from runtime_fixture import confine_codex_tmp
+        confine_codex_tmp(self.repo/'scripts')
         (self.repo/'.env').write_text('LINEAR_API_KEY=fixture-key\n')
         self.config=dict(version=2,linear=dict(teams=[dict(key='EXP',id='T',name='fixture',states=STATES)],
                          labels=dict(lane2=dict(id='L:lane-2',name='lane-2'))),
                          agents=dict(merge_publishers=['user:fixture'],runner='claude',implement=True,code_review=True,merge=True),repo=dict(base_branch='main',specs_dir='specs',test_command='true'))
         self.save_config()
+        # 4e54ee0 requires an exact-head receipt before automatic merge.
+        from publication_fixture import publish_existing
+        publish_existing(self.repo, self.branch)
         (self.root/'default-config').write_text(json.dumps(self.config))
         self.common=self.repo/'.git'; self.wt=self.repo/'.worktrees/worker'
         self.addCleanup(self.assert_no_providers)

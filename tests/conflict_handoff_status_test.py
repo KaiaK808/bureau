@@ -34,7 +34,11 @@ git() {
   case "$*" in
     'fetch origin --quiet') return 0 ;;
     'merge-base --is-ancestor origin/main HEAD') return 1 ;;
-    'rev-parse HEAD') printf '%s\n' head-read-failed >> "$TRACE"; return 1 ;;
+    'rev-parse HEAD')
+      # 4e54ee0 captures the reconciliation start before the transaction. Only
+      # the semantic repair's subsequent HEAD read is the failure under test.
+      if [ ! -e "$TRACE" ]; then command git rev-parse HEAD; return; fi
+      printf '%s\n' head-read-failed >> "$TRACE"; return 1 ;;
     *) command git "$@" ;;
   esac
 }

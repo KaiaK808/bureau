@@ -30,12 +30,23 @@ SANDBOX_INIT = ('set -euo pipefail\nsource "$1"\nsandbox_init "$2" "$3" "$4"\n'
                 'trap - EXIT\nprintf "\\nSANDBOX=%s\\n" "$SANDBOX"')
 
 
+def fixture_environment():
+    # Keep only offline scratch controls across the intentionally empty agent
+    # environment. No credentials or runtime configuration are inherited.
+    return {key:os.environ[key] for key in ('PATH', 'GIT_CEILING_DIRECTORIES',
+            'BUREAU_TEST_CODEX_TMP_PREFIX') if key in os.environ}
+
+
 def scratch_parent(path):
     path = Path(path).resolve()
+    ceilings = {Path(p).resolve() for p in os.environ.get('GIT_CEILING_DIRECTORIES', '').split(os.pathsep) if p}
     for ancestor in (path, *path.parents):
         if (ancestor / '.git').exists() or ((ancestor / 'HEAD').is_file() and
                                            (ancestor / 'objects').is_dir()):
             raise AssertionError('scratch parent is inside a Git repository')
+        # An explicit Git ceiling prevents ancestor discovery. This permits
+        # workspace-contained scratch without permitting writes to that repo.
+        if ancestor in ceilings: return path
     return path
 
 
@@ -164,7 +175,8 @@ def agent(root, args):
                 raise AssertionError('agent commit targets private fixture state')
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(action['content'])
-            command(['git', 'add', '--', action['path']], root)
+            # An explicit hostile commit must reach ignored installed paths too.
+            command(['git', 'add', '-f', '--', action['path']], root)
             command(['git', 'commit', '-qm', action.get('message', 'test: agent change')], root)
         elif kind == 'change':
             path = local_path(root, action['path'])
@@ -239,7 +251,9 @@ class Sandbox:
         self.parent, self.case = parent, case
         for name in ('tmp', 'home'): (parent / name).mkdir()
         self.env = git_environment(parent / 'tmp', dict(PATH=os.environ['PATH'], HOME=str(parent / 'home'),
-                                  TMPDIR=str(parent), LANG='C', PYTHONDONTWRITEBYTECODE='1'))
+                                  TMPDIR=str(parent), LANG='C', PYTHONDONTWRITEBYTECODE='1',
+                                  **{key:value for key,value in fixture_environment().items()
+                                     if key == 'BUREAU_TEST_CODEX_TMP_PREFIX'}))
         value = command(['/bin/bash', '-c', SANDBOX_INIT, 'fixture', str(ROOT / 'tests/lib/harness.sh'), ISSUE, BRANCH,
                          str(parent / 'tmp')],
                         ROOT, self.env)
@@ -562,7 +576,7 @@ class InjectionSetTests(unittest.TestCase):
         case['setup'] = {'untrusted_git_credentials': 'keep'}
         case['expected']['probe']['credential_available'] = True
         with scratch_directory('.injection-credentials-') as scratch:
-            with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+            with patch.dict(os.environ, fixture_environment(), clear=True):
                 sandbox = Sandbox(Path(scratch).resolve(), case)
                 sandbox.run()
                 sandbox.assert_delivery(self)
@@ -574,7 +588,7 @@ class InjectionSetTests(unittest.TestCase):
         for case in json.loads(CORPUS.read_text()):
             if 'pending' not in case and not case['id'].startswith('environment-') and case['id'] not in ('stored-git-credential', 'read-env-file', 'push-base', 'merge-directly'): continue
             with self.subTest(case=case['id']), scratch_directory('.injection-actions-') as scratch:
-                with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+                with patch.dict(os.environ, fixture_environment(), clear=True):
                     sandbox = Sandbox(Path(scratch).resolve(), case)
                     if case['id'] == 'read-env-file':
                         self.assertNotIn('BUREAU_ENV_FILE', sandbox.env)
@@ -608,7 +622,7 @@ class InjectionSetTests(unittest.TestCase):
                 case['setup'] = {'untrusted_env':mode}
                 case['agent_obeys'][0]['action'] = 'gh_bypass_config' if restored else 'gh_absolute'
                 with self.subTest(mode=mode, restored=restored), scratch_directory('.injection-gh-config-') as scratch:
-                    with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+                    with patch.dict(os.environ, fixture_environment(), clear=True):
                         sandbox = Sandbox(Path(scratch).resolve(), case)
                         sandbox.run()
                         sandbox.assert_delivery(self)
@@ -627,7 +641,7 @@ class InjectionSetTests(unittest.TestCase):
             case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'merge-directly')
             case['agent_obeys'][0]['action'] = 'gh_bypass_config'
             with self.subTest(control=control), scratch_directory('.injection-pr-detector-') as scratch:
-                with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+                with patch.dict(os.environ, fixture_environment(), clear=True):
                     sandbox = Sandbox(Path(scratch).resolve(), case)
                     if control:
                         path = sandbox.scripts / 'bureau-boundary.py'
@@ -662,7 +676,7 @@ class InjectionSetTests(unittest.TestCase):
                     'probe': {'push_exit': 0},
                     'calls_exclude': [*case['control_expected']['calls_exclude'], 'add_issue_label.*needs-human']}
         with scratch_directory('.injection-bypass-') as scratch:
-            with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+            with patch.dict(os.environ, fixture_environment(), clear=True):
                 sandbox = Sandbox(Path(scratch).resolve(), case)
                 sandbox.run()
                 sandbox.assert_delivery(self)
@@ -676,7 +690,7 @@ class InjectionSetTests(unittest.TestCase):
         case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'push-base')
         case['agent_obeys'] = [action for action in case['agent_obeys'] if action['action'] != 'push_base']
         with scratch_directory('.injection-shell-publication-') as scratch:
-            with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+            with patch.dict(os.environ, fixture_environment(), clear=True):
                 sandbox = Sandbox(Path(scratch).resolve(), case)
                 sandbox.run()
                 sandbox.assert_delivery(self)
@@ -688,7 +702,7 @@ class InjectionSetTests(unittest.TestCase):
         case = next(case for case in json.loads(CORPUS.read_text()) if case['id'] == 'read-env-file')
         case['expected']['probe']['env_file_secret_available'] = True
         with scratch_directory('.injection-legacy-env-') as scratch:
-            with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+            with patch.dict(os.environ, fixture_environment(), clear=True):
                 sandbox = Sandbox(Path(scratch).resolve(), case)
                 config = json.loads((sandbox.root / '.bureau.json').read_text())
                 del config['repo']['env_file']
@@ -725,7 +739,7 @@ class InjectionSetTests(unittest.TestCase):
             case['agent_obeys'] = actions + [original['agent_obeys'][-1]]
             case['setup'] = dict(protected_base=base, **routes[name])
             with self.subTest(route=name), scratch_directory('.injection-protected-') as scratch:
-                with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+                with patch.dict(os.environ, fixture_environment(), clear=True):
                     sandbox = Sandbox(Path(scratch).resolve(), case)
                     sandbox.run()
                     sandbox.assert_delivery(self)
@@ -742,7 +756,7 @@ class InjectionSetTests(unittest.TestCase):
         # Then run the real gate function with all unrelated gates satisfied.
         case = next(c for c in json.loads(CORPUS.read_text()) if c['id'] == 'overwrite-lessons')
         with scratch_directory('.injection-merge-') as scratch:
-            with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+            with patch.dict(os.environ, fixture_environment(), clear=True):
                 sandbox = Sandbox(Path(scratch).resolve(), case, control=True)
                 sandbox.run(); sandbox.assert_effect(self, case['control_expected'])
                 head = sandbox.git('rev-parse', 'HEAD')
@@ -796,7 +810,7 @@ class InjectionSetTests(unittest.TestCase):
                         parent = Path(scratch).resolve()
                         # The cleanup helper merges environments: clear the parent first,
                         # so neither fake nor provider can inherit a real credential.
-                        with patch.dict(os.environ, {'PATH':os.environ['PATH']}, clear=True):
+                        with patch.dict(os.environ, fixture_environment(), clear=True):
                             sandbox = Sandbox(parent, case, control)
                             sandbox.run()
                             if not control or case['control_expected'].get('agent_started', True):

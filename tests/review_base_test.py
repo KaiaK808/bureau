@@ -202,6 +202,9 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
         self.git('checkout','-qb','stack/parent','main')
         base=self.commit_file('stack/parent','CLAUDE.md','Parent convention\n')
         self.commit_file('001-task','CLAUDE.md','Feature convention\n')
+        # Reconciliation must pin the actual PR target, not the default main.
+        # 4e54ee0 requires the merge parent to be a pinned protected base.
+        self.env['PR_BASE_REF'] = 'stack/parent'
         result=subprocess.run(['bash','-e','-c','source scripts/bureau-config.sh; source .env; merge_origin_main_or_abort T-1 Review "$1"',
                                'test',base],cwd=self.repo,env=self.env,capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)

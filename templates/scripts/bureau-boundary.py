@@ -670,7 +670,7 @@ class Boundary:
         store = self.state.with_suffix('.history')
         require(not store.is_symlink(), 24)
         store = store.parent.resolve() / store.name
-        manager = nullcontext(str(store)) if history else tempfile.TemporaryDirectory(prefix='bureau-transport-', dir='/tmp')
+        manager = nullcontext(str(store)) if history else tempfile.TemporaryDirectory(prefix='bureau-transport-', dir=os.environ.get('TMPDIR', '/tmp'))
         with manager as scratch:
             if history:
                 common = (self.repo / os.fsdecode(self.local_read('rev-parse', '--git-common-dir')).strip()).resolve()
@@ -1037,7 +1037,7 @@ class Boundary:
     def merge_attributes(self, context, pin, names):
         # Resolve only the pinned base tree in a fresh private index. Never read
         # ticket, checkout, user, system or private-store override attributes.
-        with tempfile.TemporaryDirectory(prefix='bureau-attributes-', dir='/tmp') as scratch:
+        with tempfile.TemporaryDirectory(prefix='bureau-attributes-', dir=os.environ.get('TMPDIR', '/tmp')) as scratch:
             command, env = context
             trusted = (command + ['-c', 'core.attributesFile=' + os.devnull],
                        {**env, 'GIT_INDEX_FILE':str(Path(scratch) / 'index'), 'GIT_ATTR_NOSYSTEM':'1'})
@@ -1121,7 +1121,7 @@ class Boundary:
                     and left[0] in ('100644', '100755')):
                 data = [blob(entry) for entry in (left, base, right)]
                 if all(b'\0' not in raw for raw in data):
-                    with tempfile.TemporaryDirectory(prefix='bureau-three-way-', dir='/tmp') as scratch:
+                    with tempfile.TemporaryDirectory(prefix='bureau-three-way-', dir=os.environ.get('TMPDIR', '/tmp')) as scratch:
                         files = [Path(scratch) / str(i) for i in range(3)]
                         for path, raw in zip(files, data): path.write_bytes(raw)
                         flags = ['--union'] if driver == 'builtin-union' else []

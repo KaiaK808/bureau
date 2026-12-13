@@ -174,7 +174,7 @@ get_issue_comments() {
 }
 
 free_branch_from_other_worktrees() { _record "free_branch_from_other_worktrees" "$1" "$2"; return 0; }
-merge_origin_main_or_abort() { _record "merge_origin_main_or_abort" "$1" "$2"; bureau_publication_prepare; }
+merge_origin_main_or_abort() { _record "merge_origin_main_or_abort" "$1" "$2"; return 0; }
 
 add_issue_label() {
   _record "add_issue_label" "$1" "$2"
@@ -259,9 +259,15 @@ run_stage_for() {
     esac
   done
   snapshot=$(mktemp) || return 24
-  bureau_agent_boundary_begin "$stage" "$snapshot" || { rc=$?; rm -f "$snapshot"; return "$rc"; }
+  PATH="${BUREAU_STUB_PR_LOOKUP_PATH:-$PATH}" bureau_agent_boundary_begin "$stage" "$snapshot" || { rc=$?; rm -f "$snapshot"; return "$rc"; }
+  local provider_signal=0 provider_traps
+  provider_traps=$(trap -p HUP INT TERM)
+  trap 'provider_signal=1' HUP INT TERM
   "$FAKE_CLAUDE_BIN" "${args[@]}" || rc=$?
   bureau_agent_boundary_end "$snapshot" "$snapshot.attempts" || boundary_rc=$?
+  trap - HUP INT TERM
+  eval "$provider_traps"
+  [ "$provider_signal" = 0 ] || rc=130
   rm -f "$snapshot" "$snapshot.attempts"
   [ "$boundary_rc" = 0 ] || return "$boundary_rc"
   return "$rc"

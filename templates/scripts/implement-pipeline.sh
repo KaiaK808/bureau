@@ -48,6 +48,9 @@ _implement_process_checkpoint() {
   fi
   EXIT_PUSH_ARMED=0
   bureau_outcome_signal human_hold || true
+  # The shared helper normalizes uncertain work to a hold. Keep a determined
+  # shell TERM status while retaining that same hold and refusal to publish.
+  [ "$code:$rc" != 143:25 ] || rc=143
   exit "$rc"
 }
 
@@ -262,6 +265,7 @@ POST_IMPLEMENT_CANCEL_FILE=""
 POST_IMPLEMENT_LAUNCH_MARKER=""
 POST_IMPLEMENT_HOLD_FILE=""
 POST_IMPLEMENT_SIGNAL_TRAPS=""
+POST_IMPLEMENT_BOUNDARY_SNAPSHOT=""
 _close_post_implement_hold() {
   [ -n "$POST_IMPLEMENT_HOLD_FILE" ] || return 0
   # Called only after wait (or when no job was launched). An adopted hold
@@ -519,19 +523,22 @@ command: ${cmd}"
   limit=$(bureau_number BUREAU_POST_IMPLEMENT_TIMEOUT "${BUREAU_POST_IMPLEMENT_TIMEOUT-900}" 900 1 604800)
   [ "$limit" -le "$TOTAL_TIMEOUT" ] || limit="$TOTAL_TIMEOUT"
   before=$(git rev-parse HEAD)
-  before_status=$(git status --porcelain --untracked-files=all | LC_ALL=C sort)
-  dirty_snapshot=$(mktemp "${TMPDIR:-/tmp}/bureau-post-implement-dirty.XXXXXX")
-  _post_implement_dirty_snapshot "$dirty_snapshot"
   log=$(mktemp "${TMPDIR:-/tmp}/bureau-post-implement.XXXXXX")
   status_file="$log.why"
   common=$(git rev-parse --git-common-dir)
   boundary_snapshot=$(mktemp) || return 24
+  POST_IMPLEMENT_BOUNDARY_SNAPSHOT="$boundary_snapshot"
   bureau_agent_boundary_begin post_implement "$boundary_snapshot" || boundary_rc=$?
   if [ "$boundary_rc" != 0 ]; then
-    rm -f "$boundary_snapshot" "$dirty_snapshot" "$log"
+    POST_IMPLEMENT_BOUNDARY_SNAPSHOT=""
+    rm -f "$boundary_snapshot" "$log"
     [ "$boundary_rc" != 25 ] || bureau_boundary_hold implement
     exit "$boundary_rc"
   fi
+  # Observe the command, excluding boundary transport bookkeeping.
+  before_status=$(git status --porcelain --untracked-files=all | LC_ALL=C sort)
+  dirty_snapshot=$(mktemp "${TMPDIR:-/tmp}/bureau-post-implement-dirty.XXXXXX")
+  _post_implement_dirty_snapshot "$dirty_snapshot"
   echo "  Running repo.post_implement_command (limit ${limit}s): $cmd"
   # The durable record precedes the fork, environment setup and Python startup.
   # Unlock the creator's handle; the runner adopts this same record, never a
@@ -553,6 +560,7 @@ command: ${cmd}"
     # Nothing was launched. Complete the same validation before allowing
     # preservation of the already validated pre-hook work.
     bureau_agent_boundary_end "$boundary_snapshot" "$boundary_snapshot.attempts" || boundary_rc=$?
+    POST_IMPLEMENT_BOUNDARY_SNAPSHOT=""
     rm -f "$boundary_snapshot" "$boundary_snapshot.attempts"
     if [ "$boundary_rc" != 0 ]; then
       [ "$boundary_rc" != 25 ] || bureau_boundary_hold implement
@@ -582,12 +590,6 @@ command: ${cmd}"
   rm -f "$POST_IMPLEMENT_CANCEL_FILE"
   POST_IMPLEMENT_CANCEL_FILE=""
   _implement_process_checkpoint "$rc"
-  bureau_agent_boundary_end "$boundary_snapshot" "$boundary_snapshot.attempts" || boundary_rc=$?
-  rm -f "$boundary_snapshot" "$boundary_snapshot.attempts"
-  if [ "$boundary_rc" != 0 ]; then
-    [ "$boundary_rc" != 25 ] || bureau_boundary_hold implement
-    exit "$boundary_rc"
-  fi
   why=$(cat "$status_file" 2>/dev/null || true)
   rm -f "$status_file"
   tail -20 "$log" | sed 's/^/    /'
@@ -610,6 +612,13 @@ command: ${cmd}"
   new_dirty=$(LC_ALL=C comm -13 <(printf '%s\n' "$before_status") <(printf '%s\n' "$after_status") | sed '/^$/d')
   changed_dirty=$(_post_implement_changed_dirty "$dirty_snapshot")
   rm -f "$dirty_snapshot"
+  bureau_agent_boundary_end "$boundary_snapshot" "$boundary_snapshot.attempts" || boundary_rc=$?
+  POST_IMPLEMENT_BOUNDARY_SNAPSHOT=""
+  rm -f "$boundary_snapshot" "$boundary_snapshot.attempts"
+  if [ "$boundary_rc" != 0 ]; then
+    [ "$boundary_rc" != 25 ] || bureau_boundary_hold implement
+    exit "$boundary_rc"
+  fi
   if [ -n "$new_dirty" ] || [ -n "$changed_dirty" ]; then
     reason="${reason:+$reason; }left changes it did not commit"
   fi
@@ -1035,6 +1044,21 @@ IMPLEMENT_GATE_CONTEXT="$IMPLEMENT_GATE_TMP/context.json"
 _push_on_exit() {
   local rc=$?
   _stop_post_implement_runner "$rc"
+  # Only the confirmed wrapper join permits completion of an interrupted hook
+  # snapshot. An uncertain join exits above and retains its durable hold.
+  if [ -n "${POST_IMPLEMENT_BOUNDARY_SNAPSHOT:-}" ]; then
+    # A wrapper join with an uncertain descendant hold is not a writer join.
+    _implement_process_checkpoint "$rc"
+    local boundary_rc=0
+    bureau_agent_boundary_end "$POST_IMPLEMENT_BOUNDARY_SNAPSHOT" "$POST_IMPLEMENT_BOUNDARY_SNAPSHOT.attempts" || boundary_rc=$?
+    rm -f "$POST_IMPLEMENT_BOUNDARY_SNAPSHOT" "$POST_IMPLEMENT_BOUNDARY_SNAPSHOT.attempts"
+    POST_IMPLEMENT_BOUNDARY_SNAPSHOT=""
+    if [ "$boundary_rc" != 0 ]; then
+      EXIT_PUSH_ARMED=0
+      [ "$boundary_rc" != 25 ] || bureau_boundary_hold implement
+      case "$rc" in 124|130|143) ;; *) rc="$boundary_rc" ;; esac
+    fi
+  fi
   bureau_boundary_session_ending
   rm -rf "$IMPLEMENT_GATE_TMP"
   if [ "$EXIT_PUSH_ARMED" = 1 ]; then
@@ -1051,6 +1075,10 @@ _push_on_exit() {
   return "$rc"
 }
 # Capture alongside EXIT installation, never in the interruptible cleanup path.
+# Bash defers these handlers while a foreground provider joins and validates.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 POST_IMPLEMENT_SIGNAL_TRAPS=$(trap -p HUP INT TERM)
 trap _push_on_exit EXIT
 

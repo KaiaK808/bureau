@@ -1025,7 +1025,22 @@ _BUREAU_BOUNDARY_OWNER_PID="${_BUREAU_BOUNDARY_PARENT_OWNER_PID:-$$}"
 bureau_boundary_session_cleanup() {
   # Resolver/helper shells share their parent's session and must not end it.
   [ "$_BUREAU_BOUNDARY_OWNER_PID" = "$$" ] || return 0
-  local common code state cleanup_state
+  local common code state cleanup_state git_dir
+  # Disabled/no-op stages have no session to finish. Inspect the repository
+  # metadata first, without adding Git calls to their frozen call protocol.
+  git_dir="$PWD/.git"
+  if [ -f "$git_dir" ]; then
+    IFS= read -r git_dir < "$git_dir" || return 0
+    case "$git_dir" in 'gitdir: '*) git_dir="${git_dir#gitdir: }" ;; *) return 0 ;; esac
+    case "$git_dir" in /*) ;; *) git_dir="$PWD/$git_dir" ;; esac
+  fi
+  common="$git_dir"
+  if [ -f "$git_dir/commondir" ]; then
+    IFS= read -r common < "$git_dir/commondir" || return 0
+    case "$common" in /*) ;; *) common="$git_dir/$common" ;; esac
+  fi
+  [ -d "$common/bureau/agent-boundaries" ] || return 0
+  # Once state exists, resolve and verify the actual common directory as before.
   common=$(git rev-parse --git-common-dir 2>/dev/null) || return 0
   case "$common" in /*) ;; *) common="$PWD/$common" ;; esac
   cleanup_state="$common/bureau/agent-boundaries/finish-$_BUREAU_BOUNDARY_OWNER_PID.json"
@@ -1079,15 +1094,35 @@ bureau_boundary_command() {
   checksum="$state.checksums"
   # Freeze the two enforcement modules before any agent starts. Editing the
   # installed runtime cannot replace the validator used by this session.
-  if [ ! -d "$code" ]; then
-    [ ! -e "$state" ] || return 24
+  if [ ! -s "$checksum" ]; then
     mkdir -p "$(dirname "$code")" || return 24
-    if mkdir "$code" 2>/dev/null; then
-      cp "$(dirname "$BUREAU_RUNTIME")/bureau-boundary.py" "$code/bureau-boundary.py" || return 24
-      cp "$(dirname "$BUREAU_RUNTIME")/bureau-review-config.py" "$code/bureau-review-config.py" || return 24
-      ( cd "$code" && shasum -a 256 bureau-boundary.py bureau-review-config.py > "$checksum.tmp" \
-        && mv "$checksum.tmp" "$checksum" ) || return 24
-    fi
+    # Parallel specialists can be the first users of this session. Serialize
+    # the complete freeze, not merely mkdir: a visible partial directory is
+    # neither a usable validator nor permission to copy candidate code again.
+    python3 -I -B - "$state" "$code" "$checksum" "$(dirname "$BUREAU_RUNTIME")" <<'PY_FREEZE' || return 24
+import fcntl, hashlib, os
+from pathlib import Path
+import shutil, sys
+state, code, checksum, source = map(Path, sys.argv[1:])
+try:
+    with Path(str(state) + '.freeze.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if code.exists():
+            if not code.is_dir() or not checksum.is_file() or not checksum.stat().st_size:
+                raise ValueError('incomplete validator')
+        else:
+            if state.exists(): raise ValueError('missing frozen validator')
+            code.mkdir(mode=0o700)
+            names = ('bureau-boundary.py', 'bureau-review-config.py')
+            for name in names: shutil.copyfile(source / name, code / name)
+            temporary = Path(str(checksum) + '.tmp')
+            temporary.write_text(''.join(hashlib.sha256((code / name).read_bytes()).hexdigest()
+                                         + '  ' + name + '\n' for name in names))
+            os.replace(temporary, checksum)
+except Exception:
+    print('Publication validator freeze unavailable', file=sys.stderr)
+    sys.exit(24)
+PY_FREEZE
   fi
   ( cd "$code" && shasum -a 256 -c "$checksum" >/dev/null 2>&1 ) || return 24
   if [ "$action" = finish ]; then
@@ -1136,7 +1171,10 @@ bureau_publication_prepare() {
   snapshot=$(mktemp) || return 24
   bureau_agent_boundary_begin preparation "$snapshot" || rc=$?
   rm -f "$snapshot"
-  [ "$rc" != 25 ] || bureau_boundary_hold "${BUREAU_STAGE:-preparation}"
+  if [ "$rc" = 25 ]; then
+    _BUREAU_PUBLICATION_HELD=1
+    bureau_boundary_hold "${BUREAU_STAGE:-preparation}"
+  fi
   return "$rc"
 }
 
@@ -1285,12 +1323,21 @@ run_stage_for() {
     return "$boundary_rc"
   fi
   args+=(--boundary-attempts "$temp/attempts")
+  # Defer group signals until the foreground provider has joined and the
+  # after-stage validation has finished. A killed shell must not strand the
+  # pending token or publish before its writer has stopped.
+  local provider_signal=0 provider_traps
+  provider_traps=$(trap -p HUP INT TERM)
+  trap 'provider_signal=1' HUP INT TERM
   # The provider needs none of the Bureau secrets: it starts without them, so
   # the agent's parent process does not hold them either (bureau-env.sh).
   if bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" "${args[@]}"; then rc=0; else rc=$?; fi
   # Provider has drained its children. Bureau credentials, never local
   # origin/* refs, determine the after-stage remote state even on failure.
   bureau_agent_boundary_end "$temp/snapshot" "$temp/attempts" || boundary_rc=$?
+  trap - HUP INT TERM
+  eval "$provider_traps"
+  [ "$provider_signal" = 0 ] || rc=130
   if [ "$rc" = 24 ]; then bureau_boundary_command invalidate --code 24 >/dev/null 2>&1 || true; fi
   [ "$boundary_rc" != 20 ] || bureau_boundary_refresh
   local boundary_held=0 protected_held=0
@@ -3320,11 +3367,13 @@ merge_origin_main_or_abort() {
     git fetch origin --quiet || return 18
   fi
   bureau_ticket_checkpoint "$issue"
-  bureau_publication_prepare || return $?
   if git merge-base --is-ancestor "$base_ref" HEAD 2>/dev/null; then
     echo "  Branch is up to date with $base_ref."
     return 0
   fi
+  # Admission belongs to a reconciliation that will actually write. A no-op
+  # refresh neither starts an agent nor grants publication permission.
+  bureau_publication_prepare || return $?
   echo "  Branch is behind $base_ref — merging $base_ref..."
   # bureau-conflicts.py owns merge, legacy rules, configured repair and rollback.
   # Configured repair restores dependencies from the merged manifests before
