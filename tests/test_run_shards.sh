@@ -13,6 +13,27 @@ import sys
 import tempfile
 
 root = Path(sys.argv[1])
+
+
+def check_weight_rows(directory):
+    files = {p.name for p in directory.glob('test_*.sh') if p.is_file()}
+    rows = set()
+    for line in (directory / 'shard-weights.tsv').read_text().splitlines():
+        if not line.strip() or line.startswith('#'):
+            continue
+        name, ubuntu, macos = line.split()
+        rows.add(name)
+    errors = [f'{name}: missing shard-weight row; run '
+              'python3 -B tests/update_shard_weights.py path/to/test-timings.tsv'
+              for name in sorted(files - rows)]
+    errors.extend(f'{name}: shard-weight row names a missing file'
+                  for name in sorted(rows) if not (directory / name).is_file())
+    if errors:
+        raise AssertionError('\n'.join(errors))
+
+
+check_weight_rows(root / 'tests')
+print('PASS shard-weight rows: every entrypoint has a row and every row names a file')
 expected = sorted(p.name for p in (root / 'tests').glob('test_*.sh') if p.is_file())
 future_test = 'test_unmeasured_future.sh'
 assert future_test not in expected
@@ -20,6 +41,46 @@ expected = sorted([*expected, future_test])
 
 with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
     fixture = Path(directory)
+    coverage = fixture / 'weight coverage'
+    coverage.mkdir()
+    for path in (root / 'tests').iterdir():
+        if path.is_file():
+            (coverage / path.name).touch()
+    # Discovery ignores directories, and filename comments never become rows.
+    (coverage / 'test_directory.sh').mkdir()
+    weights_path = coverage / 'shard-weights.tsv'
+    weights_source = (root / 'tests/shard-weights.tsv').read_text()
+    weights_source += '\n# test_comment_only.sh\t1\t1\n\n'
+    weights_path.write_text(weights_source)
+    check_weight_rows(coverage)
+    print('PASS shard-weight fixture: blank/comment lines and test directories are ignored')
+
+    def expect_weight_failure(message):
+        try:
+            check_weight_rows(coverage)
+        except AssertionError as error:
+            assert str(error) == message, f'unexpected weight diagnostic: {error}'
+        else:
+            raise AssertionError(f'negative control passed: {message}')
+
+    removed = 'test_run_shards.sh'
+    weights_path.write_text('\n'.join(
+        line for line in weights_source.splitlines() if not line.startswith(removed + '\t'))
+        + f'\n# {removed}\t1\t1\n')
+    expect_weight_failure(f'{removed}: missing shard-weight row; run '
+                          'python3 -B tests/update_shard_weights.py path/to/test-timings.tsv')
+    print(f'PASS negative control: removed {removed} row fails with filename and updater command, even in a comment')
+
+    weights_path.write_text(weights_source + 'test_missing.sh\t1\t1\n')
+    expect_weight_failure('test_missing.sh: shard-weight row names a missing file')
+    print('PASS negative control: stale test_missing.sh row fails with its filename')
+
+    weights_path.write_text(weights_source + '# test_new.sh\t1\t1\n')
+    (coverage / 'test_new.sh').touch()
+    expect_weight_failure('test_new.sh: missing shard-weight row; run '
+                          'python3 -B tests/update_shard_weights.py path/to/test-timings.tsv')
+    print('PASS negative control: new test_new.sh fails with filename and updater command, even in a comment')
+
     shutil.copy2(root / 'tests/run.sh', fixture / 'run.sh')
     shutil.copy2(root / 'tests/run_test_files.py', fixture / 'run_test_files.py')
     shutil.copy2(root / 'tests/process_helpers.py', fixture / 'process_helpers.py')
@@ -237,5 +298,5 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
         raise AssertionError('negative control: dropping one file passed the partition test')
     print('PASS negative control: dropping one file fails the same partition assertion')
 
-print('OK test_run_shards: full-suite and manifest discovery, execution, sharding and negative controls')
+print('OK test_run_shards: weight coverage, full-suite and manifest discovery, execution, sharding and negative controls')
 PY

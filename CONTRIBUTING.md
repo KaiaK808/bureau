@@ -48,6 +48,8 @@ workflow's estimate when changing the manifest. The 56-entry manifest currently
 estimates 89.98 macOS runner-minutes, including four minutes of setup across two
 jobs; hosted queue time is separate.
 
+Every new `tests/test_*.sh` file must arrive with a row in `tests/shard-weights.tsv`; `tests/test_run_shards.sh` rejects missing rows and rows naming missing files, and `python3 -B tests/update_shard_weights.py path/to/test-timings.tsv` adds rows from successful timing records.
+
 `test_run_suite.sh` is deliberately outside the focused manifest although it exercises signals: the orchestrator refuses to run in hosted CI, so its macOS coverage comes from local full runs and the full macOS CI on `main`.
 
 ## Releases

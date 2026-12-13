@@ -214,3 +214,14 @@ test_claude_profile.sh	60	120
 test_redact.sh	60	120
 # Outbound publication driver is unmeasured on hosted runners; default estimates.
 test_outbound_scanning.sh	60	120
+test_approval_status.sh	10	-
+test_changelog_fragments.sh	6	-
+test_fixture_hygiene.sh	4	-
+test_injection_set.sh	99	-
+test_python_bytecode.sh	16	-
+test_qa_changed_tests.sh	142	-
+test_qa_retry.sh	19	-
+test_qa_task_completion.sh	18	-
+test_qa_test_integrity.sh	29	-
+test_release_verify.sh	1	-
+test_semgrep.sh	17	-
