@@ -82,25 +82,43 @@ def _signal_group(group, signum, *, wait_for_exit=False, reap=None):
 def inspect_groups(groups):
     """Return visible live groups; a listing can never override a signal error."""
     timeout = inspection_timeout_seconds()
+    checked = set(groups)
+    bad_row = 'unreadable group'
     try:
-        output = subprocess.check_output(['/bin/ps', '-axo', 'pgid=,stat='], text=True,
-                                         stderr=subprocess.DEVNULL, timeout=timeout)
-        active = set()
-        for line in output.splitlines():
-            parts = line.split()
-            # ps state suffixes can include <, +, etc.
-            if len(parts) != 2 or not parts[0].isdigit() or not parts[1][0].isalpha():
+        for attempt in range(2):
+            output = subprocess.check_output(['/bin/ps', '-axo', 'pgid=,stat='], text=True,
+                                             stderr=subprocess.DEVNULL, timeout=timeout)
+            active = set()
+            for line in output.splitlines():
+                parts = line.split()
+                try: group = int(parts[0]) if parts and parts[0].isdigit() else None
+                except ValueError: group = None
+                if group is None:
+                    # Discard an unattributable snapshot and read it once more.
+                    if attempt == 0: break
+                    bad_row = 'unreadable group'
+                elif group not in checked:
+                    continue
+                elif len(parts) < 2:
+                    bad_row = 'missing state'
+                elif len(parts) > 2:
+                    bad_row = 'extra fields'
+                elif not parts[1][0].isalpha():
+                    bad_row = 'unreadable state'
+                else:
+                    # ps state suffixes can include <, +, etc.
+                    if not parts[1].startswith('Z'): active.add(group)
+                    continue
                 raise ValueError('incomplete process-state row')
-            if not parts[1].startswith('Z'):
-                active.add(int(parts[0]))
-        return set(groups) & active
+            else:
+                return active
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         if isinstance(exc, subprocess.TimeoutExpired):
             cause = f'timeout after {timeout:g} s'
         elif isinstance(exc, OSError):
             cause = f'OS error (errno {exc.errno})'
         elif isinstance(exc, ValueError):
-            cause = 'unparsable process-state row'
+            cause = f'unparsable process-state row ({bad_row})'
         else:
             cause = 'ps command failed'
         raise TerminationUncertain('Cannot confirm process groups stopped; process-state inspection unavailable: ' + cause) from exc
