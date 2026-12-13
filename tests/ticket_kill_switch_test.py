@@ -146,6 +146,11 @@ if a[:2]==['pr','comment'] and '--body' in a:
     body=a[a.index('--body')+1]
     if body.startswith('## Code Review v2'): review_body.write_text(body)
 if a[:2]==['pr','list']:
+    # A newly allocated spec branch has no PR; the build branch has PR 9.
+    if (len(a)==8 and a[:3]==['pr','list','--head']
+            and a[4:]==['--json','number','--jq','.[0].number']):
+        if a[3]=='009-ticket-switch': print('9')
+        sys.exit(0)
     if 'number,url' in a: print('{"number":9,"url":"https://github.com/test/repo/pull/9"}')
     elif 'number' in a: print('9')
     else: print('[]')

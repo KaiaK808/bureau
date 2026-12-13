@@ -1,4 +1,5 @@
 """Base-only provider configuration with real Git, pipeline stages and fake CLIs."""
+from boundary_gh import install as install_boundary_gh
 import hashlib
 import json
 import os
@@ -513,6 +514,7 @@ Also ``code containing `@../outside.md` ``.
     def test_worktree_hash_unchanged_for_review_qa_and_done_checkpoint(self):
         output = tempfile.TemporaryDirectory(prefix='bureau-review-call-'); self.addCleanup(output.cleanup)
         out = Path(output.name).resolve()
+        install_boundary_gh(self.f.bin)
         origin = out / 'origin.git'
         subprocess.run(['git','init','-q','--bare',str(origin)],check=True)
         self.git('remote','add','origin',str(origin))

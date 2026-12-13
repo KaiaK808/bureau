@@ -51,7 +51,7 @@ for setting in null '"../invalid"' '"main\n"' 42; do
       merge_eq "$SAVED_HEAD" "$(merge_head)" 'unpinnable base preserves incoming merge'
       merge_eq 1 "$(wc -l < "$SB/provider-heads" | tr -d ' ')" 'unpinnable base never reaches provider again'
       merge_lacks 'forbidden-rewrite' "$ERR" 'unpinnable base never resets retained work'
-      merge_lacks 'Agent Git publication boundary held' "$OUT$ERR" 'unpinnable base is not a boundary hold'
+      merge_lacks 'Agent Git publication boundary or GitHub boundary held' "$OUT$ERR" 'unpinnable base is not a boundary hold'
       merge_no_halt
       merge_pass "publication boundary refuses unpinnable base $setting before provider" ;;
   esac

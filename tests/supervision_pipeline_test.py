@@ -70,8 +70,13 @@ if args[:2] == ['pr', 'list']:
     branch = args[args.index('--head')+1]; number=int(branch.split('-')[0])
     if args[args.index('--json')+1]=='number,url': print(json.dumps({'number':number,'url':f'https://example.invalid/pull/{number}'}))
     else: print(number)
+elif args == ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner']:
+    print('test/repo')
 elif args[:2] == ['pr', 'view']:
     number = int(args[2]); fields = args[args.index('--json')+1]
+    snapshot_fields = 'number,state,headRefOid,headRefName,baseRefName,mergeCommit'
+    if fields == snapshot_fields:
+        assert args == ['pr', 'view', str(number), '--repo', 'test/repo', '--json', snapshot_fields], args
     # This field set is requested only by the pipeline's final freshness check,
     # after all provider boundary end reads, including the review merger.
     if (fields == 'state,baseRefName,headRefName,headRefOid' and os.environ.get('REVIEW_LATE_ADVANCE_REF')
@@ -81,8 +86,9 @@ elif args[:2] == ['pr', 'view']:
             subprocess.run(['git','--git-dir',os.environ['ORIGIN_FIXTURE'],'update-ref',
                 'refs/heads/'+os.environ['REVIEW_LATE_ADVANCE_REF'],os.environ['REVIEW_MOVE_SHA']],check=True)
             marker.touch()
-    metadata = {'state':'OPEN','baseRefName':os.environ.get('PR_BASE_REF','main'),'headRefName':f'{number:03d}-task'}
-    if fields in ('baseRefName,headRefName,headRefOid','state,baseRefName,headRefName,headRefOid'):
+    metadata = {'number':number,'state':'OPEN','baseRefName':os.environ.get('PR_BASE_REF','main'),
+                'headRefName':f'{number:03d}-task','mergeCommit':None}
+    if fields in ('baseRefName,headRefName,headRefOid','state,baseRefName,headRefName,headRefOid',snapshot_fields):
         metadata['headRefOid'] = subprocess.check_output(['git','--git-dir',os.environ['ORIGIN_FIXTURE'],
             'rev-parse',f'refs/heads/{number:03d}-task'],text=True).strip()
     if os.environ.get('PR_REFS_JSON') is not None: metadata = json.loads(os.environ['PR_REFS_JSON'])
@@ -91,7 +97,7 @@ elif args[:2] == ['pr', 'view']:
         else:
             if os.environ.get('FAIL_GH_HEAD') == '1': sys.exit(1)
             print(json.dumps({'state':'OPEN'}))
-    elif fields in ('baseRefName,headRefName','baseRefName,headRefName,headRefOid','state,baseRefName,mergedAt','state,baseRefName,headRefName','state,baseRefName,headRefName,headRefOid','state,mergedAt'):
+    elif fields in ('baseRefName,headRefName','baseRefName,headRefName,headRefOid','state,baseRefName,mergedAt','state,baseRefName,headRefName','state,baseRefName,headRefName,headRefOid','state,mergedAt',snapshot_fields):
         if os.environ.get('FAIL_GH_HEAD') == '1': sys.exit(1)
         print(json.dumps({key:metadata[key] for key in fields.split(',') if key in metadata}))
     elif fields == 'url': print(f'https://example.invalid/pull/{number}')
@@ -116,6 +122,17 @@ if '--skip-git-repo-check' in sys.argv:
     assert pathlib.Path(sys.argv[sys.argv.index('-C')+1]) == pathlib.Path.cwd()
     assert not (pathlib.Path.cwd()/'.git').exists()
 if os.environ.get('REVIEW_PROBE') and 'specialist reviewing' in prompt:
+    if os.environ.get('REVIEW_ADVANCE_REF'):
+        # Move the remote only after every specialist has entered its provider.
+        # Otherwise a sibling can fail boundary preparation before recording its probe.
+        import time
+        ready = pathlib.Path(os.environ['REVIEW_PROBE'], 'specialists-ready')
+        ready.mkdir(exist_ok=True)
+        (ready / os.environ['BUREAU_PROVIDER_PHASE']).touch()
+        deadline = time.monotonic() + 8
+        while len(list(ready.iterdir())) != 3:
+            if time.monotonic() >= deadline: raise AssertionError('specialists did not reach the remote mutation barrier')
+            time.sleep(.02)
     if os.environ.get('REVIEW_MOVE_REF') or os.environ.get('REVIEW_ADVANCE_REF'):
         # The three specialists start in parallel. Move the ref only after all
         # of them have started, so a boundary that holds later launches early
@@ -123,15 +140,21 @@ if os.environ.get('REVIEW_PROBE') and 'specialist reviewing' in prompt:
         started = pathlib.Path(os.environ['REVIEW_PROBE'],'started')
         started.mkdir(exist_ok=True)
         (started/os.environ.get('BUREAU_PROVIDER_PHASE','specialist')).touch()
-        deadline = time.monotonic() + 30
-        while len(list(started.iterdir())) < 3 and time.monotonic() < deadline: time.sleep(.05)
-        try: pathlib.Path(os.environ['REVIEW_PROBE'],'ref-mutated').mkdir()
+        started_by = time.monotonic() + 30
+        while len(list(started.iterdir())) < 3 and time.monotonic() < started_by: time.sleep(.05)
+        mutation = pathlib.Path(os.environ['REVIEW_PROBE'],'ref-mutated')
+        try: mutation.mkdir()
         except FileExistsError: pass
         else:
             if os.environ.get('REVIEW_MOVE_REF'):
                 subprocess.run(repo_git+['update-ref','refs/remotes/origin/'+os.environ['REVIEW_MOVE_REF'],os.environ['REVIEW_MOVE_SHA']],check=True)
             if os.environ.get('REVIEW_ADVANCE_REF'):
                 subprocess.run(['git','--git-dir',os.environ['ORIGIN_FIXTURE'],'update-ref','refs/heads/'+os.environ['REVIEW_ADVANCE_REF'],os.environ['REVIEW_MOVE_SHA']],check=True)
+                (mutation / 'complete').touch()
+        if os.environ.get('REVIEW_ADVANCE_REF'):
+            while not (mutation / 'complete').exists():
+                if time.monotonic() >= deadline: raise AssertionError('remote mutation did not complete')
+                time.sleep(.02)
     match = re.search(r"git diff ([0-9a-f]+\.\.\.[0-9a-f]+) --", prompt)
     if match:
         # Read the same immutable range the real specialist receives, against

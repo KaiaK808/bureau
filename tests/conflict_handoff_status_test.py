@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # A successful semantic repair followed by a failing HEAD read hands over no
 # resolver cause: the later Git read failure keeps its own cause (other), exit 18.
+from boundary_gh import install as install_boundary_gh
 import importlib.util, json, os, subprocess, sys, tempfile, uuid
 from pathlib import Path
 
@@ -11,6 +12,8 @@ spec = importlib.util.spec_from_file_location('handoff_evidence', scripts/'burea
 e = importlib.util.module_from_spec(spec); spec.loader.exec_module(e)
 with tempfile.TemporaryDirectory(prefix='bureau-test-handoff-') as directory:
     repo=Path(directory)
+    boundary_bin = repo / 'bin'
+    install_boundary_gh(boundary_bin)
     for args in [('init','-q','-b','main'),git_maintenance.OFF_CONFIG,('config','user.name','Fixture'),('config','user.email','fixture@example.invalid'),('commit','-qm','fixture','--allow-empty')]:
         subprocess.run(['git','-C',str(repo),*args],check=True)
     # Publication admission needs the same protected and ticket refs as a worker.
@@ -56,7 +59,7 @@ merge_origin_main_or_abort T-1 'Code Review' || rc=$?
 printf 'enclosing-exit=%s\n' "$rc" >> "$TRACE"
 exit "$rc"
 """
-    env={**os.environ,'SOURCE_CONFIG':str(scripts/'bureau-config.sh'),'BUREAU_CONFIG':str(repo/'.bureau.json'),'BRANCH':'feature',
+    env={**os.environ,'PATH':str(boundary_bin)+os.pathsep+os.environ['PATH'],'SOURCE_CONFIG':str(scripts/'bureau-config.sh'),'BUREAU_CONFIG':str(repo/'.bureau.json'),'BRANCH':'feature',
          'BUREAU_RUN_ID':run,'BUREAU_STAGE_ATTEMPT_ID':attempt,'BUREAU_DRY_RUN':'0','TRACE':str(trace)}
     result=subprocess.run(['/bin/bash','-c',shell],cwd=repo,env=env,capture_output=True,text=True,timeout=30)
     store.end_attempt(run,attempt,result.returncode,head)

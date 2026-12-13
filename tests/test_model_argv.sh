@@ -49,6 +49,7 @@ HOSTILE='opus --add-dir /'
 printf 'BUREAU_MODEL_UPSTREAM_PORT=%s\n' "$HOSTILE" > "$SB/.env"
 
 mkdir -p "$SB/bin"
+python3 -B "$REPO_ROOT/tests/boundary_gh.py" --install "$SB/bin"
 cat > "$SB/bin/claude" <<EOF
 #!/bin/bash
 # The provider checks the login first; answer that without recording it.
