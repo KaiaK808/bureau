@@ -286,7 +286,10 @@ class ReviewWithdrawal(WithdrawalFixture):
         (self.bin/'claude').write_text(REVIEW_PROVIDER)
 
     def check_withdrawal(self, silence, key, code):
-        self.config['agents']['code_review']=dict(enabled=True,timeout_seconds=4,silence_timeout_seconds=silence)
+        # Each provider waits for serialized boundary admission before the
+        # two-second in-flight workload. This is a withdrawal test; the
+        # watchdog still uses its separate short silence deadline.
+        self.config['agents']['code_review']=dict(enabled=True,timeout_seconds=15,silence_timeout_seconds=silence)
         self.save_config(); self.state('build_review'); self.control(target=STATES[key])
         result=self.worker('code-review')
         self.assertEqual(code,result.returncode,result.stdout+result.stderr)

@@ -1,4 +1,5 @@
 """Run the real judged stages and provider adapter against offline CLI fixtures."""
+from boundary_gh import install as install_boundary_gh
 import importlib.util
 import json
 import os
@@ -57,6 +58,7 @@ printf '%s' "$SANDBOX"
         self.git('push', '-q', 'origin', BRANCH)
         self.head = self.git('rev-parse', 'HEAD').strip()
         self.bin = self.repo / 'bin'; self.bin.mkdir()
+        install_boundary_gh(self.bin)
         real_git = shutil.which('git')
         (self.bin / 'git').write_text('''#!/bin/bash
 for arg in "$@"; do

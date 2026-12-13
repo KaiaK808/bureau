@@ -49,6 +49,7 @@ EOF
 }
 
 mkdir -p "$SB/bin"
+python3 -B "$REPO_ROOT/tests/boundary_gh.py" --install "$SB/bin"
 # claude: the provider passes the system text as --append-system-prompt-file FILE.
 cat > "$SB/bin/claude" <<EOF
 #!/bin/bash

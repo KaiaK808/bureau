@@ -1,4 +1,5 @@
 """Opt-in semantic conflict repair through real Git and the real provider adapter."""
+from boundary_gh import install as install_boundary_gh
 import importlib.util
 import json
 import os
@@ -80,6 +81,7 @@ class ModelConflictTests(unittest.TestCase):
         self.addCleanup(self.stop_fixture_processes)
         self.scripts=self.root/'scripts'; shutil.copytree(SCRIPTS,self.scripts)
         self.bin=self.root/'bin'; self.bin.mkdir()
+        install_boundary_gh(self.bin)
         self.control={}; self.save_control(); (self.root/'state').write_text('build')
         (self.root/'latch').mkdir()
         for name, source in [('codex',PROVIDER),('service',SERVICE)]:
