@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="4a0297ae6a1b092d17ee1ebce38a70802276f270d7abd50be12578cbab74d1f5">
+<meta name="bureau-source-sha256" content="a9a113910e3d419e333c258194dae6a5931f5fc3b49c22973188afa28e247629">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -52,11 +52,11 @@ candidates, v3.0.0, v3.0.1, v3.0.2, the v3.1 release candidates, v3.1.0,
 the v3.2 release candidate, v3.2.0, v3.2.1, the v3.3 release candidates,
 v3.3.0, v3.4.0, v3.4.1, v3.5.0, v3.5.1, v3.6.0, v3.7.0, v3.8.0, v3.9.0,
 v3.9.2, v3.10.0, v3.11.0 and v3.12.0 to <strong>Bureau v3.12.1</strong>,
-planned for 2026-12-12, in release preparation. Tagging and publication
-remain separate maintainer operations. The commands below require the
-selected release's source skill. See the <a
-href="release-notes.html">v3.12.1 release notes</a>, the previous stable
-<a
+dated 2026-12-12, published on 2026-12-12 as the latest <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.1">GitHub
+Release</a>. The commands below require the selected release's source
+skill. See the <a href="release-notes.html">v3.12.1 release notes</a>, the
+previous stable <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.0">v3.12.0
 release</a> and its <a href="release-notes-v3.12.0.html">release
 notes</a>, the earlier <a
@@ -223,16 +223,15 @@ installed commit.</p>
 <code>KaiaK808/bureau</code> repository (HTTPS or SSH). Preserve local
 source changes before continuing; do not reset the skill clone. Use a
 clean checkout to select the published release's exact tag
-(<code>v3.12.1</code> once published for this release,
-<code>v3.12.0</code> for the previous stable release,
-<code>v3.11.0</code>, <code>v3.10.0</code>, <code>v3.9.2</code>,
-<code>v3.9.0</code>, <code>v3.8.0</code>, <code>v3.7.0</code>,
-<code>v3.6.0</code>, <code>v3.5.1</code>, <code>v3.5.0</code>,
-<code>v3.4.1</code>, <code>v3.4.0</code>, <code>v3.3.0</code>,
-<code>v3.2.1</code>, <code>v3.2.0</code>, <code>v3.1.0</code>,
-<code>v3.0.2</code>, <code>v3.0.1</code>, <code>v3.0.0</code> or
-<code>v2.0.0</code> for an earlier one):</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_RELEASE</span><span class="op">=</span>v3.12.1 <span class="co"># once published, or v3.12.0, v3.11.0, v3.10.0, v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0</span></span>
+(<code>v3.12.1</code> for this release, <code>v3.12.0</code> for the
+previous stable release, <code>v3.11.0</code>, <code>v3.10.0</code>,
+<code>v3.9.2</code>, <code>v3.9.0</code>, <code>v3.8.0</code>,
+<code>v3.7.0</code>, <code>v3.6.0</code>, <code>v3.5.1</code>,
+<code>v3.5.0</code>, <code>v3.4.1</code>, <code>v3.4.0</code>,
+<code>v3.3.0</code>, <code>v3.2.1</code>, <code>v3.2.0</code>,
+<code>v3.1.0</code>, <code>v3.0.2</code>, <code>v3.0.1</code>,
+<code>v3.0.0</code> or <code>v2.0.0</code> for an earlier one):</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_RELEASE</span><span class="op">=</span>v3.12.1 <span class="co"># or v3.12.0, v3.11.0, v3.10.0, v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">&quot;</span> fetch origin tag <span class="st">&quot;</span><span class="va">$BUREAU_RELEASE</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">&quot;</span> switch <span class="at">--detach</span> <span class="st">&quot;refs/tags/</span><span class="va">$BUREAU_RELEASE</span><span class="st">&quot;</span> <span class="kw">&amp;&amp;</span></span>
 <span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_SOURCE</span><span class="st">&quot;</span> rev-parse HEAD</span></code></pre></div>
@@ -253,13 +252,15 @@ loaded skill entry point should move before replacing any link. Do not
 merge unrelated histories or change the old checkout's remote as an
 upgrade shortcut.</p>
 <h2 id="upgrade-from-v3120">Upgrade from v3.12.0</h2>
-<p><strong>v3.12.1</strong>, planned for <strong>2026-12-12</strong>, is
-a patch release on v3.12.0, in release preparation. Its <a
-href="release-notes.html">release notes</a> describe compatible fixes
-only. No configuration key, default, protocol value or dependency
-changes. Configuration schema versions 1 and 2, the v3 exit vocabulary,
-Spec Kit 1.2.2 and the current-workspace prepare/finish protocol remain.
-Apply the following ordered procedure once v3.12.1 is published.</p>
+<p><strong>v3.12.1</strong>, dated <strong>2026-12-12</strong>, is a
+patch release on v3.12.0, published on <strong>2026-12-12</strong> as
+the latest <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.1">GitHub
+Release</a>. Its <a href="release-notes.html">release notes</a> describe
+compatible fixes only. No configuration key, default, protocol value or
+dependency changes. Configuration schema versions 1 and 2, the v3 exit
+vocabulary, Spec Kit 1.2.2 and the current-workspace prepare/finish
+protocol remain. Apply the following ordered procedure.</p>
 <ol type="1">
 <li><p><strong>Pause, drain and preserve work.</strong> From each
 adopting repository root, stop new dispatch and inspect active
@@ -363,10 +364,36 @@ gaps, failed checks/unmet criteria still count, convergence names its
 actual reason, and a newly generated brief names
 <code>agents.merge_mode</code>. For agent configuration findings,
 inspect the proposed diff before any merge under the existing merge
-policy. Live reviewer compliance and adopter qualification remain
-unverified; record the observed result separately from
-diagnostics.</p></li>
+policy. The <a href="release-notes.html#validation">release validation</a>
+records both full gate suites and release CI; live reviewer compliance
+and adopter qualification remain unverified. No adopting repository has
+resynced to v3.12.1 yet; the maintained adopter has the resync steps and
+plans one resync after its current run. Record the observed result
+separately from diagnostics.</p></li>
 </ol>
+<p><strong>Source-repository maintainers only: Pages.</strong> Adopters
+need no Pages or workflow action. The tag-bound manual uses
+<code>--ref v3.12.1</code>; this publication record lands on main after
+the tag and regenerates the manual with
+<code>python3 -B scripts/render_docs.py --ref main</code>, so main's
+manual repository links follow main again. The ref must be a URL-safe
+single component; link validation uses exact local Git index entries,
+including staged additions but excluding intent-to-add, rather than a
+remote release tree. Pages/environment settings and deployment remain
+separate maintainer checks. This publication record itself requires only
+the source checkout update, with no adopting-repository resync.</p>
+<p><strong>Maintainer-only published-text pre-flight.</strong> For
+v3.12.1, <code>scripts/release_preflight.py</code> with generic rules: 0
+hits on <code>a8aa508</code> and on tag <code>v3.12.1</code>. A run with
+the same recreated private-terms list as for v3.12.0 found 43 hits on
+<code>a8aa508</code> and on the tag, the same hit set as v3.12.0 once
+line numbers are ignored: all in text already published (archived notes
+and validation records) or in license and decision-record author lines,
+so none is new in v3.12.1. A generic pass does not establish absence of
+private terms; see <a
+href="releases.html#pre-flight-the-published-text">pre-flight scope and
+limits</a> and the <a href="release-notes.html#validation">release
+validation</a>. Adopters have no pre-flight action.</p>
 <p><strong>From v3.11.0 or earlier.</strong> Follow the <a
 href="#upgrade-from-v3110">v3.12.0 upgrade</a> and its cumulative
 prerequisites first, including its boundary, askpass and advisor

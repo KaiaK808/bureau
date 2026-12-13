@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="eb6be00d3c7f5d78ff8cca89d86f45bf6adc3c9ce25330a523dae3db5ef24ba5">
+<meta name="bureau-source-sha256" content="1c43050c69477e0c4570bc3f944e0617e9615f661f643db7e5c6833f18976502">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -18,17 +18,34 @@
 <main class="bhb-main"><h1
 id="bureau-v3121--acceptance-gaps-and-merge-authority-stated-correctly">Bureau
 v3.12.1 — Acceptance gaps and merge authority stated correctly</h1>
-<p><strong>Release preparation · planned 2026-12-12 · source tag
-<code>v3.12.1</code> once published.</strong> v3.12.1 is a patch release
-on <a href="release-notes-v3.12.0.html">v3.12.0</a>, with compatible fixes
-only. Tagging and publication remain separate maintainer operations.</p>
+<p><strong>Published release · 2026-12-12 · source tag
+<code>v3.12.1</code>.</strong> The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.1">GitHub
+Release</a>, "Bureau v3.12.1 — Acceptance gaps and merge authority
+stated correctly", is published as latest on 2026-12-12, with <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/release-notes.md"><code>docs/release-notes.md</code>
+at the tag</a> as its body plus a short footer naming source tag
+<code>v3.12.1</code> and linking the <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/migration.md#upgrade-from-v3120">tag-bound
+upgrade section</a> and <a
+href="https://github.com/KaiaK808/bureau/tree/v3.12.1/docs/site">tag-bound
+field manual</a>. Annotated tag <code>v3.12.1</code> (tag object
+<code>4390646eb8f2b9c7eea41f1f4e76e06d62cca254</code>) points at merge
+commit <code>eecbfd149f812a78216863884fbdd7e1c28d4ce3</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/209">#209</a>, merged on
+2026-12-12. The merge has parents <code>5a8c68b</code> and
+<code>a8aa508</code>; its tree equals release head <code>a8aa508</code>.
+v3.12.1 is a patch release on <a
+href="release-notes-v3.12.0.html">v3.12.0</a>, with compatible fixes
+only.</p>
 <p>The release includes <a
 href="https://github.com/KaiaK808/bureau/pull/208">#208</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/203">#203</a> and <a
 href="https://github.com/KaiaK808/bureau/pull/205">#205</a> in
 first-parent merge order, through main <code>5a8c68b</code>. The <a
 href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3121---2026-12-12">changelog</a> collects all
-three fragments; there are no fragmentless merges in this release.</p>
+three release fragments; there are no fragmentless merges in this
+release.</p>
 <h2 id="what-changed-since-v3120">What changed since v3.12.0</h2>
 <h3 id="fixed">Fixed</h3>
 <p><strong>Acceptance gaps and the actual convergence reason
@@ -134,12 +151,12 @@ stage routing stays dormant, and unattended Claude's advisor remains off
 unless its existing trusted per-stage setting enables it.</p>
 <h2 id="upgrade-an-existing-installation">Upgrade an existing
 installation</h2>
-<p><strong>From v3.12.0, once v3.12.1 is published.</strong> Follow the
-single ordered <a href="migration.html#upgrade-from-v3120">Upgrade from
-v3.12.0</a>: pause/drain and preserve work, select the source and
-compare installed script drift, preview/apply the complete scripts
-scope, diagnose, then restart all drivers with fresh stage sessions
-before resuming dispatch. Install both <code>bureau-config.sh</code> and
+<p><strong>From v3.12.0.</strong> Follow the single ordered <a
+href="migration.html#upgrade-from-v3120">Upgrade from v3.12.0</a>:
+pause/drain and preserve work, select the source and compare installed
+script drift, preview/apply the complete scripts scope, diagnose, then
+restart all drivers with fresh stage sessions before resuming dispatch.
+Install both <code>bureau-config.sh</code> and
 <code>code-review-pipeline.sh</code> together, along with
 <code>bureau-acceptance.py</code>,
 <code>bureau-review-context.py</code>, <code>bureau-review.py</code> and
@@ -213,9 +230,12 @@ live merge behavior unverified locally. The publication record's release
 and CI facts are historical maintainer-supplied results. None of these
 records establishes combined v3.12.1 qualification or live reviewer
 compliance.</p>
-<p>The release branch's own validation remains to be recorded by the
-maintainer. No combined gate suite, release CI, live endpoint, manual
-live injection sample or adopter qualification is claimed here:</p>
+<p>The maintainer-supplied release review, both gate suites, release CI,
+final candidate/tag tree comparisons and published-text pre-flight are
+recorded below. The release PR changed documentation only. No manual
+live injection sample was run for v3.12.1, and no adopting repository
+has resynced to v3.12.1 yet; the maintained adopter has the resync steps
+and plans one resync after its current run.</p>
 <table>
 <thead>
 <tr>
@@ -226,61 +246,109 @@ live injection sample or adopter qualification is claimed here:</p>
 <tbody>
 <tr>
 <td>Independent release review rounds</td>
-<td>TBD</td>
+<td>One round on the release PR. Round 1 on <code>a8aa508</code>
+returned APPROVE with no findings, a whole-PR verdict on
+<code>5a8c68b..a8aa508</code> and file-and-line evidence.</td>
 </tr>
 <tr>
 <td>macOS gate suite and tested ref</td>
-<td>TBD</td>
+<td>Full suite through the shared Mac slot on exactly
+<code>a8aa508</code>, two shards with 106 passed and 0 failed each (212
+passed), no reruns, from 2026-12-12 14:07 to 16:51 CET.</td>
 </tr>
 <tr>
 <td>Remote gate suite and tested ref</td>
-<td>TBD</td>
+<td>Full suite on the remote suite host on exactly <code>a8aa508</code>,
+two shards with 106 passed and 0 failed each (212 passed), no reruns,
+from 2026-12-12 12:02 to 15:26 CET.</td>
 </tr>
 <tr>
 <td>Release PR CI jobs, runs and results</td>
-<td>TBD</td>
+<td><a href="https://github.com/KaiaK808/bureau/pull/209">#209</a>:
+pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48966286914">run
+48966286914</a> on merged head <code>a8aa508</code> succeeded.</td>
 </tr>
 <tr>
 <td>Release-branch and main push CI jobs, runs and results</td>
-<td>TBD</td>
+<td>Release-branch push on <code>a8aa508</code>: <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48966282335">run
+48966282335</a> succeeded on attempt 2 after one rerun of macOS full
+shard 4/7; its first attempt failed <code>test_shared_runtime.sh</code>
+with "process-state inspection unavailable: unparsable process-state
+row", the known hosted-macOS process-listing flake also recorded for
+v3.12.0. Main push on merge commit <code>eecbfd1</code>: <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48994081521">run
+48994081521</a> succeeded on the first attempt, all jobs including full
+macOS.</td>
 </tr>
 <tr>
 <td>Tag CI jobs, run and result</td>
-<td>TBD</td>
+<td>Tag <code>v3.12.1</code> (peeled <code>eecbfd1</code>): <a
+href="https://github.com/KaiaK808/bureau/actions/runs/48994116579">run
+48994116579</a> succeeded on the first attempt, all jobs including full
+macOS.</td>
 </tr>
 <tr>
 <td>Final candidate/tag tested-tree comparison
 (<code>release_verify</code>)</td>
-<td>TBD</td>
+<td><code>scripts/release_verify.py a8aa508</code> passed against
+<code>a8aa508</code>, merge commit <code>eecbfd1</code> and tag
+<code>v3.12.1</code>: <code>templates/</code>, <code>tests/</code> and
+<code>scripts/</code> are tree-identical to tested head
+<code>a8aa508</code>.</td>
 </tr>
 <tr>
 <td>Published-text pre-flight (<code>release_preflight</code>)</td>
-<td>TBD</td>
+<td><code>scripts/release_preflight.py</code> with generic rules: 0 hits
+on <code>a8aa508</code> and on tag <code>v3.12.1</code>. A run with the
+same recreated private-terms list as for v3.12.0 found 43 hits on
+<code>a8aa508</code> and on the tag, the same hit set as v3.12.0 once
+line numbers are ignored: all in text already published (archived notes
+and validation records) or in license and decision-record author lines,
+so none is new in v3.12.1.</td>
 </tr>
 <tr>
 <td>Tag object and merge commit</td>
-<td>TBD</td>
+<td>Annotated tag <code>v3.12.1</code>, tag object
+<code>4390646eb8f2b9c7eea41f1f4e76e06d62cca254</code>, on merge commit
+<code>eecbfd149f812a78216863884fbdd7e1c28d4ce3</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/209">#209</a>, merged
+2026-12-12. Parents: <code>5a8c68b</code> and <code>a8aa508</code>; the
+merge tree equals release head <code>a8aa508</code>.</td>
 </tr>
 <tr>
 <td>Publication date</td>
-<td>TBD</td>
+<td><a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.1">GitHub
+Release</a>, "Bureau v3.12.1 — Acceptance gaps and merge authority
+stated correctly", published 2026-12-12 and marked latest, with <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/release-notes.md"><code>docs/release-notes.md</code>
+at the tag</a> as its body plus a short footer naming source tag
+<code>v3.12.1</code> and linking the <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/migration.md#upgrade-from-v3120">tag-bound
+upgrade section</a> and <a
+href="https://github.com/KaiaK808/bureau/tree/v3.12.1/docs/site">tag-bound
+field manual</a>.</td>
 </tr>
 <tr>
 <td>Manual live injection sample and adopter qualification</td>
-<td>TBD</td>
+<td>Manual live injection sample: not run. Adopter qualification: none;
+no adopting repository has resynced to v3.12.1 yet. The maintained
+adopter has the resync steps and plans one resync after its current
+run.</td>
 </tr>
 </tbody>
 </table>
-<p>Before publication, record exact refs and results, run <a
-href="releases.html#verify-the-tested-release-trees">release tree
-verification</a> and the <a
+<p>The tag-bound manual uses <code>--ref v3.12.1</code>; this
+publication record lands on main after the tag and regenerates the
+manual with <code>python3 -B scripts/render_docs.py --ref main</code>,
+so main's manual repository links follow main again.</p>
+<p>See <a href="releases.html#verify-the-tested-release-trees">release
+tree verification</a> and the <a
 href="releases.html#pre-flight-the-published-text">published-text
-pre-flight</a>. This release preparation changes documentation only;
-templates, tests and scripts must remain identical to
-<code>5a8c68b</code>. The manual is regenerated with
-<code>python3 -B scripts/render_docs.py --ref v3.12.1</code> so
-repository links bind to the planned release tag; this does not verify
-remote tag contents or deployment.</p>
+pre-flight</a> for the procedures. The manual live injection sample
+remains a separate release-checklist item.</p>
 <h2 id="known-limitations">Known limitations</h2>
 <ul>
 <li>Whether a live reviewer model follows the acceptance-gap exclusion
@@ -291,9 +359,9 @@ merging. Merge authority, review dispositions and all existing merge
 checks retain their behavior.</li>
 <li>Already frozen briefs keep their bodies. Source updates alone do not
 update installed scripts or running drivers.</li>
-<li>Historical v3.12.0 validation and focused fragment checks do not
-qualify this combined patch. Live merge/provider behavior, manual
-injection and adopter qualification require separate evidence; the <a
+<li>The recorded combined gate suites and focused checks do not
+establish live merge/provider behavior, manual injection or adopter
+qualification; the <a
 href="release-notes-v3.12.0.html#known-limitations">v3.12.0 compatibility
 and limitations</a> continue to apply.</li>
 </ul></main>

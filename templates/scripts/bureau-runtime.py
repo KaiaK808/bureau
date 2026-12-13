@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -388,6 +389,356 @@ def linked_worktree(store, path):
     return top == path.resolve() and common == store.root.parent.resolve() and own != common
 
 
+def recovery_pointer(repo, issue):
+    return ('Recovery report: python3 -I -B ' + shlex.quote(str(SCRIPTS / 'bureau-runtime.py'))
+            + ' recovery-report --repo ' + shlex.quote(str(repo)) + ' --ticket ' + shlex.quote(issue or '<ticket>'))
+
+
+def recovery_git(repo, *args):
+    """Inventory without inherited Git config, lazy fetches or optional locks.
+
+    Status can still run repository-local filter drivers configured by operators.
+    """
+    command = ['git', '--no-optional-locks', '-c', 'core.hooksPath=/dev/null',
+               '-c', 'core.fsmonitor=false', '-C', str(repo), *args]
+    env = {k: v for k, v in process_env(command).items() if not k.startswith('GIT_')}
+    env.update(GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null', GIT_CONFIG_NOSYSTEM='1',
+               GIT_NO_LAZY_FETCH='1', LC_ALL='C')
+    return subprocess.check_output(command, text=True, env=env, stderr=subprocess.PIPE, timeout=5).strip()
+
+
+def recovery_split_index(path, gitdir):
+    """Whether this checkout uses a split index, decided without reading the index.
+
+    Any Git command that reads a split index refreshes the shared index file's
+    mtime, even with optional locks disabled, so the report must not run
+    status there. Uncertain configuration counts as split.
+    """
+    try:
+        if any(gitdir.glob('sharedindex.*')):
+            return True
+    except OSError:
+        return True
+    try:
+        return recovery_git(path, 'config', '--bool', '--get', 'core.splitIndex') == 'true'
+    except subprocess.CalledProcessError as exc:
+        # Exit 1 means the key is unset; anything else leaves the answer open.
+        return exc.returncode != 1
+
+
+def recovery_report(repo, issue):
+    """Read independent evidence without locks; never authorize recovery."""
+    def resolve(value):
+        try:
+            if '\0' in str(value):
+                raise ValueError('NUL in path')
+            return Path(value).resolve(strict=True)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise ValueError('unsafe or unresolvable path') from exc
+
+    repo = resolve(recovery_git(repo, 'rev-parse', '--show-toplevel'))
+    common = resolve(repo / recovery_git(repo, 'rev-parse', '--git-common-dir'))
+    root = common / 'bureau'
+    steps = dict(hold=[], lease=[], commit=[], worktree=[])
+    failures = []
+    runs, workspaces = set(), {}
+
+    def display(value):
+        # Preserve ordinary labels, escape every terminal control and line break.
+        return ''.join(c if c.isprintable() else ascii(c)[1:-1] for c in str(value))
+
+    def quote(value, always=False):
+        value = str(value)
+        if all(c.isprintable() for c in value):
+            quoted = shlex.quote(value)
+            return "'" + value + "'" if always and quoted == value else quoted
+        # Bash ANSI-C quoting keeps even newline-bearing commands on one line.
+        return "$'" + ''.join(c.replace('\\', '\\\\').replace("'", "\\'") if c.isprintable()
+                              else ''.join('\\%03o' % b for b in os.fsencode(c)) for c in value) + "'"
+
+    def inspect(path, reason):
+        failures.append('Inspect: ' + display(path) + ' (' + display(reason) + ')')
+
+    def inspect_workspace(path, reason):
+        steps['worktree'] += ['Inspect: ' + quote(path, always=True) + ' (' + display(reason) + ')',
+                              '  Save partial work, including untracked and ignored files, then move or remove '
+                              'this folder by hand after inspection.']
+
+    @contextmanager
+    def unit(path, reason='unreadable record; inspect before clearing ownership', workspace=False):
+        lengths = {kind: len(lines) for kind, lines in steps.items()}
+        try:
+            yield
+        except Exception:
+            # A corrupt unit cannot discard independent evidence or leave partial
+            # command guidance behind. Deliberately exclude BaseException.
+            for kind, length in lengths.items():
+                del steps[kind][length:]
+            (inspect_workspace if workspace else inspect)(path, reason)
+
+    def read_regular(path):
+        limit = 1024 * 1024
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError('record must be a regular file of at most 1 MiB')
+        # Nonblocking and fstat also cover replacement by a FIFO after lstat.
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+                raise ValueError('record must be a regular file of at most 1 MiB')
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError('record exceeds 1 MiB')
+        return data.decode('utf-8')
+
+    def record(path, missing=None):
+        try:
+            value = json.loads(read_regular(path))
+            if not isinstance(value, dict):
+                raise ValueError('expected an object')
+            return value
+        except FileNotFoundError:
+            if path.is_symlink():
+                inspect(path, 'unreadable record symlink; inspect before clearing ownership')
+                return None
+            return missing
+        except Exception:
+            # Includes decoder RecursionError and bounded-read size failures.
+            inspect(path, 'malformed, unreadable, non-regular or oversized record; repair before clearing ownership')
+            return None
+
+    def records(directory):
+        try:
+            return sorted(p for p in directory.iterdir() if p.name.endswith('.json'))
+        except FileNotFoundError:
+            return []
+        except Exception:
+            inspect(directory, 'unreadable record directory')
+            return []
+
+    def valid_run(run):
+        return isinstance(run, str) and re.fullmatch(r'[a-f0-9]{32}', run)
+
+    def absent(pid, group=False):
+        if type(pid) is not int or pid <= 0:
+            return False
+        try:
+            (os.killpg if group else os.kill)(pid, 0)
+        except ProcessLookupError:
+            return True
+        except (OverflowError, ValueError):
+            inspect(root / ('processes' if group else 'leases.json'), 'process identity out of range; liveness uncertain')
+        except OSError:
+            pass
+        except Exception:
+            inspect(root / ('processes' if group else 'leases.json'), 'process liveness unavailable; inspect before clearing ownership')
+        return False
+
+    leases = record(root / 'leases.json', {})
+    leases_ok = leases is not None
+    leases = leases or {}
+    valid_leases = {}
+    for resource, owner in leases.items():
+        try:
+            if (not resource.startswith(('issue:', 'workspace:')) or not isinstance(owner, dict)
+                    or not valid_run(owner.get('run_id')) or type(owner.get('pid')) is not int or owner['pid'] <= 0):
+                raise ValueError('invalid lease identity')
+            if resource.startswith('workspace:'):
+                workspace = resource[len('workspace:'):]
+                if not Path(workspace).is_absolute():
+                    raise ValueError('relative workspace')
+                resolve(workspace)
+            valid_leases[resource] = owner
+        except Exception:
+            inspect(root / 'leases.json', 'invalid lease entry ' + resource)
+            leases_ok = False
+    owner = valid_leases.get('issue:' + issue)
+    if owner:
+        runs.add(owner['run_id'])
+    holds = []
+    notes = []
+    for kind in ('process-holds', 'preserved'):
+        for path in records(root / kind):
+            with unit(path):
+                value = record(path)
+                if value is None:
+                    continue
+                ticket = value.get('issue')
+                if isinstance(ticket, str) and ticket != issue:
+                    continue
+                run, workspace = value.get('run_id'), value.get('workspace')
+                if (ticket != issue or not valid_run(run) or not isinstance(workspace, str)
+                        or not Path(workspace).is_absolute()):
+                    inspect(path, 'ticket, run or workspace identity unavailable')
+                    continue
+                workspace = resolve(workspace)
+                runs.add(run)
+                workspaces.setdefault(workspace, []).append(value)
+                (holds if kind == 'process-holds' else notes).append((path, value))
+    foreign_runs = {owner['run_id'] for resource, owner in valid_leases.items()
+                    if resource.startswith('issue:') and resource != 'issue:' + issue}
+    conflicting_runs = runs & foreign_runs
+    if conflicting_runs:
+        inspect(root / 'leases.json', 'ticket identity conflicts with preservation or hold records; do not release')
+    runs -= conflicting_runs
+    for resource, owner in valid_leases.items():
+        if resource.startswith('workspace:') and owner['run_id'] in runs:
+            with unit(root / 'leases.json'):
+                workspace = Path(resource[len('workspace:'):])
+                if workspace.is_absolute():
+                    workspaces.setdefault(resolve(workspace), [])
+                else:
+                    inspect(root / 'leases.json', 'workspace identity is relative')
+
+    # Current workspace ownership wins over historical preservation notes.
+    live_runs = {v['run_id'] for v in valid_leases.values() if not absent(v['pid'])}
+    process_ok = {}
+    for run in sorted(runs):
+        path = root / 'processes' / (run + '.json')
+        process_ok[run] = False
+        with unit(path):
+            value = record(path, {})
+            groups = value.get('groups', []) if value is not None else None
+            if not isinstance(groups, list) or any(type(g) is not int or g <= 0 for g in groups):
+                if value is not None:
+                    inspect(path, 'invalid process groups; release prerequisite unavailable')
+                process_ok[run] = False
+            else:
+                process_ok[run] = all(absent(g, group=True) for g in groups)
+                if not process_ok[run]:
+                    live_runs.add(run)
+    for path, hold in holds:
+        with unit(path):
+            run = hold['run_id']
+            if run in conflicting_runs:
+                inspect(path, 'ticket identity conflicts with current lease; do not clear')
+                continue
+            current = valid_leases.get('workspace:' + str(resolve(hold['workspace'])))
+            if run in live_runs or (current and current['run_id'] in live_runs):
+                continue
+            if current and current['run_id'] != run:
+                inspect(Path(hold['workspace']), 'current workspace ownership differs; inspect in place')
+                continue
+            owners = [v for v in valid_leases.values() if v['run_id'] == run]
+            steps['hold'].append('Process hold: ' + display(path))
+            if leases_ok and owners and all(absent(v['pid']) for v in owners) and process_ok.get(run):
+                steps['hold'].append('  After inspecting and stopping every writer: rm -- ' + quote(str(path)))
+            else:
+                steps['hold'].append('  Inspect: ' + display(path) + ' (writer ownership cannot be proven stopped)')
+    for run in sorted(runs - live_runs):
+        owners = [v for v in valid_leases.values() if v['run_id'] == run]
+        if not owners:
+            continue
+        steps['lease'].append('Run lease: ' + display(root / 'leases.json') + ' (run ' + run + ')')
+        if leases_ok and process_ok.get(run):
+            steps['lease'].append('  After clearing holds and confirming all writers stopped: python3 '
+                                  + quote(str(SCRIPTS / 'bureau-runtime.py')) + ' --repo ' + quote(str(repo))
+                                  + ' release ' + quote(run))
+        else:
+            steps['lease'].append('  Inspect: ' + display(root / 'processes' / (run + '.json'))
+                                  + ' and ' + display(root / 'leases.json') + ' before release')
+
+    for path, evidence in sorted(workspaces.items()):
+        with unit(path, 'workspace evidence unavailable', workspace=True):
+            if any(v['run_id'] in conflicting_runs for v in evidence):
+                inspect_workspace(path, 'ticket identity conflicts with current lease')
+                continue
+            current = valid_leases.get('workspace:' + str(path))
+            if current and current['run_id'] in live_runs:
+                continue
+            if current and current['run_id'] not in runs:
+                inspect_workspace(path, 'current workspace ownership differs; inspect in place')
+                continue
+            if any(v['run_id'] in live_runs for v in evidence):
+                continue
+            key = hashlib.sha256(str(path).encode()).hexdigest()
+            marker = root / 'workers' / key
+            command = 'git -C ' + quote(str(path))
+            if not path.is_dir():
+                if path.exists(): inspect(path, 'workspace is not a directory')
+                continue
+            try:
+                top = resolve(recovery_git(path, 'rev-parse', '--show-toplevel'))
+            except subprocess.CalledProcessError as exc:
+                identity = ('directory outside a Git checkout' if 'not a git repository' in (exc.stderr or '')
+                            else 'workspace Git identity unavailable')
+                inspect_workspace(path, identity)
+                continue
+            if top != path:
+                inspect_workspace(path, 'directory inside checkout ' + quote(top, always=True))
+                continue
+            try:
+                own_common = resolve(path / recovery_git(path, 'rev-parse', '--git-common-dir'))
+                gitdir = resolve(recovery_git(path, 'rev-parse', '--absolute-git-dir'))
+                if own_common != common:
+                    inspect_workspace(path, 'Foreign checkout; inspect in place')
+                    continue
+                primary = gitdir == common
+                head = recovery_git(path, 'rev-parse', '--verify', 'HEAD')
+                branch = recovery_git(path, 'branch', '--show-current')
+                split_index = recovery_split_index(path, gitdir)
+                # Status would refresh a shared index, so cleanliness stays unknown there.
+                dirty = None if split_index else recovery_git(path, 'status', '--porcelain', '--untracked-files=all')
+                # Mirror the existing review-checkpoint identity/cleanliness proof.
+                checkpoint = record(root / 'review-checkpoints' / (key + '.json'), {})
+                clean_checkpoint = (not branch and dirty == '' and checkpoint and checkpoint.get('head') == head
+                                    and checkpoint.get('git_dir') == str(gitdir) and any(
+                                        n.get('reason') == 'review-checkpoint' and n.get('issue') == issue
+                                        and n.get('branch') and note_path == root / 'preserved' / (key + '.json')
+                                        and resolve(n['workspace']) == path
+                                        for note_path, n in notes))
+                related_hold = any(resolve(h['workspace']) == path for _, h in holds)
+                if clean_checkpoint and not current and not related_hold:
+                    continue
+                identity = 'Primary checkout' if primary else 'Unregistered worktree'
+                if marker.exists() or marker.is_symlink():
+                    identity = 'Registered worker checkout'
+                    try:
+                        if read_regular(marker).strip() != str(gitdir):
+                            raise ValueError('worker identity mismatch')
+                    except (OSError, ValueError):
+                        inspect(marker, 'worker registration unavailable or mismatched')
+                if not leases_ok:
+                    identity += '; ownership is uncertain because leases are unreadable'
+                if split_index:
+                    identity += ('; split index, so the report skipped git status, which would refresh the '
+                                 'shared index; check for uncommitted, untracked and ignored files by hand')
+                inspect_workspace(path, identity)
+                refs = ['HEAD']
+                for note_record in evidence:
+                    saved_branch = note_record.get('reset_branch') or note_record.get('branch')
+                    if isinstance(saved_branch, str) and saved_branch:
+                        try:
+                            refs.append(recovery_git(path, 'rev-parse', '--verify', 'refs/heads/' + saved_branch))
+                        except (OSError, subprocess.SubprocessError):
+                            inspect(path, 'preserved branch unavailable: ' + display(saved_branch))
+                merges = recovery_git(path, 'log', '--merges', '--no-show-signature', '-z', '--format=%H%x00%s',
+                                      *refs, '--not', '--remotes', '--')
+                if merges:
+                    # NUL framing keeps decoded CR/newline characters inside a
+                    # subject. Validate every SHA before adding any guidance.
+                    fields = merges.split('\0')
+                    if fields[-1] != '' or len(fields) % 2 != 1:
+                        raise ValueError('invalid merge inventory')
+                    entries = list(zip(fields[0:-1:2], fields[1:-1:2]))
+                    if any(not re.fullmatch(r'[0-9a-f]{40,64}', sha) for sha, _ in entries):
+                        raise ValueError('invalid merge object ID')
+                    steps['commit'].append('Unpublished local merge commit: ' + display(path))
+                    steps['commit'].extend('  ' + sha + ' ' + display(subject) for sha, subject in entries)
+                    for sha in dict.fromkeys(sha for sha, _ in entries):
+                        saved = 'bureau-recovered-' + sha
+                        steps['commit'] += ['  Save merge history: ' + command + ' branch ' + saved + ' ' + sha,
+                                            '  After inspection, publish: ' + command + ' push origin refs/heads/'
+                                            + saved + ':refs/heads/' + saved]
+            except (OSError, ValueError, subprocess.SubprocessError):
+                inspect_workspace(path, 'workspace evidence unavailable')
+    print('Save partial work first, including untracked and ignored files.')
+    print('Inspect and stop all writers manually. Clear in order: hold, lease, merge commit, worktree. This report takes no lock and may race with writers; recheck every command before use.')
+    lines = [line for kind in ('hold', 'lease', 'commit', 'worktree') for line in steps[kind]]
+    print('\n'.join(lines + failures) if lines or failures else 'No leftovers found for ticket ' + issue + '.')
+
+
 def resume_steps(store, repo, run, workspace, rerun):
     """The operator's way back after an interrupted run, as (text, [commands],
     note) steps: release the run, drop or replace its preserved worktree, rerun.
@@ -460,7 +811,7 @@ def report_conflict(repo, store, args, exc):
     rerun = 'Remove `needs-human` from ' + (issue or 'the ticket') + ' and rerun.'
     steps = resume_steps(store, repo, holder, workspace, rerun)
     why = resource + ' is held by run ' + holder + ', which ' + gone + '; no new run can start until it is released.'
-    note(why + '\n  To resume, from ' + str(repo) + ':\n' + render_steps(steps))
+    note(why + '\n  To resume, from ' + str(repo) + ':\n' + render_steps(steps) + '\n' + recovery_pointer(repo, issue))
     if not issue:
         return
     stage = Path(args.entry or 'exec').name
@@ -1074,6 +1425,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', default='.')
     sub = parser.add_subparsers(dest='action', required=True)
+    report = sub.add_parser('recovery-report')
+    report.add_argument('--repo', default=argparse.SUPPRESS)
+    report.add_argument('--ticket', required=True)
     status = sub.add_parser('status')
     status.add_argument('--run')
     waits = sub.add_parser('waits'); waits.add_argument('--issue')
@@ -1111,7 +1465,16 @@ def main():
         parser.error('run must be the 32-character ID returned by prepare/status')
     if getattr(args, 'issue', None) and not re.fullmatch(r'[A-Z][A-Z0-9]*-[0-9]+', args.issue):
         parser.error('issue must be an identifier such as TEAM-123')
+    if args.action == 'recovery-report' and not re.fullmatch(r'[A-Z][A-Z0-9]*-[0-9]+', args.ticket):
+        parser.error('ticket must be a ticket identifier')
     try:
+        if args.action == 'recovery-report':
+            try:
+                recovery_report(Path(args.repo), args.ticket)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                note('bureau: recovery report repository unavailable: ' + ascii(str(exc)))
+                return 1
+            return 0
         repo = root_for(Path(args.repo).resolve()); store = Store(repo)
         evidence = e.Store(store.root)
         if args.action == 'waits':
@@ -1191,11 +1554,19 @@ def main():
     except AdmissionStop as exc:
         return exc.code
     except Conflict as exc:
-        note('bureau conflict: ' + str(exc)); return 21
+        message = 'bureau conflict: ' + str(exc)
+        if args.action == 'release':
+            try: issue = held_issue(read(store.leases, {}), args.run)
+            except (OSError, ValueError, TypeError, AttributeError): issue = None
+            message += '\n' + recovery_pointer(repo, issue)
+        note(message); return 21
     except (ValueError, OSError, subprocess.CalledProcessError, KeyError) as exc:
         if args.action in ('wait-open', 'wait-resolve', 'observe', 'observe-open', 'evidence-gate', 'evidence-pr'):
             e.warn(); return 0
-        note('bureau: ' + str(exc)); return 1
+        message = 'bureau: ' + str(exc)
+        if args.action == 'release' and 'store' in locals():
+            message += '\n' + recovery_pointer(repo, None)
+        note(message); return 1
 
 
 if __name__ == '__main__':
