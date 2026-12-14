@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b282841f914aa7bec11d82b60d376ff48c5032f96df59aa36cd7c1ce9004fbd3">
+<meta name="bureau-source-sha256" content="65bbc5c557488e66e6961256f00d3263274581935870207196735fd205a482e4">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4798,10 +4798,14 @@ file, HTTP, HTTPS, Git and SSH transports. It refuses custom
 upload/receive-pack programs, remote helper and proxy commands, clone
 configuration overrides, <code>core.sshCommand</code>,
 <code>core.gitProxy</code>, <code>GIT_SSH*</code> and
-<code>GIT_PROXY_COMMAND</code>. Agent <code>git replace</code> is
-denied, and every boundary ancestry, reachability and object check
-disables replacement objects, including publication confirmation. Custom
-stages must publish from the trusted shell.</p>
+<code>GIT_PROXY_COMMAND</code>, except the two values that disable a
+transport: <code>GIT_SSH_COMMAND=false</code> and an empty
+<code>GIT_PROXY_COMMAND</code>, which Claude Code sets for its own
+background Git calls; they pass through unchanged. Agent
+<code>git replace</code> is denied, and every boundary ancestry,
+reachability and object check disables replacement objects, including
+publication confirmation. Custom stages must publish from the trusted
+shell.</p>
 <p>Immediately before each provider launch,
 <code>bureau_agent_boundary_begin</code> pins repository identity, the
 canonical origin publication destination (including an existing single
