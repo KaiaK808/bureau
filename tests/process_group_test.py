@@ -1050,7 +1050,8 @@ bureau_untrusted_env() {
                         patch.object(r.subprocess, 'check_output', side_effect=listings):
                     with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
                         self.inspectors[r.pg]({123456})
-                rendered = ''.join(traceback.format_exception(uncertain.exception))
+                exc = uncertain.exception
+                rendered = ''.join(traceback.format_exception(type(exc), exc, exc.__traceback__))
                 self.assertIs(uncertain.exception.__cause__, failure)
                 self.assertNotIn('PRIVATE_PROCESS_OUTPUT', rendered)
 
