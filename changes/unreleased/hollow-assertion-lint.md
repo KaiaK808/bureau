@@ -1,0 +1,3 @@
+section: Changed
+
+- Add a static test lint for repository file fallbacks, swallowed missing-file reads and conditionally skipped assertions, with adjacent reasoned `hollow-ok:` exceptions and negative controls; fail the source inventory on missing files and require new guard tests to name their negative control in pull requests. Validation: the hollow assertion lint, individual publication boundary, source inventory and Git snapshot tests, `bash tests/test_no_internal_refs.sh`, shell syntax checks, `git diff --check` and `python3 -B scripts/changelog.py check`; full-suite and hosted checks remain pending.
