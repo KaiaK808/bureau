@@ -1021,6 +1021,34 @@ bureau_untrusted_env() {
         self.assertEqual(str(uncertain.exception), 'Cannot confirm process groups stopped; '
                          'process-state inspection unavailable: unparsable process-state row (unreadable state)')
 
+    def test_inspection_retry_validates_checked_rows_before_rereading(self):
+        # A malformed checked row fails closed whether it comes before or after
+        # the unattributable row, and the second listing is never read.
+        for first in ('? S\n123456 ?\n', '123456 ?\n? S\n'):
+            with self.subTest(first=first), patch.object(r.subprocess, 'check_output',
+                    side_effect=[first, '123456 Z\n']) as ps:
+                with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
+                    self.inspectors[r.pg]({123456})
+            self.assertEqual(ps.call_count, 1)
+            self.assertEqual(str(uncertain.exception), 'Cannot confirm process groups stopped; '
+                             'process-state inspection unavailable: unparsable process-state row (unreadable state)')
+
+    def test_inspection_formatted_chain_has_no_process_output(self):
+        # The cause stays chained for diagnosis; its rendered form names the
+        # failure without the captured listing.
+        import traceback
+        for failure in (subprocess.TimeoutExpired('ps', 2, output='PRIVATE_PROCESS_OUTPUT'),
+                        subprocess.CalledProcessError(1, 'ps', output='PRIVATE_PROCESS_OUTPUT')):
+            for listings in ([failure], ['? S\n', failure]):
+                with self.subTest(failure=type(failure).__name__, retry=len(listings) == 2), \
+                        patch.dict(os.environ, {}, clear=True), \
+                        patch.object(r.subprocess, 'check_output', side_effect=listings):
+                    with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
+                        self.inspectors[r.pg]({123456})
+                rendered = ''.join(traceback.format_exception(uncertain.exception))
+                self.assertIs(uncertain.exception.__cause__, failure)
+                self.assertNotIn('PRIVATE_PROCESS_OUTPUT', rendered)
+
     def test_inspection_retry_failure_reports_cause_without_process_output(self):
         for failure, cause in ((PermissionError(errno.EACCES, 'PRIVATE_PROCESS_OUTPUT'),
                                 f'OS error (errno {errno.EACCES})'),

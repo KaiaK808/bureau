@@ -89,13 +89,17 @@ def inspect_groups(groups):
             output = subprocess.check_output(['/bin/ps', '-axo', 'pgid=,stat='], text=True,
                                              stderr=subprocess.DEVNULL, timeout=timeout)
             active = set()
+            retry = False
             for line in output.splitlines():
                 parts = line.split()
                 try: group = int(parts[0]) if parts and parts[0].isdigit() else None
                 except ValueError: group = None
                 if group is None:
-                    # Discard an unattributable snapshot and read it once more.
-                    if attempt == 0: break
+                    # Read an unattributable snapshot once more, but only after
+                    # every checked row of this listing has been validated.
+                    if attempt == 0:
+                        retry = True
+                        continue
                     bad_row = 'unreadable group'
                 elif group not in checked:
                     continue
@@ -110,7 +114,7 @@ def inspect_groups(groups):
                     if not parts[1].startswith('Z'): active.add(group)
                     continue
                 raise ValueError('incomplete process-state row')
-            else:
+            if not retry:
                 return active
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         if isinstance(exc, subprocess.TimeoutExpired):
