@@ -42,6 +42,7 @@ printf '{}\n' > "$D/repo/.bureau.json"
 git -C "$D/repo" checkout -q --detach
 git -C "$D/repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "work on a detached HEAD"
 (cd "$D/repo" && BRANCH=feat/x BUREAU_CONFIG="$D/repo/.bureau.json" /bin/bash -c "set -euo pipefail; source \"$REPO_ROOT/templates/scripts/bureau-config.sh\"; $FN
+bureau_publication_prepare
 push_branch_loud 'detached'") >/dev/null 2>&1
 git -C "$D/origin.git" rev-parse --verify --quiet refs/heads/feat/x >/dev/null \
   || fail "push_branch_loud did not push a detached HEAD to its branch"

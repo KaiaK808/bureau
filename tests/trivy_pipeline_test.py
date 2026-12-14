@@ -323,6 +323,10 @@ class QATests(unittest.TestCase):
                 value=self.run_case(case);blocked='blocking' in case
                 self.assertEqual(value['code'],'25' if blocked else '0',value['stdout']+value['stderr'])
                 self.assertEqual(len(value['receipts']),0 if 'helper-failure' in case else 1)
+                self.assertEqual(value['head'],value['published'])
+                if case.startswith('no-harness'):
+                    self.assertEqual(value['snapshot']['prompt'],'')
+                    self.assertEqual(value['receipts'][0]['head'],value['published'])
                 if blocked:
                     self.assertNotIn('move_issue\tTEAM-1\tstate-build-review',value['snapshot']['calls']);self.assertIn('needs-human',value['snapshot']['calls'])
                 else:self.assertIn('move_issue\tTEAM-1\tstate-build-review',value['snapshot']['calls'])

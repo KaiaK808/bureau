@@ -126,6 +126,8 @@ TEST_CMD='echo test-ran; exit '"$TEST_EXIT"
 touch "$QA_LOG_PATH"
 bureau_archive_evidence() { return 1; }
 bureau_archive_evidence_dir_log() { return 1; }
+bureau_boundary_session_ending() { :; }
+bureau_boundary_session_cleanup() { :; }
 rm() { return 1; }
 ''' + helper + "\ntrap '" + name + " || true; echo cleanup-routed' EXIT\nexit " + str(code), closed_stderr=closed)
                         self.assertEqual(result.returncode, code, result.stderr)

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="a0f07f8a2b8711029fff96ee8e01b5854bb50321f2b35cfaa712de6464f580f1">
+<meta name="bureau-source-sha256" content="7fd684e1dbdb1619353879d4d8c898a551d5d1dca4564335be30f06c24bdddfd">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -41,15 +41,16 @@ mediated agent <code>gh</code> invocation, an unexplained ticket-ref
 change or a changed PR snapshot (including an unexpected merge) returns
 25 with <code>human_hold</code>, <code>needs-human</code>, a bounded
 reconciliation comment and the existing alert, separately from the
-silence watchdog. Timeout 124 and cancellation 130 retain their exits
-and any publication hold. A forward base advance returns 20 for fresh
-preparation, including a bypass publication of stage commits that is
-indistinguishable from an independent advance; protected-ref deletions
-and non-forward base rewrites hold with 25. The PR snapshot runs before
-base advancement classification, so an observed unexpected merge holds
-with 25. Persistent bypass detection reports an already completed remote
-effect and cannot undo it; it does not authorize merged-PR crash
-recovery. See <a
+silence watchdog. Git/GitHub command denials retain timeout 124 and
+cancellation 130 and any publication hold; a detected protected-path
+change takes precedence over a provider timeout with 25. A forward base
+advance returns 20 for fresh preparation, including a bypass publication
+of stage commits that is indistinguishable from an independent advance;
+protected-ref deletions and non-forward base rewrites hold with 25. The
+PR snapshot runs before base advancement classification, so an observed
+unexpected merge holds with 25. Persistent bypass detection reports an
+already completed remote effect and cannot undo it; it does not
+authorize merged-PR crash recovery. See <a
 href="configuration.html#agent-git-publication-boundary">agent Git
 publication boundary</a>.</p>
 <h2 id="exit-code-table">Exit code table</h2>
@@ -825,7 +826,28 @@ conflict diagnostics and the inline blocked-merge notice cannot replace
 their selected state or exit when withheld. Publication scopes suspend
 xtrace before text or credential expansion and restore the previous
 trace state and callback status on return; terminal exits and errexit
-retain their original behavior.</p></main>
+retain their original behavior.</p>
+<p>Protected-path publication validation uses 25 for an agent change to
+a protected path, with a durable publication hold, needs-human, affected
+paths and commit IDs, no publication and no handoff. This includes
+protected edits made by a timed-out or failed provider. Missing or
+incomplete validation refuses publication with 24 when the boundary is
+unavailable; the pending record precedes agent launch and also gates
+EXIT preservation. A trusted base advance still requests fresh
+preparation with 20. Every automatic merge requires a clean
+protected-path scan and a matching trusted publication record for its
+exact PR head, independently of charter enrollment; protected changes or
+missing/stale proof route to human inspection and merge with 25. No
+numeric exit code was added.</p>
+<p>A protected-path hold discovered during preparation uses the same 25
+reporting path as publication: needs-human, a bounded comment and alert,
+and the human_hold signal. Spec recovery keeps that ticket held instead
+of returning it to Triage. Unsafe private-history metadata, including
+shallow history, returns 24; remote read or fetch failures retain 18.
+Invalid trusted history-deadline settings also return 24. Store cleanup
+never replaces an already selected outcome. Cancellation remains 130,
+provider timeout remains 124 unless a protected-path finding establishes
+25, and a reconciliation base race retains 20.</p></main>
 </div>
 </body>
 </html>

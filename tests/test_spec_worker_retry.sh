@@ -22,7 +22,8 @@ setup_worker() {
   mkdir -p "$SEED/specs/003-older-feature"
   echo older > "$SEED/specs/003-older-feature/spec.md"
   printf 'calls.log\nfake_claude_counter\nprompts.log\nstderr.log\nspecify-input\nspecify-branch\n' > "$SEED/.gitignore"
-  git -C "$SEED" add specs .specify/scripts .gitignore
+  # The harness excludes installed helper copies; this fixture pins its own.
+  git -C "$SEED" add specs .gitignore && git -C "$SEED" add -f .specify/scripts
   git -C "$SEED" commit -qm 'worker fixture with pinned helper'
   git -C "$SEED" push -q origin main
   printf '{"repo":{"base_branch":"main"}}\n' > "$SEED/.bureau.json"

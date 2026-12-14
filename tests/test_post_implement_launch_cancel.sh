@@ -26,6 +26,12 @@ export CASE_DIR="$1" TMPDIR="$1"
 _BUREAU_SCRIPTS_DIR="$2"
 ISSUE=TST-1; BRANCH=fixture; TOTAL_TIMEOUT=30; STATUS=COMPLETE; COMMITS_TOTAL=1
 EXIT_PUSH_ARMED=1; IMPLEMENT_GATE_TMP="$1/gate"; mkdir -p "$IMPLEMENT_GATE_TMP"
+# Content validation is covered by the real protected-path driver. This
+# fixture isolates fork registration, signal masking, joins and preservation.
+bureau_agent_boundary_begin() { :; }
+bureau_agent_boundary_end() { :; }
+bureau_boundary_session_ending() { :; }
+bureau_boundary_session_cleanup() { :; }
 # Keep the capture pipe open until the wrapper has exited, even when a broken
 # stage exits first. communicate() therefore drains the negative control too.
 exec 9>&2

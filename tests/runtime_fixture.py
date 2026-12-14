@@ -35,3 +35,24 @@ def without_boundary(test, environ, directory, original_path):
     del result['GH_CONFIG_DIR']
     del result['GH_PROMPT_DISABLED']
     return result
+
+
+def confine_codex_tmp(scripts):
+    """Namespace private fixture allocations for a workspace-confined run."""
+    prefix = os.environ.get('BUREAU_TEST_CODEX_TMP_PREFIX', '')
+    if not Path(prefix).is_absolute(): return
+    scripts = Path(scripts).resolve()
+    parent = Path(prefix).parent.resolve()
+    assert parent.is_dir() and parent != scripts.parent and scripts.parent not in parent.parents
+    path = scripts / 'bureau-provider.py'
+    source = path.read_text()
+    anchor = "prefix='bureau-codex-'"
+    replacement = 'prefix=' + repr(prefix)
+    if replacement in source: return
+    assert source.count(anchor) == 1, 'Codex allocation prefix changed'
+    path.write_text(source.replace(anchor, replacement))
+
+
+if __name__ == '__main__':
+    import sys
+    confine_codex_tmp(sys.argv[1])

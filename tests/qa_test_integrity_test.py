@@ -27,7 +27,7 @@ a, e = c.a, c.e
 
 class IntegrityTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix='.qa-integrity-fixture-', dir=ROOT)
+        temp = tempfile.TemporaryDirectory(prefix='.qa-integrity-fixture-', dir=os.environ.get('TMPDIR', ROOT))
         self.addCleanup(temp.cleanup); self.root = Path(temp.name)
         self.repo = self.root / 'repo'; self.repo.mkdir()
         self.env = {**os.environ, **git_maintenance.OFF_ENV, 'TMPDIR':str(self.root),

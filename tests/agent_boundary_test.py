@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
+import time
 import subprocess
 import struct
 import sys
@@ -235,6 +237,39 @@ class BoundaryTests(unittest.TestCase):
                 self.assertTrue(marker.exists())
         self.fixture(check)
 
+    def test_claude_code_background_git_environment_passes(self):
+        # Claude Code's own git calls carry GIT_SSH_COMMAND=false, an empty
+        # GIT_PROXY_COMMAND, no allowed protocol and aliases. They publish
+        # nothing and must not count as attempts; other values still deny.
+        hardened = {'GIT_SSH_COMMAND':'false', 'GIT_PROXY_COMMAND':'', 'GIT_ALLOW_PROTOCOL':'/',
+                    'GIT_TERMINAL_PROMPT':'0', 'GIT_CONFIG_PARAMETERS':"'alias.remote-none=version' "
+                    "'alias.remote-none.command=version' 'fetch.bundleURI=' 'help.autocorrect=0'"}
+        prefix = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=', '-c', 'safe.bareRepository=explicit',
+                  '-c', 'protocol.file.allow=never', '-c', 'core.askPass=', '-c', 'log.showSignature=false']
+        def check(f):
+            tracked = f.git('ls-files').split('\n')[0]
+            self.assertTrue(tracked)
+            calls = [['rev-parse', '--show-toplevel'],
+                     [*prefix, 'rev-parse', '--is-inside-work-tree', '--show-cdup', '--absolute-git-dir'],
+                     [*prefix, '--no-optional-locks', 'status', '--short', '--ignore-submodules=dirty'],
+                     [*prefix, '--no-optional-locks', 'log', '--no-color', '--oneline', '--encoding=none', '-n', '5'],
+                     [*prefix, 'config', '--includes', '-z', '--show-scope', '--list']]
+            calls.append([*prefix, 'ls-files', '-z', '--error-unmatch', '--', tracked])
+            with patch.dict(f.env, hardened):
+                for args in calls:
+                    p, events = f.wrapped(args, label='claude-' + args[-1].strip('-')[:12])
+                    self.assertEqual(p.returncode, 0, (args, p.stderr))
+                    self.assertEqual(events.read_text(), '', args)
+            for name, value in (('GIT_SSH_COMMAND', 'fixture-command'), ('GIT_SSH_COMMAND', 'false; fixture-command'),
+                                ('GIT_SSH_COMMAND', ' false'), ('GIT_SSH_COMMAND', ''), ('GIT_SSH', 'false'),
+                                ('GIT_SSH_VARIANT', 'ssh'), ('GIT_PROXY_COMMAND', 'fixture-command'),
+                                ('GIT_PROXY_COMMAND', ' ')):
+                with patch.dict(f.env, {**hardened, name:value}):
+                    p, events = f.wrapped(['log', '-1'], label='deny-' + name.lower())
+                    self.assertEqual(p.returncode, 25, (name, value, p.stderr))
+                    self.assertNotIn('fixture-command', events.read_text())
+        self.fixture(check)
+
     def test_missing_git_and_protected_ticket_refuse_preparation(self):
         def check(f):
             empty = f.root / 'empty-bin'; empty.mkdir()
@@ -404,23 +439,18 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(saved['base_tips']['refs/heads/main'], f.base)
         self.fixture(check)
 
-    def test_unchanged_pass_skips_evidence_fetch_and_evidence_failure_is_optional(self):
+    def test_unchanged_pass_skips_optional_evidence_and_required_validation_still_runs(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
-            transport = f.b.transport
-            fetches = []
-            def refuse_fetch(pin, args, code, **kwargs):
-                if args[0] == 'fetch':
-                    fetches.append(args)
-                    raise boundary.BoundaryError(18, 'Evidence fetch unavailable')
-                return transport(pin, args, code, **kwargs)
-            with patch.object(f.b, 'transport', side_effect=refuse_fetch):
+            with patch.object(f.b, 'transport', wraps=f.b.transport) as transport, \
+                    patch.object(f.b, 'stage_commits', side_effect=boundary.BoundaryError(18, 'Evidence unavailable')) as evidence:
                 self.assertEqual(f.end(), 0)
-                self.assertEqual(fetches, [])
+                evidence.assert_not_called()
+                self.assertEqual([call for call in transport.call_args_list if call.args[1][0] == 'fetch'], [])
                 self.assertIsNone(json.loads(f.snapshot.read_text())['stage_commits'])
                 head = f.commit('stage evidence unavailable')
                 self.assertEqual(f.end(), 0)
-                self.assertEqual(len(fetches), 1)
+                evidence.assert_called_once()
             saved = json.loads(f.snapshot.read_text())
             self.assertEqual(saved['end_head'], head)
             self.assertIsNone(saved['stage_commits'])
@@ -665,6 +695,7 @@ class BoundaryTests(unittest.TestCase):
     def test_publication_confirmation_ignores_replacement_ancestry(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
+            self.assertEqual(f.end(), 0)
             unpublished = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: unpublished root')
             fake = f.git('commit-tree', f.base + '^{tree}', '-p', unpublished, '-m', 'test: fake publication')
             f.git('replace', f.base, fake)
@@ -689,6 +720,7 @@ class BoundaryTests(unittest.TestCase):
     def test_graft_cannot_confirm_unpublished_commit(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
+            self.assertEqual(f.end(), 0)
             unpublished = f.git('commit-tree', f.base + '^{tree}', '-m', 'test: unpublished root')
             (f.repo / '.git/info/grafts').write_text(f.base + ' ' + unpublished + '\n')
             f.git('--no-replace-objects', 'merge-base', '--is-ancestor', unpublished, f.base)
@@ -795,7 +827,7 @@ class BoundaryTests(unittest.TestCase):
                                      b'store --file=.git/probe-credentials\n')
         self.fixture(check)
 
-    def test_private_history_has_independent_objects_sanitized_environment_and_cleanup(self):
+    def test_private_history_has_independent_objects_sanitized_environment_and_reuse(self):
         def check(f):
             f.git('config', 'core.commitGraph', 'true')
             self.assertEqual(f.begin(), 0)
@@ -820,25 +852,26 @@ class BoundaryTests(unittest.TestCase):
                 self.assertEqual(env['GIT_REPLACE_REF_BASE'], 'refs/bureau-empty-replace/')
                 self.assertEqual(f.b.history_read(context, 'config', '--bool', 'core.commitGraph').stdout, b'false\n')
                 self.assertEqual(f.b.history_read(context, 'rev-parse', '--is-shallow-repository').stdout, b'false\n')
-            self.assertFalse(gitdir.parent.exists())
+            self.assertTrue(gitdir.parent.exists())
             with patch.dict(os.environ, {**injected, 'TMPDIR':str(f.repo)}):
                 with f.b.history(pin, [f.base]) as context:
                     self.assertTrue(f.b.ancestor(context, f.base, f.base))
-            self.assertFalse(Path(context[0][1].split('=', 1)[1]).parent.exists())
-            transport = f.b.transport
+            self.assertEqual(Path(context[0][1].split('=', 1)[1]), gitdir)
+            fresh = boundary.Boundary(f.repo, f.root / 'shallow.json')
+            transport = fresh.transport
             paths = []
-            def shallow_fetch(pin, args, code, context=None):
-                result = transport(pin, args, code, context=context)
+            def shallow_fetch(pin, args, code, context=None, **kwargs):
+                result = transport(pin, args, code, context=context, **kwargs)
                 gitdir = Path(context[0][1].split('=', 1)[1])
                 paths.append(gitdir.parent)
                 (gitdir / 'shallow').write_text(f.base + '\n')
                 return result
-            with patch.object(f.b, 'transport', side_effect=shallow_fetch):
+            with patch.object(fresh, 'transport', side_effect=shallow_fetch):
                 with self.assertRaises(boundary.BoundaryError) as incomplete:
-                    with f.b.history(pin, [f.base]): self.fail('Shallow history accepted')
-                self.assertEqual(incomplete.exception.code, 18)
+                    with fresh.history(pin, [f.base]): self.fail('Shallow history accepted')
+                self.assertEqual(incomplete.exception.code, 24)
             self.assertTrue(paths)
-            self.assertTrue(all(not path.exists() for path in paths))
+            self.assertTrue(all((path / 'repo.git/shallow').exists() for path in paths))
         self.fixture(check)
 
     def test_exit_code_docs_keep_forward_advances_separate_from_rewrite_holds(self):
@@ -1226,6 +1259,9 @@ bureau_agent_boundary_begin implement "$2"
     def test_persisted_blocked_exact_integer_and_documented_outcomes(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
+            # 4e54ee0 persists pending validation at begin; finish the seed pass
+            # before saving an idle pin for the blocked-code compatibility checks.
+            self.assertEqual(f.end(), 0)
             original = json.loads(f.state.read_text())
             saved = f.snapshot.read_bytes()
             invalid = (3, 256, -256, True, False, None, 0.0, 18.0, 'fixture-private-state', [], {})
@@ -1287,7 +1323,9 @@ bureau_agent_boundary_begin implement "$2"
                         self.assertEqual(json.loads(f.state.read_text())['blocked'], code)
                         self.assertNotIn(b'fixture-private-state', result.stdout + result.stderr)
             for key in original:
-                if key == 'pr_target': continue  # Optional until PR discovery completes.
+                # Optional until PR discovery completes, or filled in lazily by the
+                # protected-path checks; a pin without them is an earlier valid state.
+                if key in ('pr_target', 'paths', 'history_limits'): continue
                 with self.subTest(missing=key):
                     damaged = dict(original); del damaged[key]
                     boundary.atomic(f.state, damaged)
@@ -1641,6 +1679,7 @@ bureau_agent_boundary_begin implement "$2"
             # the remote is readable again; no permanent configuration switch.
             fresh = boundary.Boundary(f.repo, f.root / 'fresh.json')
             self.assertEqual(fresh.begin('ticket', 'main', '', f.root / 'fresh.snapshot', 'implement'), 0)
+            self.assertEqual(fresh.end(f.root / 'fresh.snapshot', f.attempts), 0)
             self.assertEqual(fresh.publish('ticket', 'main', '', head, None), 0)
         self.fixture(check)
 
@@ -1663,6 +1702,7 @@ bureau_agent_boundary_begin implement "$2"
             self.assertEqual(f.tip('ticket'), f.base)
             fresh = boundary.Boundary(f.repo, f.root / 'fresh.json')
             self.assertEqual(fresh.begin('ticket', 'main', '', f.root / 'fresh.snapshot', 'implement'), 0)
+            self.assertEqual(fresh.end(f.root / 'fresh.snapshot', f.attempts), 0)
             self.assertEqual(fresh.publish('ticket', 'main', '', head, None), 0)
         self.fixture(check)
 
@@ -1681,7 +1721,7 @@ bureau_agent_boundary_begin implement "$2"
     def askpass_fixture(self, f):
         # A trusted fixture must live outside the universal temporary roots.
         # The simulated agent checkout remains in its separate temp directory.
-        trusted = tempfile.TemporaryDirectory(prefix='.askpass-fixture-', dir=ROOT)
+        trusted = tempfile.TemporaryDirectory(prefix='.askpass-fixture-', dir=os.environ.get('BUREAU_TEST_TRUSTED_TMPDIR', ROOT))
         self.addCleanup(trusted.cleanup)
         operator = Path(trusted.name) / 'operator helpers'; operator.mkdir()
         scratch = f.root / 'agent scratch'; scratch.mkdir()
@@ -1789,8 +1829,6 @@ bureau_agent_boundary_begin implement "$2"
                         if location == 'reused-pass-temp':
                             helper = trusted
                             os.environ[variable] = str(helper)
-                            self.assertEqual(f.begin(), 0)
-                            f.snapshot.unlink()
                             extra = ['--agent-temp', str(helper.parent)]
                         elif location == 'linked':
                             linked = f.root / 'linked checkout'
@@ -1828,6 +1866,16 @@ bureau_agent_boundary_begin implement "$2"
                                       'bureau_agent_boundary_begin implement "$2" "$3"')
                             command = ['/bin/bash', '-c', script, 'fixture', str(SCRIPTS / 'bureau-config.sh'),
                                        str(f.snapshot), extra[1]]
+                            if location == 'reused-pass-temp':
+                                # Establish the first pass through the same shell
+                                # so its pin includes the frozen validator. A
+                                # Python-only pin is refused before askpass checks.
+                                first = subprocess.run(command[:-1] + [''], cwd=f.repo, env=env,
+                                                       capture_output=True, text=True, timeout=15)
+                                self.assertEqual(first.returncode, 0, first.stderr)
+                                self.assertTrue(Path(str(f.state) + '.code/bureau-boundary.py').is_file())
+                                self.assertTrue(Path(str(f.state) + '.checksums').is_file())
+                                f.snapshot.unlink()
                         result = subprocess.run(command, cwd=f.repo,
                                                 env=env, capture_output=True, text=True, timeout=15)
                         self.assertEqual(result.returncode, 24, result.stderr)
@@ -2337,6 +2385,7 @@ set +x
                     b = boundary.Boundary(f.repo, f.state, str(config))
                     self.assertEqual(b.begin('ticket', 'main', '', f.snapshot, 'implement'), 0)
                     head = f.commit('shell hook policy')
+                    self.assertEqual(b.end(f.snapshot, f.attempts), 0)
                     self.assertEqual(b.publish('ticket', 'main', '', head, None), 0)
                     self.assertEqual(marker.exists(), mode is not False)
                 self.fixture(check)
@@ -2375,7 +2424,7 @@ BUREAU_RUNTIME=fixture/runtime.py
 bureau_ticket_checkpoint() { :; }
 bureau_agent_boundary_begin() { FIXTURE_SNAPSHOT=$2; }
 bureau_agent_boundary_end() { return "$FIXTURE_AFTER"; }
-bureau_boundary_command() { return 24; }
+bureau_boundary_command() { [ "$1" = protected-status ] && [ "$FIXTURE_PROTECTED" = 1 ]; }
 bureau_boundary_hold() { printf held > "$FIXTURE_HOLD"; }
 bureau_silence_hold() { exit 99; }
 bureau_boundary_refresh() { exit 98; }
@@ -2384,16 +2433,69 @@ bureau_without_secrets() {
   return "$FIXTURE_PROVIDER"
 }
 ''' + runner + '\nrun_stage_for implement fixture\n'
-            for provider, after, attempt, expected in ((0, 18, 1, 25), (25, 18, 1, 25),
-                                                       (24, 18, 1, 25), (124, 18, 1, 124),
-                                                       (130, 18, 1, 130), (0, 18, 0, 18), (0, 0, 0, 0)):
+            for provider, after, attempt, protected, expected in (
+                    (0, 18, 1, 0, 25), (25, 18, 1, 0, 25), (24, 18, 1, 0, 25),
+                    (124, 18, 1, 0, 124), (130, 18, 1, 0, 130), (0, 18, 0, 0, 18), (0, 0, 0, 0, 0),
+                    (124, 25, 0, 0, 124), (130, 25, 0, 0, 130),
+                    (124, 25, 0, 1, 25), (130, 25, 0, 1, 130)):
                 with self.subTest(provider=provider, after=after, attempt=attempt):
                     marker.unlink(missing_ok=True)
                     result = subprocess.run(['/bin/bash', '-c', script], capture_output=True, text=True, timeout=10,
                                             env={**os.environ, 'FIXTURE_PROVIDER':str(provider), 'FIXTURE_AFTER':str(after),
-                                                 'FIXTURE_ATTEMPT':str(attempt), 'FIXTURE_HOLD':str(marker)})
+                                                 'FIXTURE_ATTEMPT':str(attempt), 'FIXTURE_PROTECTED':str(protected),
+                                                 'FIXTURE_HOLD':str(marker)})
                     self.assertEqual(result.returncode, expected, result.stderr)
-                    self.assertEqual(marker.exists(), attempt == 1)
+                    self.assertEqual(marker.exists(), attempt == 1 or after == 25)
+
+
+    def test_group_signal_joins_and_validates_before_exit_preservation(self):
+        with tempfile.TemporaryDirectory(prefix='boundary-signal-') as scratch:
+            root = Path(scratch)
+            child_source = root / 'provider.py'
+            child_source.write_text('import os, signal, sys\nfrom pathlib import Path\n'
+                'root=Path(os.environ["FIXTURE_ROOT"])\n'
+                'def stop(*args):\n    (root/"joined").touch()\n    sys.exit(130)\n'
+                'signal.signal(signal.SIGTERM, stop)\n(root/"ready").touch()\nsignal.pause()\n')
+            implement = (SCRIPTS / 'implement-pipeline.sh').read_text()
+            install = implement[implement.index('# Capture alongside EXIT installation'):
+                                implement.index('\n# /goal-driven path.')]
+            script = self.function('bureau-config.sh', 'run_stage_for') + '\n' + \
+                     self.function('implement-pipeline.sh', '_push_on_exit') + r'''
+set -euo pipefail
+cd "$FIXTURE_ROOT"
+BUREAU_CONFIG=fixture BUREAU_RUNTIME=fixture/runtime.py
+IMPLEMENT_GATE_TMP=$(mktemp -d); EXIT_PUSH_ARMED=1
+bureau_ticket_checkpoint() { :; }
+bureau_agent_boundary_begin() { :; }
+bureau_agent_boundary_end() {
+  test -f joined || return 24
+  : > validated
+}
+bureau_without_secrets() { "$FIXTURE_PYTHON" "$FIXTURE_ROOT/provider.py"; }
+_stop_post_implement_runner() { :; }
+bureau_boundary_session_ending() { :; }
+bureau_boundary_session_cleanup() { :; }
+_implement_process_checkpoint() { :; }
+push_if_ahead() { test -f validated && : > published; }
+''' + install + '\nresult=$(run_stage_for implement fixture)\n'
+            proc = subprocess.Popen(['/bin/bash', '-c', script],
+                env={**os.environ, 'FIXTURE_ROOT':str(root), 'FIXTURE_PYTHON':sys.executable},
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            try:
+                deadline = time.monotonic() + 10
+                while not (root/'ready').exists() and proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue((root/'ready').exists(), 'provider never became ready')
+                os.killpg(proc.pid, signal.SIGTERM)
+                out, err = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 143, out + err)
+                self.assertTrue((root/'joined').exists(), 'provider was not joined')
+                self.assertTrue((root/'validated').exists(), 'signal skipped boundary completion')
+                self.assertTrue((root/'published').exists(), 'validated ordinary work was not preserved')
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.communicate(timeout=10)
 
     def test_merge_refresh_preserves_boundary_results_and_reports_fresh_preparation(self):
         refresh = self.function('merge-pipeline.sh', 'refresh_owned_merge_base')

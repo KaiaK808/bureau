@@ -21,7 +21,7 @@
 
 set -uo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")" && cd .. && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && cd .. && pwd)"
 REAL_BUREAU_CONFIG="$REPO_ROOT/templates/scripts/bureau-config.sh"
 REAL_MERGE_PIPELINE="$REPO_ROOT/templates/scripts/merge-pipeline.sh"
 export MERGE_REVIEW_FAKE="$REPO_ROOT/tests/lib/merge-review-fake.py"
@@ -101,6 +101,9 @@ get_issue_branch()         { echo get_issue_branch >> "$STUB_DIR/linear.log"; ec
 pipeline_pick_next()       { echo pipeline_pick_next >> "$STUB_DIR/linear.log"; echo "EXP-1"; }
 alert_telegram()           { :; }
 _bureau_gh_owner_repo()    { echo "test-owner/test-repo"; }
+# These legacy gate fixtures use synthetic object IDs. Protected publication
+# and real-file-remote merge integration live in protected_paths_test.py.
+bureau_merge_protected_paths() { :; }
 OVERRIDES
 
   # gh stub. Routes by argv prefix, returns canned JSON from $STUB_DIR, and

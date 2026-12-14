@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="fb9cc8bc888eac3b5d16733daf2225de0d819bfecd8d2b2ed73dd798b7bc1346">
+<meta name="bureau-source-sha256" content="0f8b0e3c11baf184a3ccd255a5429c54ef70912a5243a5ee0f7267ec5179667f">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2057,16 +2057,25 @@ the early cap check uses a Linear snapshot, while the common-directory
 spec-admission lock serializes the authoritative reservation and Spec
 move for every updated driver, including pending moves absent from
 lagging snapshots.</p>
+<p>Every automatic merge requires the protected-path gate and a
+successful trusted publication record for the exact PR head. This rule
+applies to unenrolled repositories and cannot be disabled by CI toggles,
+charter exceptions or checkout configuration. Missing or stale proof and
+protected changes require human inspection and merge with exit 25. Both
+evaluations in <code>evaluate_merge_gates()</code> enforce it. See <a
+href="#protected-publication-validation">protected publication
+validation</a>.</p>
 <h3 id="merge-charter-foundation">Merge charter foundation</h3>
 <p>The charter is off by default. An unenrolled merge run adds one local
 <code>git rev-parse --is-bare-repository --show-toplevel --git-common-dir</code>
 read to locate enrollment from the working directory, with no additional
-GitHub CLI or network calls, charter files or policy gates. This also
-applies when the declaration is omitted or has
-<code>enabled: false</code>. An enabled block alone activates no gate:
-enrollment is an explicit maintainer operation outside the checkout,
-never a side effect of installation, migration or scripts resync. Doctor
-validates explicit declarations even while disabled.</p>
+charter GitHub CLI or network calls, charter files or charter policy
+gates. The mandatory protected-path and publication-proof gate still
+runs independently. This also applies when the declaration is omitted or
+has <code>enabled: false</code>. An enabled block alone activates no
+gate: enrollment is an explicit maintainer operation outside the
+checkout, never a side effect of installation, migration or scripts
+resync. Doctor validates explicit declarations even while disabled.</p>
 <div class="sourceCode" id="cb11"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
 <span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">&quot;agents&quot;</span><span class="fu">:</span> <span class="fu">{</span></span>
@@ -4798,10 +4807,17 @@ file, HTTP, HTTPS, Git and SSH transports. It refuses custom
 upload/receive-pack programs, remote helper and proxy commands, clone
 configuration overrides, <code>core.sshCommand</code>,
 <code>core.gitProxy</code>, <code>GIT_SSH*</code> and
-<code>GIT_PROXY_COMMAND</code>. Agent <code>git replace</code> is
-denied, and every boundary ancestry, reachability and object check
-disables replacement objects, including publication confirmation. Custom
-stages must publish from the trusted shell.</p>
+<code>GIT_PROXY_COMMAND</code>, except the two exact values Claude Code
+sets for its own background Git calls, which pass through unchanged:
+<code>GIT_SSH_COMMAND=false</code>, which makes any SSH connection run
+the <code>false</code> program and fail, and an empty
+<code>GIT_PROXY_COMMAND</code>, which configures no proxy command.
+Neither value blocks a transport by itself; Claude Code blocks
+transports for those calls with <code>GIT_ALLOW_PROTOCOL=/</code>. Agent
+<code>git replace</code> is denied, and every boundary ancestry,
+reachability and object check disables replacement objects, including
+publication confirmation. Custom stages must publish from the trusted
+shell.</p>
 <p>Every provider child also receives a <code>gh</code> wrapper that
 denies every invocation, including reads, merges, aliases, extensions,
 authentication and REST or GraphQL commands. This is command mediation,
@@ -4882,6 +4898,12 @@ hexadecimal object IDs of one format; only the ticket tip may be null in
 a pin. Optional PR metadata requires a positive exact integer number and
 an owner/repository string together; a saved PR target must be a valid
 protected branch. Unknown fields are invalid.</p>
+<p>New pins also contain <code>history_limits</code>, an exact map of
+<code>initial_fetch_seconds</code>,
+<code>incremental_fetch_seconds</code> and <code>read_seconds</code>
+with the integer bounds documented below. Older pins may omit this map
+and use the frozen validator's defaults. When present, partial maps,
+unknown keys and invalid values are rejected.</p>
 <p>Stage snapshots require the matching repository digest, an exact
 before-tip map with nonnull protected tips, a commit ID, a nonempty
 control-free stage string and either null PR data or the pinned open PR
@@ -5019,16 +5041,18 @@ exit while retaining any publication hold.</p>
 failed remote reads return 18 and prohibit publication, including a
 failure before the first pin is complete. That session retains a failure
 marker and cannot reopen publication when the remote recovers; use fresh
-preparation in a new stage session. A known publication denial keeps
-exit 25 over a later read failure, while timeout 124 and cancellation
-130 retain precedence. An independently advanced base invalidates the
-snapshot with exit 20 and a fresh-preparation message, without an
-injection accusation or <code>needs-human</code>. Review handoff reports
-request fresh preparation where supported. Commit provenance uses
-reachability only: stage-added commits are reachable from end HEAD and
-are not reachable from start HEAD or from the protected base tips Bureau
-reads from the pinned remote at the end using its own credentials.
-Bureau fetches those exact tips for ancestry checks; object presence,
+preparation in a new stage session. A known command-publication denial
+keeps exit 25 over a later read failure, while timeout 124 and
+cancellation 130 retain their existing command-boundary precedence. A
+detected protected-path change instead takes precedence over a provider
+timeout with 25. An independently advanced base invalidates the snapshot
+with exit 20 and a fresh-preparation message, without an injection
+accusation or <code>needs-human</code>. Review handoff reports request
+fresh preparation where supported. Commit provenance uses reachability
+only: stage-added commits are reachable from end HEAD and are not
+reachable from start HEAD or from the protected base tips Bureau reads
+from the pinned remote at the end using its own credentials. Bureau
+fetches those exact tips for ancestry checks; object presence,
 wrapped-fetch object deltas and local tracking refs such as
 <code>origin/main</code> grant no exemption. History predating
 preparation keeps its provenance through start HEAD. End snapshots
@@ -5050,37 +5074,38 @@ publication; they cannot reverse a remote write that already
 happened.</p>
 <p>Trusted ancestry and reachability checks, including rewrite
 classification, optional stage evidence and publication confirmation,
-run in a fresh Bureau-owned bare Git directory under the system
-temporary directory. This directory has mode 0700 and an independent
-object store, with no links or alternates to checkout objects and no
-checkout configuration paths. It exists only during that history
-operation and is removed on success or failure. Bureau fetches complete,
-unfiltered history for the needed protected or ticket tips from the
-pinned remote using its pinned credentials; it rejects shallow history.
-Unchanged agent passes perform remote-ref reads without fetching
-history. Changed HEAD or remote tips trigger optional evidence fetching;
-changed protected bases also trigger the required ancestry fetch, and
-confirmation fetches the ticket history. Each operation gets a separate
-store, so optional local evidence cannot influence required remote
-ancestry. Unpublished stage commits and start HEAD are copied as raw,
-hash-checked commit objects for optional evidence; their parent walks
-run only in the private store, and unavailable commits leave evidence
-null. Trusted commands clear inherited Git environment variables,
-including repository, worktree, common directory, object directory,
-alternates, index, namespace, shallow file, configuration injection and
-executable-path selectors. The shell's protocol restriction, SSH
-selection and terminal-prompt settings are retained, together with the
-askpass values captured at boundary preparation. They use an empty graft
-file, an empty replacement-ref namespace,
+run in a session-owned bare Git directory beside boundary state in the
+Git common directory. This directory has mode 0700 and independent
+objects, with no links or alternates to checkout objects and no checkout
+configuration paths. Bureau fetches complete, unfiltered history for the
+needed protected or ticket tips from the pinned remote using its pinned
+credentials. Remote read or fetch failures retain 18; unsafe
+private-store metadata follows the unavailable-boundary classification
+in <a href="exit-codes.html">exit codes</a>. Unchanged agent passes skip
+only optional stage evidence; mandatory protected-path validation still
+reads trusted history. Only validated remote tips become negotiation
+refs. Unpublished stage commits and start HEAD are copied as raw,
+hash-checked commit objects; required validation also copies
+hash-checked trees. These imported objects never become remote
+provenance or negotiation refs. Parent walks run only in the private
+store. Unavailable optional evidence remains null; unavailable required
+validation refuses publication. Trusted commands clear inherited Git
+repository, worktree, common-directory, object, alternate, index,
+namespace, shallow, configuration and executable-path selectors. The
+shell's protocol restriction, SSH selection and terminal-prompt settings
+are retained, together with the askpass values captured at boundary
+preparation. Each call recreates an empty regular graft file without
+following symlinks, and store validation checks it again. Store
+validation also refuses a commondir redirect, alternates and replacement
+refs. Commands use an empty replacement-ref namespace,
 <code>--no-replace-objects</code>,
 <code>GIT_NO_REPLACE_OBJECTS=1</code>, <code>GIT_NO_LAZY_FETCH=1</code>
-and <code>core.commitGraph=false</code>; global and system configuration
-are disabled, and hooks, fsmonitor, recursive submodule fetch and
-automatic maintenance are disabled. The pinned transport configuration
-supplies credentials without loading later checkout configuration. A
-same-user process can still discover and tamper with the temporary
-directory or evidence; filesystem isolation remains outside this
-boundary.</p>
+and <code>core.commitGraph=false</code>; global and system
+configuration, hooks, fsmonitor, recursive submodule fetch and automatic
+maintenance are disabled. Pinned transport configuration supplies
+credentials without loading later checkout configuration. Session
+cleanup and deadlines are described below; filesystem isolation from
+same-user processes remains outside this boundary.</p>
 <p>This is not containment of arbitrary same-user code. An absolute Git
 executable, a directly invoked helper executable, or a replaced PATH or
 <code>GIT_EXEC_PATH</code> can bypass the wrapper; the after-stage
@@ -5093,7 +5118,8 @@ the normal stored CLI login but does not isolate credentials. An agent
 can override <code>GH_CONFIG_DIR</code>, read accessible credentials or
 call an API directly. PR and ref snapshots detect some persistent
 effects only after completion; transient effects between observations
-can escape detection. Protected paths and filesystem write scope remain
+can escape detection. Protected-path enforcement gates subsequent Bureau
+publication and automatic merge; filesystem write containment remains
 outside this boundary. Server-side permissions that separate
 agent-accessible credentials from merge authority, together with
 base-branch protection denying direct pushes by the automation identity,
@@ -5104,7 +5130,188 @@ and does not install this boundary. Move any custom stage push from the
 agent into the trusted shell. Custom stages that use <code>gh</code>
 inside the agent need shell-supplied context or an explicitly designed
 read broker. No GitHub logout, operator credential migration, remote URL
-change or Git configuration mutation is needed.</p></main>
+change or Git configuration mutation is needed.</p>
+<h3 id="protected-publication-validation">Protected publication
+validation</h3>
+<p>The publication boundary protects root <code>LESSONS.md</code> and
+<code>.env</code>, root and nested <code>CLAUDE.md</code>,
+<code>CLAUDE.local.md</code>, <code>AGENTS.md</code> and
+<code>AGENTS.override.md</code>, the <code>.claude</code>,
+<code>.codex</code> and <code>.agents</code> directories,
+<code>.mcp.json</code>, <code>.bureau.json</code>,
+<code>.bureau-install.json</code>,
+<code>.specify/memory/constitution.md</code>, every path in the
+installed <code>scripts/</code> directory at any depth regardless of
+name or extension, and the helpers under <code>.specify/scripts/</code>.
+This includes committed, staged and tracked generated caches under these
+directories. The directory entries themselves are protected against
+replacement. In Bureau's source repository,
+<code>templates/scripts/</code> is reviewed product code and is outside
+this runtime rule. Review and publication share
+<code>bureau-review-config.py::sensitive()</code>. Names, directory
+components, fixed paths and import membership use Unicode casefold for
+case-insensitive checkouts. Recursive instruction and stage-prompt
+imports come only from <code>imported_paths()</code> at the pinned
+trusted base, including missing imported paths and their ancestors.
+Imports resolve using exact Git paths before casefold matching.
+Symlinked instruction files remain protected and their in-repository
+targets join the import set recursively. Import resolution normalizes
+targets and checks for an exact tree entry before skipping
+external-looking text. Absolute paths inside the checkout map lexically
+to Git paths, including when blobs are read in private history;
+colon-bearing and tilde-prefixed filenames are imports when present in
+that tree. External or absent home-relative, absolute, URL-like and
+colon-bearing targets are skipped, as are <code>.</code> and
+<code>..</code> targets. Unreadable in-repository imports, unsafe
+traversal and incomplete trusted reads fail closed with 24. Candidate
+instructions cannot narrow this set. Built-in runtime paths come from
+Bureau's code, including files absent at the base.</p>
+<p>Before each agent pass, the boundary pins authority and freezes
+protected worktree content, file types, modes and index entries. Its
+pending validation record exists in the Git common directory before
+launch and survives command substitutions, failures and crashes. The
+validator and shared policy modules are copied outside the checkout
+before launch, so editing an installed module cannot replace that
+session's validator. Preparation validates unpublished history and local
+protected layers before replacing the baseline and re-anchoring
+<code>start</code> to current HEAD. This permits a clean branch checkout
+after research and a clean new base before a rebase resolver without
+absorbing protected edits from unbracketed steps. During an in-progress
+merge or rebase identified by MERGE_HEAD, REBASE_HEAD, rebase-merge or
+rebase-apply, preparation accepts a protected index or worktree entry
+only when its mode and blob match one operation side or a clean
+three-way merge computed by Bureau from private-history blobs. A merge
+uses the unique merge base; a replay uses the original commit's parent.
+Bureau resolves merge attributes only from the pinned trusted base tree,
+using a private temporary index. The built-in text and union drivers can
+authorize their clean three-way result; binary and unset merge
+attributes authorize only an operation side. An unspecified merge
+attribute uses the text driver. A named custom driver requires a human
+hold and is never executed. Ticket, index, worktree, user and system
+attributes cannot authorize a result. If no protected entry differs from
+HEAD, preparation does not need operation sides. If a protected entry
+differs and the sides are ambiguous, including multiple merge bases or a
+missing REBASE_HEAD, preparation holds with 25 and reports the
+ambiguity. The sides still undergo unpublished protected-history checks,
+and a merge target must be pinned. Unmerged protected entries and all
+other content hold. These operation markers grant no provenance
+themselves. The resolver prepares again after a rebase moves HEAD. An
+ordinary agent begin checks the resulting baseline without silently
+re-capturing edits. A trusted merge may carry existing base lessons; it
+grants no authority to rewrite them. Independent base advancement
+invalidates preparation with 20.</p>
+<p>After the provider and its children stop, deterministic validation
+inspects every newly publishable commit, the final tree, staged entries,
+unstaged content and stageable untracked files. The untracked listing
+uses the same ignore rules and exclusions as
+<code>commit_stage_changes()</code>: ignored files, root
+<code>.env</code>, <code>.bureau.json</code>,
+<code>.bureau-install.json</code>, <code>logs/</code> and installed
+helper bytecode are not staged by that helper and need not be enumerated
+as new publication candidates. Tracked and index entries are always
+checked, including force-added ignored files; commits and automatic
+merge checks independently inspect all protected tree paths.
+NUL-delimited tree comparisons disable rename detection, so both rename
+endpoints, deletions, mode changes and symlink conversions are checked.
+An overwrite committed and later restored still holds because the
+intermediate commit is inspected. Validation runs before
+<code>commit_stage_changes()</code> stages anything and again at every
+publication or confirmation. The post-implement hook gets its own
+before/after boundary and pending record.</p>
+<p>An agent change to any protected path returns 25, persists a
+publication hold, marks needs-human and reports affected paths and
+commit IDs. Protected-path report payloads sent to stderr, comments and
+alerts retain at most 20 path entries and 8192 bytes, escape control
+characters and count omitted entries; the local events file retains full
+findings. Only a recorded protected-path finding can take precedence
+over provider timeout 124. Other holds preserve timeout 124 and
+cancellation 130, and cancellation remains 130 even with protected
+findings. Bureau keeps the entire checkout and hostile commits locally,
+publishes nothing from that attempt and makes no handoff. It never
+publishes a safe subset or restores selected paths. Missing or
+incomplete validation also refuses publication; an unavailable boundary
+returns 24. This applies to normal stage pushes, implementation
+iteration and deferred pushes, provider-failure and timeout
+preservation, Claude <code>/goal</code>, EXIT pushes, pre-hook revision
+preservation, hook output, QA scanner fixes, review repairs, rebase and
+merge-base refresh, spec and upstream publication. A crash before
+validation cannot discharge the pending record.</p>
+<p>The boundary pin stores protected-path state as <code>base</code>,
+<code>imports</code>, <code>start</code>, <code>excluded</code>,
+<code>reconciled</code>, <code>baseline</code>, <code>pending</code> and
+<code>validated</code>. The base and exclusion commits come from trusted
+remote reads; imports are the union from protected base tips and can
+only add restrictions. Pending snapshot tokens are durable and cannot be
+cleared by another pass. Corrupt, partial or missing state cannot
+authorize publication. Frozen module checksums live beside the session
+state in Bureau's private Git-common-directory state, outside the
+copied-code directory, and reject incomplete, damaged or changed
+validator copies. A replacement checksum written beside an edited copy
+grants no permission. These checks do not claim protection against
+shared-account tampering with private state.</p>
+<p>The session reuses one private own-object history store beside its
+boundary state across checkpoints and helper processes. Validated remote
+tips remain negotiation refs, so unchanged tips need no fetch and later
+fetches transfer missing history. Raw hash-checked unpublished objects
+remain separate from remote provenance. The store never uses checkout
+objects, alternates, ancestry grafts, replace refs, shallow history,
+filters or commit graphs. Holds remove the store, and pipeline EXIT
+cleanup removes all stores owned by the session after joining its
+writers and completing the last publication or confirmation, including
+EXIT preservation. Cleanup is confined to the agent-boundaries
+directory, does not wait on another session's lock and never changes
+boundary state. Removal failures are reported and leave stores for later
+pruning. Helper shells retain the parent's owner and do not end its
+session. Small boundary state, checksums and events remain for
+inspection. At every preparation, stores older than 24 hours whose
+owning process is gone are pruned under a nonblocking state lock; live
+owners, locked stores and symlink directories are retained. Abnormal
+termination can therefore retain history until a later preparation, and
+an owner PID reused by a live process conservatively delays pruning.
+Stores are never copied into the checkout.</p>
+<p><code>repo.boundary_history</code> supplies trusted session
+deadlines: <code>initial_fetch_seconds</code> defaults to 600 and
+accepts integers from 30 to 7200; <code>incremental_fetch_seconds</code>
+defaults to 120 and accepts 10 to 1800; <code>read_seconds</code>
+defaults to 120 and accepts 10 to 1800 for local history operations.
+Invalid types, unknown keys and out-of-range values refuse preparation.
+These settings are read once from the same initial trusted configuration
+as the remote hook policy and frozen in the boundary pin; later calls
+never reload candidate checkout configuration for these settings. Remote
+ref reads retain their 25-second deadline. A first validation still
+needs complete history and sufficient private disk space;
+large-repository performance has not been measured.</p>
+<p>Only a successful validated publication writes a versioned record
+under <code>&lt;git common dir&gt;/bureau/publications/</code>, bound to
+the exact head, ticket ref, pinned base and destination digest. A
+provider receipt is not publication proof. Both automatic merge-gate
+evaluations require a matching record, re-read the ticket and base from
+the pinned destination and independently scan the PR history and final
+branch tree with the trusted base policy. Missing, stale or unreadable
+proof requires human inspection and merge with 25, never a silent pass.
+Charter exception classes can add restrictions but cannot remove
+protected paths or lift this gate.</p>
+<p><code>SPEC.md</code>, <code>.github/workflows/</code> and arbitrary
+repository test-gate scripts are outside this protected set unless
+imported by trusted instructions or covered by another protected rule.
+CI configuration is governed by the charter's exception classes and the
+later write-scope defence. This gate stays independent of charter
+enrollment.</p>
+<p>There is no protected-path authorization path in this version.
+<code>authorized_protected_paths()</code> returns the empty set; a
+future trusted authorization bound to the head and exact paths can use
+that seam. Humans may keep curating these files directly and through
+interactive commands. Agents can still write locally; this defence
+claims publication and merge enforcement only. Keep a held checkout out
+of later stages until a human reconciles it. Shared-account tampering
+with trusted code or Git-common-directory records remains outside this
+boundary.</p>
+<p>Upgrade by comparing installed drift, resyncing the scripts scope and
+restarting drivers with fresh boundary sessions. Open PRs with protected
+changes require human inspection and merge. Existing PRs receive no
+grandfathering, and resync never fabricates publication records. A clean
+existing PR without proof also needs human merge or a fresh trusted
+validated publication.</p></main>
 </div>
 </body>
 </html>
