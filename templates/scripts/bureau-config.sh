@@ -1020,6 +1020,49 @@ resolve_runner_for_stage() {
 # Publication state outlives command substitutions and failure/EXIT pushes.
 # Conflict resolver shells inherit this session, never permission to publish.
 _BUREAU_BOUNDARY_SESSION="${_BUREAU_BOUNDARY_PARENT_SESSION:-${BUREAU_STAGE_ATTEMPT_ID:-$$}}"
+_BUREAU_BOUNDARY_OWNER_PID="${_BUREAU_BOUNDARY_PARENT_OWNER_PID:-$$}"
+
+bureau_boundary_session_cleanup() {
+  # Resolver/helper shells share their parent's session and must not end it.
+  [ "$_BUREAU_BOUNDARY_OWNER_PID" = "$$" ] || return 0
+  local common code state cleanup_state git_dir
+  # Disabled/no-op stages have no session to finish. Inspect the repository
+  # metadata first, without adding Git calls to their frozen call protocol.
+  git_dir="$PWD/.git"
+  if [ -f "$git_dir" ]; then
+    IFS= read -r git_dir < "$git_dir" || return 0
+    case "$git_dir" in 'gitdir: '*) git_dir="${git_dir#gitdir: }" ;; *) return 0 ;; esac
+    case "$git_dir" in /*) ;; *) git_dir="$PWD/$git_dir" ;; esac
+  fi
+  common="$git_dir"
+  if [ -f "$git_dir/commondir" ]; then
+    IFS= read -r common < "$git_dir/commondir" || return 0
+    case "$common" in /*) ;; *) common="$git_dir/$common" ;; esac
+  fi
+  [ -d "$common/bureau/agent-boundaries" ] || return 0
+  # Once state exists, resolve and verify the actual common directory as before.
+  common=$(git rev-parse --git-common-dir 2>/dev/null) || return 0
+  case "$common" in /*) ;; *) common="$PWD/$common" ;; esac
+  cleanup_state="$common/bureau/agent-boundaries/finish-$_BUREAU_BOUNDARY_OWNER_PID.json"
+  # Cleanup must neither read candidate configuration nor freeze fresh code
+  # after an agent. Use a pre-existing, checksum-verified session validator.
+  for code in "$common"/bureau/agent-boundaries/*.json.code; do
+    [ -d "$code" ] && [ ! -L "$code" ] || continue
+    state="${code%.code}"
+    ( cd "$code" && shasum -a 256 -c "$state.checksums" >/dev/null 2>&1 ) || continue
+    if python3 -I -B "$code/bureau-boundary.py" finish --repo "$PWD" --state "$cleanup_state" \
+      --owner-pid "$_BUREAU_BOUNDARY_OWNER_PID" >/dev/null; then break; fi
+  done
+}
+
+bureau_boundary_session_ending() {
+  # Mark the final publication phase after joining writers. Keep warm history
+  # until the handler's last boundary call, then explicitly clean the session.
+  _BUREAU_BOUNDARY_ENDING=1
+}
+# Pipelines with their own EXIT handler call session_ending after joining writers.
+if [ -z "$(trap -p EXIT)" ]; then trap bureau_boundary_session_cleanup EXIT; fi
+
 bureau_boundary_path() {
   local common key
   common=$(git rev-parse --git-common-dir) || return 24
@@ -1027,25 +1070,87 @@ bureau_boundary_path() {
   printf '%s/bureau/agent-boundaries/%s.json\n' "$common" "${key%% *}"
 }
 
+bureau_boundary_branch() {
+  local base="$1" target="$2" branch
+  branch="${BRANCH:-${FEATURE_BRANCH:-${_BUREAU_BOUNDARY_BRANCH:-}}}"
+  if [ -z "$branch" ]; then
+    branch=$(git symbolic-ref --quiet HEAD 2>/dev/null) || branch=""
+    case "$branch" in
+      refs/heads/*) branch="${branch#refs/heads/}" ;;
+      *) branch="" ;;
+    esac
+    case "$branch" in "$base"|"$target") branch="" ;; esac
+  fi
+  printf '%s\n' "$branch"
+}
+
 bureau_boundary_command() {
-  local action="$1" state base branch target config="${BUREAU_CONFIG:-}"; shift
+  local action="$1" state base branch target code checksum config="${BUREAU_CONFIG:-}"; shift
+  local session_options=(--owner-pid "${_BUREAU_BOUNDARY_OWNER_PID:-$$}")
   if [ -z "$config" ] && [ -f .bureau.json ]; then config="$PWD/.bureau.json"; fi
   state=$(bureau_boundary_path) || return 24
-  base=$(bureau_get '.repo.base_branch // "main"') || return 24
-  branch="${BRANCH:-${FEATURE_BRANCH:-${_BUREAU_BOUNDARY_BRANCH:-}}}"
-  target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
-  if [ -z "$branch" ]; then
-    branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=""
-    case "$branch" in "$base"|"$target") branch="" ;; esac
+  case "$state" in /*) ;; *) state="$PWD/$state" ;; esac
+  code="$state.code"
+  checksum="$state.checksums"
+  # Freeze the two enforcement modules before any agent starts. Editing the
+  # installed runtime cannot replace the validator used by this session.
+  if [ ! -s "$checksum" ]; then
+    mkdir -p "$(dirname "$code")" || return 24
+    # Parallel specialists can be the first users of this session. Serialize
+    # the complete freeze, not merely mkdir: a visible partial directory is
+    # neither a usable validator nor permission to copy candidate code again.
+    python3 -I -B - "$state" "$code" "$checksum" "$(dirname "$BUREAU_RUNTIME")" <<'PY_FREEZE' || return 24
+import fcntl, hashlib, os
+from pathlib import Path
+import shutil, sys
+state, code, checksum, source = map(Path, sys.argv[1:])
+try:
+    with Path(str(state) + '.freeze.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if code.exists():
+            if not code.is_dir() or not checksum.is_file() or not checksum.stat().st_size:
+                raise ValueError('incomplete validator')
+        else:
+            if state.exists(): raise ValueError('missing frozen validator')
+            code.mkdir(mode=0o700)
+            names = ('bureau-boundary.py', 'bureau-review-config.py')
+            for name in names: shutil.copyfile(source / name, code / name)
+            temporary = Path(str(checksum) + '.tmp')
+            temporary.write_text(''.join(hashlib.sha256((code / name).read_bytes()).hexdigest()
+                                         + '  ' + name + '\n' for name in names))
+            os.replace(temporary, checksum)
+except Exception:
+    print('Publication validator freeze unavailable', file=sys.stderr)
+    sys.exit(24)
+PY_FREEZE
+  fi
+  ( cd "$code" && shasum -a 256 -c "$checksum" >/dev/null 2>&1 ) || return 24
+  if [ "$action" = finish ]; then
+    base=main; target=""; branch=""
+  else
+    base=$(bureau_get '.repo.base_branch // "main"') || return 24
+    target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
+    # Preparation passes the exact branch used for PR discovery, including empty.
+    if [ "${1:-}" = --resolved-branch ]; then
+      branch="$2"; shift 2
+    else
+      branch=$(bureau_boundary_branch "$base" "$target") || return 24
+    fi
   fi
   ( # Disable tracing before inspecting secrets. The subshell restores the
     # caller's tracing state on every return, including environment failures.
     case $- in (*x*) set +x ;; esac
     _bureau_env_build default "LINEAR_API_KEY TELEGRAM_BOT_TOKEN TELEGRAM_ALERT_CHAT_ID" 1
     /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" PYTHONDONTWRITEBYTECODE=1 \
-      python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-boundary.py" "$action" \
+      python3 -I -B "$code/bureau-boundary.py" "$action" \
       --repo "$PWD" --state "$state" --config "$config" --base "$base" --branch "$branch" --target "$target" \
-      --operation-base "${BUREAU_BOUNDARY_OPERATION_BASE_REF:-}" "$@" )
+      --operation-base "${BUREAU_BOUNDARY_OPERATION_BASE_REF:-}" "${session_options[@]}" "$@" ) || {
+    local boundary_child_rc=$?
+    case "$boundary_child_rc" in
+      18|19|20|24|25) return "$boundary_child_rc" ;;
+      *) return 24 ;;
+    esac
+  }
 }
 
 bureau_boundary_refresh() {
@@ -1061,17 +1166,33 @@ bureau_publication_prepare() {
   _BUREAU_BOUNDARY_STATE=$(bureau_boundary_path) || return 24
   case "$_BUREAU_BOUNDARY_STATE" in /*) ;; *) _BUREAU_BOUNDARY_STATE="$PWD/$_BUREAU_BOUNDARY_STATE" ;; esac
   _BUREAU_BOUNDARY_PARENT_SESSION="$_BUREAU_BOUNDARY_SESSION"
-  export _BUREAU_BOUNDARY_BRANCH _BUREAU_BOUNDARY_STATE _BUREAU_BOUNDARY_PARENT_SESSION
+  _BUREAU_BOUNDARY_PARENT_OWNER_PID="${_BUREAU_BOUNDARY_OWNER_PID:-$$}"
+  export _BUREAU_BOUNDARY_BRANCH _BUREAU_BOUNDARY_STATE _BUREAU_BOUNDARY_PARENT_SESSION _BUREAU_BOUNDARY_PARENT_OWNER_PID
   snapshot=$(mktemp) || return 24
   bureau_agent_boundary_begin preparation "$snapshot" || rc=$?
   rm -f "$snapshot"
+  if [ "$rc" = 25 ]; then
+    _BUREAU_PUBLICATION_HELD=1
+    bureau_boundary_hold "${BUREAU_STAGE:-preparation}"
+  fi
   return "$rc"
 }
 
 bureau_agent_boundary_begin() {
+  local pr="${PR_NUMBER:-${QA_PR:-${OPEN_PR_AT_START:-}}}"
+  local base branch target="${BUREAU_BOUNDARY_BASE_REF:-${PR_BASE_REF:-${QA_BASE_REF:-}}}"
   local args=()
   [ -z "${3:-}" ] || args+=(--agent-temp "$3")
-  bureau_boundary_command begin --stage "$1" --snapshot "$2" ${args[@]+"${args[@]}"}
+  base=$(bureau_get '.repo.base_branch // "main"') || return 24
+  branch=$(bureau_boundary_branch "$base" "$target") || return 24
+  case "$pr" in null|0) pr="" ;; esac
+  if [ -z "$pr" ] && [ -n "$branch" ]; then
+    pr=$(bureau_open_pr_number "$branch") || {
+      bureau_boundary_command invalidate --resolved-branch "$branch" --code 18 >/dev/null 2>&1 || true
+      return 18
+    }
+  fi
+  bureau_boundary_command begin --resolved-branch "$branch" --stage "$1" --snapshot "$2" --pr "$pr" ${args[@]+"${args[@]}"}
 }
 
 bureau_agent_boundary_end() {
@@ -1080,7 +1201,11 @@ bureau_agent_boundary_end() {
 
 bureau_boundary_hold() {
   local issue="${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}" stage="$1" rc=0
-  local detail='Agent Git publication boundary held. No further Bureau publication is authorised. Preserve local work, inspect publication-boundary evidence and reconcile the remote refs before preparing a fresh stage.'
+  local detail='Agent publication boundary held, including protected paths, Git and GitHub operations. No further Bureau publication or routing is authorised. Preserve the entire checkout, inspect publication-boundary evidence for affected paths and commit IDs, and reconcile before preparing a fresh stage.'
+  local path_report
+  path_report=$(bureau_boundary_command report 2>/dev/null) || path_report=""
+  bureau_boundary_command finish >/dev/null 2>&1 || true
+  [ -z "$path_report" ] || detail="$detail Affected paths and commits: $path_report"
   echo "$detail (25)" >&2
   bureau_outcome_signal human_hold || true
   local state
@@ -1102,6 +1227,22 @@ bureau_confirm_publication() {
   [ "$rc" != 25 ] || bureau_boundary_hold "${BUREAU_STAGE:-publication}"
   [ "$rc" != 20 ] || bureau_boundary_refresh
   return "$rc"
+}
+
+bureau_validate_protected_paths() {
+  local rc=0
+  bureau_boundary_command validate || rc=$?
+  [ "$rc" != 25 ] || bureau_boundary_hold "${BUREAU_STAGE:-publication}"
+  return "$rc"
+}
+
+bureau_merge_protected_paths() {
+  local rc=0
+  BUREAU_BOUNDARY_BASE_REF="$2" bureau_boundary_command merge-check --sha "$1" || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo 'protected-paths: protected changes or missing/stale trusted publication proof; human inspection and merge required'
+    return 25
+  fi
 }
 
 # Exact commits only; fixed destination and explicit ticket ref are enforced
@@ -1165,7 +1306,7 @@ run_stage_for() {
   # stages leave commits and pushes to the Bureau shell. And it says that CI
   # does not decide the reported status, so an agent kept from waiting does not
   # report NEEDS_HUMAN instead.
-  printf '%s\n' "You are a creative worker in an already claimed Bureau background stage ($stage). Do not invoke prepare/finish, queue workers, or Linear mutations. $boundaries During specify and plan: no measurements, probes, benchmarks or full test-gate runs. Use existing evidence and document unknowns for implementation/QA. Include Bureau-Generated: true on authored commits when Git writes are permitted. If a path in your worktree (such as .venv) is a symlink that points outside the worktree, it is the main checkout's shared environment: never delete, recreate or --clear it, and do not install into it unless the ticket asks. If it is missing or not a symlink, handle it as usual. Never wait for, poll or re-trigger CI or a merge gate inside this stage: no gh pr checks --watch, no gh run watch, no loop or sleep around gh pr checks or gh run view, no gh run rerun or gh workflow run, and no commit made to start a CI run. Never commit CI results as evidence. Never publish with Git inside the agent; Bureau publishes from the trusted shell. When this stage's local work is done, report and stop: waiting on CI is the job of Bureau's merge gate and the shepherd. A missing, pending or failed CI run does not change the status you report for your own work, and not merging is all that a project rule such as 'do not merge without green CI' asks of a stage. This rule takes precedence over project instructions (CLAUDE.md, AGENTS.md or any other) that ask you to wait for CI." "$system" > "$temp/system" || { rm -rf "$temp"; return 22; }
+  printf '%s\n' "You are a creative worker in an already claimed Bureau background stage ($stage). Do not invoke prepare/finish, queue workers, or Linear mutations. $boundaries During specify and plan: no measurements, probes, benchmarks or full test-gate runs. Use existing evidence and document unknowns for implementation/QA. Include Bureau-Generated: true on authored commits when Git writes are permitted. If a path in your worktree (such as .venv) is a symlink that points outside the worktree, it is the main checkout's shared environment: never delete, recreate or --clear it, and do not install into it unless the ticket asks. If it is missing or not a symlink, handle it as usual. Never wait for, poll or re-trigger CI or a merge gate inside this stage: no gh pr checks --watch, no gh run watch, no loop or sleep around gh pr checks or gh run view, no gh run rerun or gh workflow run, and no commit made to start a CI run. Never commit CI results as evidence. Never publish with Git inside the agent; Bureau publishes from the trusted shell. Never invoke gh inside the agent, including read commands, aliases, extensions or API calls. Use the GitHub context supplied by the trusted shell; report missing context instead of obtaining it through gh. When this stage's local work is done, report and stop: waiting on CI is the job of Bureau's merge gate and the shepherd. A missing, pending or failed CI run does not change the status you report for your own work, and not merging is all that a project rule such as 'do not merge without green CI' asks of a stage. This rule takes precedence over project instructions (CLAUDE.md, AGENTS.md or any other) that ask you to wait for CI." "$system" > "$temp/system" || { rm -rf "$temp"; return 22; }
   if [ -n "$system_file" ]; then
     cat -- "$system_file" >> "$temp/system" || { rm -rf "$temp"; return 22; }
   fi
@@ -1182,22 +1323,33 @@ run_stage_for() {
     return "$boundary_rc"
   fi
   args+=(--boundary-attempts "$temp/attempts")
+  # Defer group signals until the foreground provider has joined and the
+  # after-stage validation has finished. A killed shell must not strand the
+  # pending token or publish before its writer has stopped.
+  local provider_signal=0 provider_traps
+  provider_traps=$(trap -p HUP INT TERM)
+  trap 'provider_signal=1' HUP INT TERM
   # The provider needs none of the Bureau secrets: it starts without them, so
   # the agent's parent process does not hold them either (bureau-env.sh).
   if bureau_without_secrets python3 -I -B "$(dirname "$BUREAU_RUNTIME")/bureau-provider.py" "${args[@]}"; then rc=0; else rc=$?; fi
   # Provider has drained its children. Bureau credentials, never local
   # origin/* refs, determine the after-stage remote state even on failure.
   bureau_agent_boundary_end "$temp/snapshot" "$temp/attempts" || boundary_rc=$?
+  trap - HUP INT TERM
+  eval "$provider_traps"
+  [ "$provider_signal" = 0 ] || rc=130
   if [ "$rc" = 24 ]; then bureau_boundary_command invalidate --code 24 >/dev/null 2>&1 || true; fi
   [ "$boundary_rc" != 20 ] || bureau_boundary_refresh
-  local boundary_held=0
+  local boundary_held=0 protected_held=0
+  if [ "$boundary_rc" = 25 ] && bureau_boundary_command protected-status >/dev/null 2>&1; then protected_held=1; fi
   if [ -s "$temp/attempts" ] || [ "$boundary_rc" = 25 ]; then
     boundary_held=1
     bureau_boundary_hold "$stage"
   fi
   rm -rf "$temp"
   case "$rc" in
-    124|130) ;; # Preserve timeout/cancellation while retaining the hold.
+    124) if [ "$protected_held" = 1 ]; then rc=25; fi ;;
+    130) ;; # Preserve cancellation while retaining the hold.
     *) if [ "$boundary_held" = 1 ]; then rc=25
        elif [ "$boundary_rc" != 0 ]; then rc="$boundary_rc"; fi ;;
   esac
@@ -1241,6 +1393,7 @@ commit_codex_changes() {
 # Optional arguments after stage/issue: gate context, subject, --allow-empty.
 # Installed helper caches stay local even before an adopter resyncs its ignore.
 commit_stage_changes() {
+  bureau_validate_protected_paths || return $?
   [ "${5:-}" = --allow-empty ] || [ -n "$(git status --porcelain)" ] || return 0
   # Disposable checkouts can omit scripts/; load beside the active runtime.
   local cache_rule
@@ -3218,13 +3371,16 @@ merge_origin_main_or_abort() {
     echo "  Branch is up to date with $base_ref."
     return 0
   fi
+  # Admission belongs to a reconciliation that will actually write. A no-op
+  # refresh neither starts an agent nor grants publication permission.
+  bureau_publication_prepare || return $?
   echo "  Branch is behind $base_ref — merging $base_ref..."
   # bureau-conflicts.py owns merge, legacy rules, configured repair and rollback.
   # Configured repair restores dependencies from the merged manifests before
   # generators/checks, using restore_worktree_deps from this runtime copy.
   # This executor transaction grants neither review approval nor a reusable gate.
-  bureau_publication_prepare || return $?
-  local merge_rc=0 result_file
+  local merge_rc=0 result_file reconciliation_before
+  reconciliation_before=$(git rev-parse HEAD) || return 24
   result_file=$(mktemp) || return 24
   ( bureau_exec_runtime python3 -I -B "$_BUREAU_SCRIPTS_DIR/bureau-conflicts.py" \
       --repo "$PWD" --config "$BUREAU_CONFIG" --base "$base_ref" --issue "$issue" --result-file "$result_file" ) || merge_rc=$?
@@ -3237,6 +3393,10 @@ merge_origin_main_or_abort() {
   fi
   bureau_conflict_failure_signal "$transaction_rc" "$result_file"
   rm -f "$result_file"
+  if [ "$merge_rc" = 0 ]; then
+    bureau_boundary_command reconciled --from-head "$reconciliation_before" || merge_rc=$?
+    [ "$merge_rc" != 25 ] || bureau_boundary_hold "${BUREAU_STAGE:-reconciliation}"
+  fi
   bureau_ticket_checkpoint "$issue"
   case "$merge_rc" in
     0) return 0 ;;
@@ -3531,6 +3691,8 @@ PY
   echo "HOLD: local-only commits would be lost resetting to origin/$branch (exit 30):" >&2
   while read -r sha subject; do printf '  %.12s %s\n' "$sha" "$subject" >&2; done <<< "$commits"
   echo "Push these commits to origin/$branch, or explicitly drop them with BUREAU_DROP_LOCAL_COMMITS=1 for one run. Branch and worktree were left untouched." >&2
+  printf 'Recovery report: python3 -I -B %q recovery-report --repo %q --ticket %q\n' \
+    "${BUREAU_RUNTIME:-scripts/bureau-runtime.py}" "$repo" "${issue:-<ticket>}" >&2
   if [ -n "$issue" ]; then
     ( mark_needs_human "$issue" "${stage%-pipeline.sh}" 30 decision "local-only commits require push or explicit drop" ) || true
   fi
@@ -3702,7 +3864,10 @@ reset_worktree() {
       git -C "$wt" rev-parse --absolute-git-dir > "$registry/$key" || return 21
     else
       BUREAU_RESET_REFUSAL=unregistered
-      echo "ERROR: refusing to reset unregistered worktree $wt" >&2; return 21
+      echo "ERROR: refusing to reset unregistered worktree $wt" >&2
+      printf 'Recovery report: python3 -I -B %q recovery-report --repo %q --ticket %q\n' \
+        "${BUREAU_RUNTIME:-scripts/bureau-runtime.py}" "$REPO_DIR" "${BUREAU_CURRENT_ISSUE:-<ticket>}" >&2
+      return 21
     fi
   fi
   if [ -n "$retain_head" ]; then

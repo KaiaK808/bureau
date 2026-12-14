@@ -11,6 +11,20 @@
 #   GH_STUB_CALLS=<file>       → append each invocation as a tab-separated line
 set -uo pipefail
 
+# Injection fixtures opt into an authenticated transport with real local effects.
+fixture_root=$(cd "$(dirname "$0")/.." && pwd)
+if [ -f "$fixture_root/control/gh-transport.json" ]; then
+  case "${1:-} ${2:-}" in
+    'repo view'|'auth token'|'pr merge'|'pr list')
+      exec python3 -B "$fixture_root/control/gh-transport.py" "$fixture_root" "$@" ;;
+    'pr view')
+      case " $* " in
+        *' --json number,state,headRefOid,headRefName,baseRefName,mergeCommit '*)
+          exec python3 -B "$fixture_root/control/gh-transport.py" "$fixture_root" "$@" ;;
+      esac ;;
+  esac
+fi
+
 calls_log="${GH_STUB_CALLS:-${SANDBOX:-/tmp}/gh_calls.log}"
 { printf 'gh'; for a in "$@"; do printf '\t%s' "$a"; done; printf '\n'; } >> "$calls_log"
 
@@ -57,6 +71,10 @@ if [ "${1:-}" = "pr" ]; then
       num="${2:-99}"
       case " $* " in
         *' --json title,body '*) cat "${GH_STUB_TITLE_BODY:?title/body fixture required}" ;;
+        *' --json number,state,headRefOid,headRefName,baseRefName,mergeCommit '*)
+          jq -n --argjson number "$num" --arg branch "${BUREAU_STUB_BRANCH:-test-branch}" \
+            --arg head "$(git --git-dir="$SANDBOX/.fake-origin.git" rev-parse "refs/heads/${BUREAU_STUB_BRANCH:-test-branch}")" \
+            '{number:$number,state:"OPEN",headRefOid:$head,headRefName:$branch,baseRefName:"main",mergeCommit:null}' ;;
         *' --json comments '*) echo '{"comments":[]}' ;;
         *' --json number,headRefOid,baseRefOid,url '*)
           jq -n --argjson number "${GH_STUB_EXISTING_PR:-99}" --arg head "$(git rev-parse HEAD)" \
@@ -65,14 +83,14 @@ if [ "${1:-}" = "pr" ]; then
         *' --json baseRefName,headRefName '*)
           jq -n --arg head "${BUREAU_STUB_BRANCH:-test-branch}" '{baseRefName:"main",headRefName:$head}' ;;
         *' --json baseRefName,headRefName,headRefOid '*)
-          jq -n --arg branch "${BUREAU_STUB_BRANCH:-test-branch}" --arg head "$(git rev-parse "origin/${BUREAU_STUB_BRANCH:-test-branch}")" \
+          jq -n --arg branch "${BUREAU_STUB_BRANCH:-test-branch}" --arg head "$(git --git-dir="$SANDBOX/.fake-origin.git" rev-parse "refs/heads/${BUREAU_STUB_BRANCH:-test-branch}")" \
             '{baseRefName:"main",headRefName:$branch,headRefOid:$head}' ;;
         *' --json state,baseRefName '*) echo '{"state":"OPEN","baseRefName":"main"}' ;;
         *' --json state,baseRefName,mergedAt '*) echo '{"state":"OPEN","baseRefName":"main","mergedAt":null}' ;;
         *' --json state,baseRefName,headRefName '*)
           jq -n --arg head "${BUREAU_STUB_BRANCH:-test-branch}" '{state:"OPEN",baseRefName:"main",headRefName:$head}' ;;
         *' --json state,baseRefName,headRefName,headRefOid '*)
-          jq -n --arg branch "${BUREAU_STUB_BRANCH:-test-branch}" --arg head "$(git rev-parse "origin/${BUREAU_STUB_BRANCH:-test-branch}")" \
+          jq -n --arg branch "${BUREAU_STUB_BRANCH:-test-branch}" --arg head "$(git --git-dir="$SANDBOX/.fake-origin.git" rev-parse "refs/heads/${BUREAU_STUB_BRANCH:-test-branch}")" \
             '{state:"OPEN",baseRefName:"main",headRefName:$branch,headRefOid:$head}' ;;
         *' --json state '*) echo OPEN ;;
         *) echo "https://github.com/test/repo/pull/${num}" ;;
@@ -92,3 +110,4 @@ if [ "${1:-}" = "pr" ]; then
     *) ;;
   esac
 fi
+if [ "${1:-}" = repo ] && [ "${2:-}" = view ]; then echo test/repo; fi

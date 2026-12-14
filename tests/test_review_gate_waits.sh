@@ -396,7 +396,9 @@ merge_run
 [ -z "$(mark)" ] || fail "merge: the mark survived the merge: $(mark)"
 # A dry run marks nothing.
 pr2_checks pending
-jq '.state = "OPEN"' "$PR2_GH/pr.json" > "$PR2_GH/pr.tmp" && mv "$PR2_GH/pr.tmp" "$PR2_GH/pr.json"
+# b8157ca brackets the fake specialists with real boundary reads. As on
+# GitHub, an OPEN PR has no mergeCommit (bureau-boundary.py:valid_pull).
+jq '.state = "OPEN" | .mergeCommit = null' "$PR2_GH/pr.json" > "$PR2_GH/pr.tmp" && mv "$PR2_GH/pr.tmp" "$PR2_GH/pr.json"
 merge_run --dry-run
 [ "$LAST_RC" = 0 ] && [ -z "$(mark)" ] || fail "merge: a dry run marked the gate (rc $LAST_RC, $(mark))"
 # The review stage's inline merge keeps its own record and writes no merge mark.

@@ -31,6 +31,12 @@ setup() {
 #!/bin/bash
 set -euo pipefail
 verb="${2:-}"
+# Protected-path pin validation (4e54ee0) reads identity before publication.
+# This fault injector targets the later publication URL read, not that check.
+case " $* " in
+  *" --json number,state,headRefOid,headRefName,baseRefName,mergeCommit "*)
+    [ "$verb" != view ] || exec "$PR_RETRY_GH" "$@" ;;
+esac
 printf '%s\n' "$verb" >> "$SANDBOX/.pr-retry-calls"
 if [ "$verb" = "$PR_RETRY_VERB" ]; then
   # This invocation must come after the push, over the exact pushed head.
@@ -61,6 +67,7 @@ printf '%s\n' "$1" >> "$SANDBOX/.pr-retry-waits"
 SH
   chmod +x "$SANDBOX/.pr-retry-bin/gh" "$SANDBOX/.pr-retry-bin/sleep"
   export PR_RETRY_GH="$LIB_DIR/bin/gh"
+  export BUREAU_STUB_PR_LOOKUP_PATH="$LIB_DIR/bin:$PATH"
 }
 
 run_case() { PATH="$SANDBOX/.pr-retry-bin:$PATH" run_implement_pipeline test-item; }

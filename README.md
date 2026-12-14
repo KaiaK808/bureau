@@ -32,10 +32,10 @@ See [setup prerequisites](references/setup.md) and [provider configuration](docs
 
 ## Install
 
-Keep one source clone at the selected release tag (`v3.12.1` once published) and expose it to the assistants you use. See [release status](docs/releases.md#current-release-status) for validation and limitations.
+Keep one source clone at the selected release tag (`v3.12.2` once published) and expose it to the assistants you use. See [release status](docs/releases.md#current-release-status) for validation and limitations.
 
 ```sh
-git clone --branch v3.12.1 --single-branch https://github.com/KaiaK808/bureau.git "$HOME/bureau-init"
+git clone --branch v3.12.2 --single-branch https://github.com/KaiaK808/bureau.git "$HOME/bureau-init"
 mkdir -p "$HOME/.agents/skills"
 ln -s "$HOME/bureau-init" "$HOME/.agents/skills/bureau-init"
 # Optional Claude Code entry point:

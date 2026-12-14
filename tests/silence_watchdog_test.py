@@ -281,7 +281,9 @@ class Pipeline(WithdrawalFixture):
         (self.root/'writer.py').write_text(WRITER)
         (self.bin/'claude').write_text(PROVIDER)
         self.config['agents']['implement']=dict(enabled=True,silence_timeout_seconds=.35,silence_child_timeout_seconds=1)
-        self.config['agents']['code_review']=dict(enabled=True,timeout_seconds=4,silence_timeout_seconds=.45,silence_child_timeout_seconds=1)
+        # Boundary admission serializes startup; silence must stop the live
+        # siblings before a separate wall-clock limit can expire.
+        self.config['agents']['code_review']=dict(enabled=True,timeout_seconds=15,silence_timeout_seconds=.45,silence_child_timeout_seconds=1)
         self.save_config()
 
     def test_implement_stops_once_and_holds_without_outside_gate(self):

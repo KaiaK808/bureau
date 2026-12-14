@@ -8,6 +8,18 @@ Refreshing installed assets requires **updating the source skill and resyncing e
 
 Pending changes are recorded in [changes/unreleased/](changes/unreleased/).
 
+## [3.12.2] - 2026-12-14
+
+### Fixed
+
+- Let Claude Code's own background Git calls pass the agent Git command boundary. Claude Code runs them with `GIT_SSH_COMMAND=false` and an empty `GIT_PROXY_COMMAND`, and v3.12.0 and v3.12.1 denied any call carrying those variables. Every Claude-provider stage therefore recorded denied publication attempts the agent never made and ended in a human hold (25). Exactly those two values now pass through unchanged: `false` makes any SSH connection fail, an empty proxy command configures none, and Claude Code blocks transports for these calls with `GIT_ALLOW_PROTOCOL=/`. Any other `GIT_SSH*` or `GIT_PROXY_COMMAND` value still fails closed. The exception has no provider condition, so a Git call from any provider stage that carries exactly these values passes as well. The false hold was reported for Claude-provider stages; Codex stages were not examined for it. Validation: a regression method that replays Claude Code's recorded call shapes and environment with a negative control for each other value, failing on the unchanged wrapper; a live one-turn Claude call through the fixed wrapper recorded no attempt events, against nine through the unchanged one; plus the full suite.
+
+  **Upgrade:** Select the published v3.12.2 source, compare installed script drift, run `/bureau-init --resync-scripts` (`$bureau-init --resync-scripts` in Codex) and restart drivers as the [upgrade guide](docs/migration.md#upgrade-from-v3121) shows; no configuration change. A repository that held a Claude stage under v3.12.0 or v3.12.1 resolves that hold as usual before retrying the stage.
+
+### Documentation
+
+- Record the published v3.12.1 tag and merge commit, the GitHub Release and its source-tag footer, the independent release review, both full gate suites passing without reruns, release CI including the hosted-macOS job rerun, the tested-tree comparisons and published-text pre-flight results with the recreated private-terms list limits; refresh install and upgrade markers and regenerate the static manual with `--ref main` after the tag. Documentation only; update the source checkout for this record, with no adopting-repository resync or compatibility change. Validated with `python3 -B scripts/changelog.py check`, `python3 -B scripts/render_docs.py --ref main` and `git diff --check`; shell test drivers were not run under the documentation-only execution limit. Release and CI facts are maintainer-supplied; main and tag CI passed on the first attempt, no manual live injection sample was run and adopter qualification remains pending, with no v3.12.1 resync yet and the maintained adopter holding the resync steps for one resync after its current run.
+
 ## [3.12.1] - 2026-12-12
 
 ### Fixed
@@ -1041,7 +1053,8 @@ The following history predates versioned releases. It does not assign release nu
 
 For changes since the public initial snapshot, `git log --oneline main` is authoritative.
 
-[Unreleased]: https://github.com/KaiaK808/bureau/compare/v3.12.1...main
+[Unreleased]: https://github.com/KaiaK808/bureau/compare/v3.12.2...main
+[3.12.2]: https://github.com/KaiaK808/bureau/compare/v3.12.1...v3.12.2
 [3.12.1]: https://github.com/KaiaK808/bureau/compare/v3.12.0...v3.12.1
 [3.12.0]: https://github.com/KaiaK808/bureau/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/KaiaK808/bureau/compare/v3.10.0...v3.11.0

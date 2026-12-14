@@ -155,6 +155,7 @@ echo "  Rebasing $BRANCH onto pinned origin/main..."
 bureau_ticket_checkpoint "$ISSUE" strict
 export BUREAU_BOUNDARY_OPERATION_BASE_REF=main
 bureau_publication_prepare || exit $?
+REBASE_BEFORE=$(git rev-parse HEAD) || exit 24
 REBASE_RC=0
 REBASE_RESULT=$(mktemp) || REBASE_RESULT=""
 REBASE_RESULT_ARGS=()
@@ -178,6 +179,7 @@ case "$REBASE_RC" in
     exit 17 ;;
 esac
 
+bureau_boundary_command reconciled --from-head "$REBASE_BEFORE" --rebase || exit $?
 echo "  Rebase succeeded — force-pushing with the fetched lease."
 bureau_ticket_checkpoint "$ISSUE" strict
 if bureau_publish_stage HEAD "$REBASE_REMOTE"; then

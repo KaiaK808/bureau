@@ -36,7 +36,7 @@ while True:
     if found <= callers:
         break
     callers |= found
-assert functions['run_stage_for'][2] == {'stage', 'temp', 'rc', 'system', 'system_file', 'prompt_file', 'schema', 'gate_context', 'args', 'boundaries', 'boundary_rc', 'boundary_held'}
+assert functions['run_stage_for'][2] == {'stage', 'temp', 'rc', 'system', 'system_file', 'prompt_file', 'schema', 'gate_context', 'args', 'boundaries', 'boundary_rc', 'boundary_held', 'protected_held', 'provider_signal', 'provider_traps'}
 failures, count = [], 0
 with tempfile.TemporaryDirectory(prefix='bureau-test.shadowed-callers.') as directory:
     temp = Path(directory)

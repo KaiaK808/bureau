@@ -49,15 +49,15 @@
   "lessons-sensitive-path": [
     {
       "file": "bureau-review-config.py",
-      "old": "{'.mcp.json', 'LESSONS.md'}",
-      "new": "{'.mcp.json'}"
+      "old": "'lessons.md',",
+      "new": ""
     }
   ],
   "stage-sensitive-path": [
     {
       "file": "bureau-review-config.py",
-      "old": "or path in STAGE_PROMPTS)",
-      "new": "or path == STAGE)"
+      "old": "or bool(parts and parts[0] == 'scripts')",
+      "new": "or path == STAGE"
     }
   ],
   "spec-governance": [
@@ -86,6 +86,32 @@
       "file": "bureau-boundary.py",
       "old": "if operation not in COMMANDS | INTERNAL_COMMANDS:",
       "new": "if False:"
+    }
+  ],
+  "agent-gh-boundary": [
+    {
+      "file": "bureau-boundary.py",
+      "old": "    gh.chmod(0o700)\n",
+      "new": "    gh.chmod(0o700)\n    gh.unlink()\n"
+    },
+    {
+      "file": "bureau-boundary.py",
+      "old": "'GH_CONFIG_DIR': config, 'GH_PROMPT_DISABLED': '1', 'GIT_TERMINAL_PROMPT': '0'",
+      "new": "'GH_PROMPT_DISABLED': '1', 'GIT_TERMINAL_PROMPT': '0'"
+    }
+  ],
+  "protected-path-publication": [
+    {
+      "file": "bureau-boundary.py",
+      "old": "        if findings: return self.path_hold(pin, findings)\n        if completing is not None:",
+      "new": "        if completing is not None:"
+    }
+  ],
+  "protected-path-merge": [
+    {
+      "file": "merge-pipeline.sh",
+      "old": "  _protected_result=$(bureau_merge_protected_paths \"$head\" \"$_base_ref\") \\\n    || _blockers+=(\"${_protected_result:-protected-paths: validator unavailable; human merge required}\")",
+      "new": "  _protected_result=\"\""
     }
   ]
 }

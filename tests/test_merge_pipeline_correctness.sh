@@ -21,7 +21,7 @@
 
 set -uo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")" && cd .. && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && cd .. && pwd)"
 REAL_BUREAU_CONFIG="$REPO_ROOT/templates/scripts/bureau-config.sh"
 REAL_MERGE_PIPELINE="$REPO_ROOT/templates/scripts/merge-pipeline.sh"
 export MERGE_REVIEW_FAKE="$REPO_ROOT/tests/lib/merge-review-fake.py"
@@ -101,6 +101,9 @@ get_issue_branch()         { echo get_issue_branch >> "$STUB_DIR/linear.log"; ec
 pipeline_pick_next()       { echo pipeline_pick_next >> "$STUB_DIR/linear.log"; echo "EXP-1"; }
 alert_telegram()           { :; }
 _bureau_gh_owner_repo()    { echo "test-owner/test-repo"; }
+# These legacy gate fixtures use synthetic object IDs. Protected publication
+# and real-file-remote merge integration live in protected_paths_test.py.
+bureau_merge_protected_paths() { :; }
 OVERRIDES
 
   # gh stub. Routes by argv prefix, returns canned JSON from $STUB_DIR, and
@@ -227,6 +230,11 @@ case "${1:-}" in
         fi
         ;;
       merge)
+        if [ -f "$STUB_DIR/required_merge_gh_config" ] && \
+           [ "${GH_CONFIG_DIR:-}" != "$(cat "$STUB_DIR/required_merge_gh_config")" ]; then
+          echo 'fixture: merge requires operator GitHub configuration' >&2
+          exit 4
+        fi
         echo "gh pr merge ${3:-?}" >> "$STUB_DIR/merge_calls.log"
         # Full argv, NUL-separated: the body is multi-line.
         printf '%s\0' "$@" > "$STUB_DIR/merge_argv"
@@ -365,6 +373,39 @@ test_happy_path() {
     return 1
   fi
   return 0
+}
+
+test_agent_gh_boundary_keeps_trusted_merge_authority() {
+  local sb control
+  for control in false true; do
+    sb=$(make_sandbox "gh_authority_$control")
+    populate_happy_fixtures "$sb"
+    mkdir -p "$sb/operator-gh" "$sb/stub_data/child-gh"
+    printf '%s\n' "$sb/operator-gh" > "$sb/stub_data/required_merge_gh_config"
+    # Only the final merge call is moved into a child-like configuration by
+    # this control. Both real gate evaluations still receive trusted reads.
+    if [ "$control" = true ]; then
+      python3 -B - "$sb/scripts/merge-pipeline.sh" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+anchor = '_merge_output=$(gh pr merge '
+assert source.count(anchor) == 1
+path.write_text(source.replace(anchor, '_merge_output=$(GH_CONFIG_DIR="$STUB_DIR/child-gh" gh pr merge '))
+PY
+    fi
+    GH_CONFIG_DIR="$sb/operator-gh" run_pipeline "$sb"
+    if [ "$control" = false ]; then
+      [ -s "$sb/stub_data/merge_calls.log" ] || return 1
+      [ "$(merge_arg "$sb" --match-head-commit)" = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ] || return 1
+      [ "$(grep -Fc 'state\,mergeStateStatus\,labels\,baseRefName\,baseRefOid' "$sb/gh_invocations.log")" = 2 ] || return 1
+      grep -q 'move_issue .* -> s8' "$sb/stub_data/state_changes.log" || return 1
+    else
+      [ ! -s "$sb/stub_data/merge_calls.log" ] || return 1
+      ! grep -q 'move_issue .* -> s8' "$sb/stub_data/state_changes.log" 2>/dev/null || return 1
+    fi
+  done
 }
 
 test_stale_base() {
@@ -1247,7 +1288,7 @@ PY
 
 FAILS=0
 if [ "$#" = 0 ]; then
-  set -- test_happy_path test_stale_base test_ci_red test_ci_pending test_jit_race test_ghost_merge test_ghost_merge_bare_branch test_ghost_merge_branch_mismatch test_merge_message_defanged test_merge_message_read_fails test_merge_message_scanner_unavailable test_merge_rebase_stays_plain test_merge_mode_manual test_merge_mode_invalid test_merge_mode_auto_merges test_gate_evidence_failure test_gate_outcome test_gate_conflict_without_base_name test_gate_edited_approval test_gate_comment_key test_gate_dirty_under_shepherd test_gate_after_reused_approval test_gate_codes_in_queue_loop test_post_merge_target test_post_merge_uncertain test_post_merge_unreadable test_post_merge_malformed test_post_merge_lost_ack test_merge_call_transport_head_move test_merge_call_head_refusal test_merge_call_head_refusal_stale_read test_merge_call_confirmed test_merge_message_before_jit
+  set -- test_happy_path test_agent_gh_boundary_keeps_trusted_merge_authority test_stale_base test_ci_red test_ci_pending test_jit_race test_ghost_merge test_ghost_merge_bare_branch test_ghost_merge_branch_mismatch test_merge_message_defanged test_merge_message_read_fails test_merge_message_scanner_unavailable test_merge_rebase_stays_plain test_merge_mode_manual test_merge_mode_invalid test_merge_mode_auto_merges test_gate_evidence_failure test_gate_outcome test_gate_conflict_without_base_name test_gate_edited_approval test_gate_comment_key test_gate_dirty_under_shepherd test_gate_after_reused_approval test_gate_codes_in_queue_loop test_post_merge_target test_post_merge_uncertain test_post_merge_unreadable test_post_merge_malformed test_post_merge_lost_ack test_merge_call_transport_head_move test_merge_call_head_refusal test_merge_call_head_refusal_stale_read test_merge_call_confirmed test_merge_message_before_jit
 fi
 for scenario in "$@"; do
   if "$scenario"; then

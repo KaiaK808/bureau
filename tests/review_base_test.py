@@ -155,14 +155,14 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
         self.stacked()
         worker,result=self.review(code=25,REVIEW_ADVANCE_REF='stack/parent',REVIEW_MOVE_SHA=self.git('rev-parse','origin/main'))
         comments=json.loads(self.fixture.linear.read_text())['T-1']['comments']['nodes']
-        boundary_comments=[comment for comment in comments if 'Agent Git publication boundary held' in comment['body']]
+        boundary_comments=[comment for comment in comments if 'Agent publication boundary held' in comment['body']]
         self.assertEqual(len(boundary_comments),1,comments)
         preserved=re.search(r'^code-review failed \(exit 25\)\. Specialist outputs preserved at (.+)$',result.stderr,re.MULTILINE)
         self.assertIsNotNone(preserved,result.stderr)
         specialist_outputs=Path(preserved.group(1))
         self.assertTrue(specialist_outputs.is_dir(),str(specialist_outputs))
         specialist_errors=[specialist_outputs/(phase+'.stderr') for phase in ('correctness','security','performance')]
-        self.assertTrue(any(path.is_file() and re.search(r'Agent Git publication boundary held[^\n]*\(25\)',path.read_text())
+        self.assertTrue(any(path.is_file() and re.search(r'Agent publication boundary held[^\n]*\(25\)',path.read_text())
                             for path in specialist_errors),'missing boundary hold diagnostic in preserved specialist stderr')
         labels=json.loads(self.fixture.linear.read_text())['T-1']['labels']['nodes']
         self.assertIn('needs-human',[label['name'] for label in labels])
@@ -185,11 +185,11 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
         self.assertEqual(self.git('merge-base',base,advanced),base,'the late move must be forward')
         self.assertTrue((self.probe/'late-ref-mutated').exists())
         self.assertIn('PR head or base advanced during review',result.stdout)
-        self.assertNotIn('Agent Git publication boundary held',result.stdout+result.stderr)
+        self.assertNotIn('Agent publication boundary held',result.stdout+result.stderr)
         self.assertEqual(len(list(self.probe.glob('*.json'))),3)
         self.assertFalse((self.repo/'.git/bureau/review-stops.json').exists())
         item=json.loads(self.fixture.linear.read_text())['T-1']
-        self.assertFalse(any('Agent Git publication boundary held' in comment['body'] for comment in item['comments']['nodes']),item['comments'])
+        self.assertFalse(any('Agent publication boundary held' in comment['body'] for comment in item['comments']['nodes']),item['comments'])
         self.assertEqual(item['state']['id'],'build_review')
         self.assertNotIn('needs-human',[label['name'] for label in item['labels']['nodes']])
         calls=[json.loads(line) for line in self.fixture.gh_log.read_text().splitlines()]
@@ -202,6 +202,9 @@ os.execv(os.environ['REAL_GIT'],[os.environ['REAL_GIT'],*sys.argv[1:]])
         self.git('checkout','-qb','stack/parent','main')
         base=self.commit_file('stack/parent','CLAUDE.md','Parent convention\n')
         self.commit_file('001-task','CLAUDE.md','Feature convention\n')
+        # Reconciliation must pin the actual PR target, not the default main.
+        # 4e54ee0 requires the merge parent to be a pinned protected base.
+        self.env['PR_BASE_REF'] = 'stack/parent'
         result=subprocess.run(['bash','-e','-c','source scripts/bureau-config.sh; source .env; merge_origin_main_or_abort T-1 Review "$1"',
                                'test',base],cwd=self.repo,env=self.env,capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)

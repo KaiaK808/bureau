@@ -91,7 +91,13 @@ repo() {
 # stage <scripts dir> <script>: a stage shell in the sandbox repository with the probes
 # exported, the real bureau-config.sh of <scripts dir> sourced, then <script>.
 stage() {
-  (cd "$R" && env "${PROBES[@]}" BUREAU_CONFIG="$R/.bureau.json" /bin/bash -c 'set -uo pipefail; source "$1/bureau-config.sh"; export API_KEY; '"$2" _ "$1")
+  local prepare=""
+  case "$2" in *commit_stage_changes*)
+    # Exercise commit/filter isolation after a REAL no-PR boundary preparation.
+    # 4e54ee0:1311 made this an explicit prerequisite of executor staging.
+    prepare='snapshot=$(mktemp); bureau_boundary_command begin --resolved-branch feat --stage preparation --snapshot "$snapshot" || exit $?; rm -f "$snapshot"; '
+    ;; esac
+  (cd "$R" && env "${PROBES[@]}" BUREAU_CONFIG="$R/.bureau.json" /bin/bash -c 'set -uo pipefail; source "$1/bureau-config.sh"; export API_KEY; '"$prepare$2" _ "$1")
 }
 
 # ── A + B  executor commit, hooks, filter, checkout, push ─────────────────────
@@ -163,6 +169,8 @@ grep -qF "LINEAR_API_KEY=$PR1_LINEAR" "$MARKS/fsmonitor.env" 2>/dev/null || fail
 pr1_pass "A+B control: the v3.0.2 forms run the branch's module, hook and filter with the key"
 
 # ── C  the provider starts without the seven ──────────────────────────────────
+python3 -B "$REPO_ROOT/tests/boundary_gh.py" --install "$TMP/provider-bin"
+export PATH="$TMP/provider-bin:$PATH"
 PROV="$TMP/prov-scripts"; rm -rf "$PROV"; cp -R "$SCRIPTS" "$PROV"
 cat > "$PROV/bureau-provider.py" <<EOF
 import os, sys
@@ -332,30 +340,34 @@ no_secret "$MARKS/fsmonitor.env" "F fsmonitor (supervision and runtime git)"
 # asks for credentials, so git runs the credential helper the operator's config names. The
 # pickers' gate-waits read (merge_gate_waits, v3.2) runs `git ls-remote` too, for a fresh
 # gate-wait record: the stop below writes one.
-cat > "$TMP/authserver.py" <<'PY'
-import http.server, sys
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(401); self.send_header('WWW-Authenticate', 'Basic realm="probe"')
-        self.send_header('Content-Length', '0'); self.end_headers()
-    def log_message(self, *args): pass
-server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
-open(sys.argv[1], 'w').write(str(server.server_port)); server.serve_forever()
-PY
-rm -f "$TMP/port"; python3 "$TMP/authserver.py" "$TMP/port" 2>"$TMP/authserver.err" & SERVER=$!
-# A loaded CI runner can take several seconds to start Python: wait up to 60 s.
-for _ in $(seq 1 200); do [ -s "$TMP/port" ] && break; kill -0 "$SERVER" 2>/dev/null || break; sleep 0.3; done
-[ -s "$TMP/port" ] || fail "F: the local server did not start: $(cat "$TMP/authserver.err" 2>/dev/null | tail -3)"
-git -C "$R" remote set-url origin "http://127.0.0.1:$(cat "$TMP/port" 2>/dev/null || echo 9)/repo.git"
+# Exercise Git's real credential protocol without opening a socket. The
+# local remote-helper double asks the configured helper for credentials and
+# refuses the ref read, just like the former loopback HTTP 401 fixture.
+mkdir -p "$TMP/auth-transport"
+cat > "$TMP/auth-transport/git-remote-bureau-fixture" <<'PY_AUTH'
+#!/usr/bin/env python3
+import subprocess, sys
+for line in sys.stdin:
+    if line.strip() == 'capabilities':
+        print('', flush=True)
+    elif line.startswith('list'):
+        subprocess.run(['git', 'credential', 'fill'],
+                       input='protocol=http\nhost=fixture.invalid\n\n',
+                       text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sys.exit(1)
+PY_AUTH
+chmod +x "$TMP/auth-transport/git-remote-bureau-fixture"
+[ -x "$TMP/auth-transport/git-remote-bureau-fixture" ] || fail 'F: the offline authentication transport is unavailable'
+git -C "$R" remote set-url origin 'bureau-fixture::auth'
 mkdir -p "$TMP/supgh"
 printf '#!/bin/sh\nenv > "%s/gh-supervision.env"\necho %s\n' "$MARKS" "'{\"state\":\"OPEN\",\"baseRefName\":\"main\"}'" > "$TMP/supgh/gh"; chmod +x "$TMP/supgh/gh"
 DETAIL='{"identifier":"EXP-1","title":"t","description":"d","labels":[]}'
 HEAD_SHA=$(git -C "$R" rev-parse HEAD)
 supervise() {  # <scripts dir>
-  (cd "$R" && printf '%s' "$DETAIL" | env "${PROBES[@]}" python3 "$1/bureau-supervision.py" --repo "$R" stop EXP-1 --branch feat \
+  (cd "$R" && printf '%s' "$DETAIL" | env PATH="$TMP/auth-transport:$PATH" GIT_ALLOW_PROTOCOL=file:bureau-fixture "${PROBES[@]}" python3 "$1/bureau-supervision.py" --repo "$R" stop EXP-1 --branch feat \
      --state 'Build Review' --head "$HEAD_SHA" --base "$HEAD_SHA" --reviewed-head "$HEAD_SHA" --pr 5 --merge-gate-wait >/dev/null 2>&1
-   env "${PROBES[@]}" python3 "$1/bureau-supervision.py" --repo "$R" gate-waits --stage review --first 300 --cap 3600 >/dev/null 2>&1
-   printf '%s' "$DETAIL" | PATH="$TMP/supgh:$PATH" env "${PROBES[@]}" python3 "$1/bureau-supervision.py" --repo "$R" check EXP-1 \
+   env PATH="$TMP/auth-transport:$PATH" GIT_ALLOW_PROTOCOL=file:bureau-fixture "${PROBES[@]}" python3 "$1/bureau-supervision.py" --repo "$R" gate-waits --stage review --first 300 --cap 3600 >/dev/null 2>&1
+   printf '%s' "$DETAIL" | env PATH="$TMP/auth-transport:$TMP/supgh:$PATH" GIT_ALLOW_PROTOCOL=file:bureau-fixture "${PROBES[@]}" python3 "$1/bureau-supervision.py" --repo "$R" check EXP-1 \
      --branch feat --state 'Build Review' >/dev/null 2>&1)
 }
 rm -f "$MARKS/cred.env" "$MARKS/gh-supervision.env"
@@ -384,7 +396,6 @@ rm -f "$MARKS/cred.env" "$MARKS/fsmonitor.env"
 supervise "$OLDSUP"; py_git_status "$OLDSUP"
 grep -qF "LINEAR_API_KEY=$PR1_LINEAR" "$MARKS/cred.env" 2>/dev/null || fail "F control: the old ls-remote should have handed the credential helper the key"
 grep -qF "LINEAR_API_KEY=$PR1_LINEAR" "$MARKS/fsmonitor.env" 2>/dev/null || fail "F control: the old git() should have handed the fsmonitor hook the key"
-kill "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null
 # F3: the same environment as the shell's git() and gh(), for a local and a remote command.
 mkdir -p "$TMP/dumpbin"
 for tool in git gh; do printf '#!/bin/sh\n/usr/bin/env -0 > "%s/%s.dump"\n' "$TMP" "$tool" > "$TMP/dumpbin/$tool"; chmod +x "$TMP/dumpbin/$tool"; done

@@ -1,4 +1,5 @@
 """Base-only provider configuration with real Git, pipeline stages and fake CLIs."""
+from boundary_gh import install as install_boundary_gh
 import hashlib
 import json
 import os
@@ -513,6 +514,7 @@ Also ``code containing `@../outside.md` ``.
     def test_worktree_hash_unchanged_for_review_qa_and_done_checkpoint(self):
         output = tempfile.TemporaryDirectory(prefix='bureau-review-call-'); self.addCleanup(output.cleanup)
         out = Path(output.name).resolve()
+        install_boundary_gh(self.f.bin)
         origin = out / 'origin.git'
         subprocess.run(['git','init','-q','--bare',str(origin)],check=True)
         self.git('remote','add','origin',str(origin))
@@ -572,9 +574,11 @@ class ConfigurationPathTests(unittest.TestCase):
         config = review_fixture.load('review-config')
         prompts = {'scripts/bureau-stage.md', *(f'scripts/{name}-pipeline.sh' for name in
                    ('spec', 'spec-review', 'ux', 'copy', 'implement', 'qa', 'code-review'))}
-        protected = {'LESSONS.md', *prompts}
+        # 027d014:34 protects every installed top-level script; 92f87ec:34
+        # extends that predicate to all depths. Test gates are authority too.
+        protected = {'LESSONS.md', *prompts, 'scripts/test-gate.sh'}
         ordinary = {'specs/001-task/spec.md', 'specs/001-task/plan.md', 'specs/001-task/tasks.md',
-                    'src/lessons.py', 'docs/LESSONS.md', 'scripts/test-gate.sh'}
+                    'src/lessons.py', 'docs/LESSONS.md'}
         for name in protected | ordinary:
             path = f.repo/name; path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('Proposed change.\n')

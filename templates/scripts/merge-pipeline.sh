@@ -311,6 +311,11 @@ evaluate_merge_gates() {
   done
 
   local _blockers=()
+  # Universal integrity floor, independent of charter and all gate toggles.
+  # evaluate_merge_gates runs once initially and again immediately before merge.
+  local _protected_result
+  _protected_result=$(bureau_merge_protected_paths "$head" "$_base_ref") \
+    || _blockers+=("${_protected_result:-protected-paths: validator unavailable; human merge required}")
   if [ "${MERGE_CHARTER_PROBE_RC:-1}" != 0 ] && [ "${MERGE_CHARTER_PROBE_RC:-1}" != 1 ]; then
     _blockers+=("charter-policy: enrollment state could not be confirmed; a maintainer must inspect shared Git state")
   elif charter_enrolled; then
@@ -508,10 +513,10 @@ merge_gate_exit() {
   local outcome="$1" lines="$2" code=25
   [ "$outcome" = not-yet ] && code=2
   # Dedicated Merge workers need the same human handoff as inline review.
-  # Keep this limited to charter exceptions; existing gate routing is unchanged.
+  # Protected-path holds and charter exceptions require explicit human handoff.
   if [ "$code" = 25 ] && [ "${DRY_RUN:-false}" != true ] && [ "${BUREAU_INLINE_MERGE:-0}" != 1 ]; then
     case "$lines" in
-      charter-*|*$'\n'charter-*) mark_needs_human "$ISSUE" merge 25 || true ;;
+      protected-paths:*|*$'\n'protected-paths:*|charter-*|*$'\n'charter-*) mark_needs_human "$ISSUE" merge 25 || true ;;
     esac
   fi
   merge_gate_mark "$outcome"
@@ -551,6 +556,7 @@ refresh_stale_approval() {
   local gates="$1" lines body last_body last_key current_key
   # A policy exception must not be softened into routine re-review (exit 20).
   case "$gates" in
+    protected-paths:*|*$'\n'protected-paths:*) return 0 ;;
     charter-policy:*|charter-unreadable:*|charter-unclassified:*|charter-exception:*|*$'\n'charter-policy:*|*$'\n'charter-unreadable:*|*$'\n'charter-unclassified:*|*$'\n'charter-exception:*) return 0 ;;
   esac
   lines=$(printf '%s\n' "$gates" | sed -n 's/^approval_binding: /- /p') || exit $?
@@ -613,6 +619,7 @@ merge_record_gate() {
   if [ -n "$2" ]; then
     if [ "$(printf '%s\n' "$2" | merge_gate_outcome)" = not-yet ]; then rc=2; else rc=25; fi
     case "$2" in "approval_binding: "*|*$'\n'"approval_binding: "*) rc=20 ;; esac
+    case "$2" in protected-paths:*|*$'\n'protected-paths:*) rc=25 ;; esac
     case "$2" in charter-policy:*|charter-unreadable:*|charter-unclassified:*|charter-exception:*|*$'\n'charter-policy:*|*$'\n'charter-unreadable:*|*$'\n'charter-unclassified:*|*$'\n'charter-exception:*) rc=25 ;; esac
   fi
   [[ "$1" =~ ^[0-9a-f]{40,64}$ ]] || kind=artifact
