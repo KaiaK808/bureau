@@ -246,9 +246,10 @@ def git_wrapper(real, events, identity, args):
         if (re.fullmatch(r'remote\..*\.(url|pushurl)', key) or key.startswith('url.')) and command_transport(value):
             return deny()
         if key.startswith('url.') and command_transport(key[4:].rsplit('.', 1)[0]): return deny()
-    # Claude Code runs its own background git with GIT_SSH_COMMAND=false and an
-    # empty GIT_PROXY_COMMAND, which disable both transports. Exactly these
-    # values pass through unchanged; any other override still fails closed.
+    # Claude Code runs its own background git with GIT_SSH_COMMAND=false (any
+    # SSH connection runs false and fails) and an empty GIT_PROXY_COMMAND (no
+    # proxy command); it blocks transports with GIT_ALLOW_PROTOCOL=/. Exactly
+    # these values pass through unchanged; any other override fails closed.
     inert = {'GIT_SSH_COMMAND': ('false',), 'GIT_PROXY_COMMAND': ('',)}
     if any((name.startswith('GIT_SSH') or name == 'GIT_PROXY_COMMAND') and value not in inert.get(name, ())
            for name, value in os.environ.items()):
