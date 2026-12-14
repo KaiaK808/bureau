@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="519c2a729375c29d60ab930b5ba76596a2e9578f8d8ff9610c08068b9e187b07">
+<meta name="bureau-source-sha256" content="a343000ad396818d64476959e051653ed03dcd7c542e224e7b53bc286b814798">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -39,12 +39,14 @@ exactly <code>GIT_SSH_COMMAND=false</code> and an empty
 command boundary denied any call carrying those variables, so every
 Claude-provider stage recorded denied publication attempts the agent
 never made and ended in a human hold (25). Those two exact values now
-pass through unchanged, preserving Claude Code's own transport
-hardening. Every other <code>GIT_SSH*</code> or
-<code>GIT_PROXY_COMMAND</code> value still fails closed. The exception
-has no provider condition, so a Git call from any provider stage that
-carries exactly these values passes as well. The false hold was reported
-for Claude-provider stages; Codex stages were not examined for it.</p>
+pass through unchanged: <code>false</code> makes any SSH connection
+fail, an empty proxy command configures none, and Claude Code blocks
+transports for these calls with <code>GIT_ALLOW_PROTOCOL=/</code>. Every
+other <code>GIT_SSH*</code> or <code>GIT_PROXY_COMMAND</code> value
+still fails closed. The exception has no provider condition, so a Git
+call from any provider stage that carries exactly these values passes as
+well. The false hold was reported for Claude-provider stages; Codex
+stages were not examined for it.</p>
 <p>The regression method replays the recorded background call shapes and
 environment and checks negative controls for other values. This fixes
 the false holds without permitting agent publication or changing the
@@ -117,10 +119,12 @@ publication record itself needs only the <a
 href="migration.html#select-the-source-release">source checkout
 update</a>.</p>
 <h2 id="compatibility-and-rollback">Compatibility and rollback</h2>
-<p>The fix admits only Claude Code's two exact transport-disabling
-values. Other transport overrides still fail closed, and agent
-publication remains denied. Existing merge gates are unchanged. Source
-updates alone do not update installed scripts or running drivers.</p>
+<p>The fix admits only the two exact values Claude Code sets for its own
+background calls; <code>GIT_ALLOW_PROTOCOL=/</code> in those calls
+blocks their transports. Other transport overrides still fail closed,
+and agent publication remains denied. Existing merge gates are
+unchanged. Source updates alone do not update installed scripts or
+running drivers.</p>
 <p>For rollback, pause dispatch, drain/stop drivers and follow the <a
 href="migration.html#restore-the-pre-upgrade-installation">restore
 procedure</a> to select the recorded previous source commit and restore
