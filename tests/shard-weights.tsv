@@ -227,3 +227,4 @@ test_qa_task_completion.sh	18	-
 test_qa_test_integrity.sh	29	-
 test_release_verify.sh	1	-
 test_semgrep.sh	17	-
+test_sigkill_recovery.sh	7	-
