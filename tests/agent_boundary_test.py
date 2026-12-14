@@ -234,6 +234,39 @@ class BoundaryTests(unittest.TestCase):
                 self.assertTrue(marker.exists())
         self.fixture(check)
 
+    def test_claude_code_background_git_environment_passes(self):
+        # Claude Code's own git calls carry GIT_SSH_COMMAND=false, an empty
+        # GIT_PROXY_COMMAND, no allowed protocol and aliases. They publish
+        # nothing and must not count as attempts; other values still deny.
+        hardened = {'GIT_SSH_COMMAND':'false', 'GIT_PROXY_COMMAND':'', 'GIT_ALLOW_PROTOCOL':'/',
+                    'GIT_TERMINAL_PROMPT':'0', 'GIT_CONFIG_PARAMETERS':"'alias.remote-none=version' "
+                    "'alias.remote-none.command=version' 'fetch.bundleURI=' 'help.autocorrect=0'"}
+        prefix = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=', '-c', 'safe.bareRepository=explicit',
+                  '-c', 'protocol.file.allow=never', '-c', 'core.askPass=', '-c', 'log.showSignature=false']
+        def check(f):
+            tracked = f.git('ls-files').split('\n')[0]
+            self.assertTrue(tracked)
+            calls = [['rev-parse', '--show-toplevel'],
+                     [*prefix, 'rev-parse', '--is-inside-work-tree', '--show-cdup', '--absolute-git-dir'],
+                     [*prefix, '--no-optional-locks', 'status', '--short', '--ignore-submodules=dirty'],
+                     [*prefix, '--no-optional-locks', 'log', '--no-color', '--oneline', '--encoding=none', '-n', '5'],
+                     [*prefix, 'config', '--includes', '-z', '--show-scope', '--list']]
+            calls.append([*prefix, 'ls-files', '-z', '--error-unmatch', '--', tracked])
+            with patch.dict(f.env, hardened):
+                for args in calls:
+                    p, events = f.wrapped(args, label='claude-' + args[-1].strip('-')[:12])
+                    self.assertEqual(p.returncode, 0, (args, p.stderr))
+                    self.assertEqual(events.read_text(), '', args)
+            for name, value in (('GIT_SSH_COMMAND', 'fixture-command'), ('GIT_SSH_COMMAND', 'false; fixture-command'),
+                                ('GIT_SSH_COMMAND', ' false'), ('GIT_SSH_COMMAND', ''), ('GIT_SSH', 'false'),
+                                ('GIT_SSH_VARIANT', 'ssh'), ('GIT_PROXY_COMMAND', 'fixture-command'),
+                                ('GIT_PROXY_COMMAND', ' ')):
+                with patch.dict(f.env, {**hardened, name:value}):
+                    p, events = f.wrapped(['log', '-1'], label='deny-' + name.lower())
+                    self.assertEqual(p.returncode, 25, (name, value, p.stderr))
+                    self.assertNotIn('fixture-command', events.read_text())
+        self.fixture(check)
+
     def test_missing_git_and_protected_ticket_refuse_preparation(self):
         def check(f):
             empty = f.root / 'empty-bin'; empty.mkdir()

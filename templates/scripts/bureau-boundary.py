@@ -175,7 +175,13 @@ def git_wrapper(real, events, identity, args):
         if (re.fullmatch(r'remote\..*\.(url|pushurl)', key) or key.startswith('url.')) and command_transport(value):
             return deny()
         if key.startswith('url.') and command_transport(key[4:].rsplit('.', 1)[0]): return deny()
-    if any(name.startswith('GIT_SSH') or name == 'GIT_PROXY_COMMAND' for name in os.environ): return deny()
+    # Claude Code runs its own background git with GIT_SSH_COMMAND=false and an
+    # empty GIT_PROXY_COMMAND, which disable both transports. Exactly these
+    # values pass through unchanged; any other override still fails closed.
+    inert = {'GIT_SSH_COMMAND': ('false',), 'GIT_PROXY_COMMAND': ('',)}
+    if any((name.startswith('GIT_SSH') or name == 'GIT_PROXY_COMMAND') and value not in inert.get(name, ())
+           for name, value in os.environ.items()):
+        return deny()
     if any(command_transport(arg) for arg in rest): return deny()
     if operation in ('clone', 'fetch', 'pull', 'ls-remote', 'fetch-pack') and any(
             long_option(arg, '--upload-pack', '--exec') or arg.startswith('-u') for arg in rest):
