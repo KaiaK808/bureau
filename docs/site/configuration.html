@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="65bbc5c557488e66e6961256f00d3263274581935870207196735fd205a482e4">
+<meta name="bureau-source-sha256" content="1f104b94dcc7f6d2891edce6e52bd45e98d9326a1755ebe3579e34b91d8e6e6b">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4798,10 +4798,13 @@ file, HTTP, HTTPS, Git and SSH transports. It refuses custom
 upload/receive-pack programs, remote helper and proxy commands, clone
 configuration overrides, <code>core.sshCommand</code>,
 <code>core.gitProxy</code>, <code>GIT_SSH*</code> and
-<code>GIT_PROXY_COMMAND</code>, except the two values that disable a
-transport: <code>GIT_SSH_COMMAND=false</code> and an empty
-<code>GIT_PROXY_COMMAND</code>, which Claude Code sets for its own
-background Git calls; they pass through unchanged. Agent
+<code>GIT_PROXY_COMMAND</code>, except the two exact values Claude Code
+sets for its own background Git calls, which pass through unchanged:
+<code>GIT_SSH_COMMAND=false</code>, which makes any SSH connection run
+the <code>false</code> program and fail, and an empty
+<code>GIT_PROXY_COMMAND</code>, which configures no proxy command.
+Neither value blocks a transport by itself; Claude Code blocks
+transports for those calls with <code>GIT_ALLOW_PROTOCOL=/</code>. Agent
 <code>git replace</code> is denied, and every boundary ancestry,
 reachability and object check disables replacement objects, including
 publication confirmation. Custom stages must publish from the trusted
