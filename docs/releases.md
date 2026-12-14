@@ -4,7 +4,7 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-**Release preparation.** This source tree prepares **Bureau v3.12.2**, planned for **2026-12-14**, a patch release on v3.12.1 with compatible fixes only and source tag `v3.12.2` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.12.2 — Claude stages pass the Git boundary again". The [release notes](release-notes.md) cover `6328a43` and `fb72190` in order through maintenance-line head `fb72190`; the [changelog](../CHANGELOG.md#3122---2026-12-14) contains both fragments, with no fragmentless commits.
+**Release preparation.** This source tree prepares **Bureau v3.12.2**, planned for **2026-12-14**, a patch release on v3.12.1 with compatible fixes only and source tag `v3.12.2` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.12.2 — Claude stages pass the Git boundary again". The [release notes](release-notes.md) cover `6328a43`, `2050b71` and `b3f3265` in order through maintenance-line head `b3f3265`; the [changelog](../CHANGELOG.md#3122---2026-12-14) contains both fragments, and `2050b71` only corrects the fix's fragment and configuration reference wording.
 
 v3.12.2 is cut from the v3.12.1 tag on a maintenance line and is merged forward into main afterwards.
 
@@ -14,7 +14,7 @@ From v3.12.1, once published, pause/drain and preserve work, select the source a
 
 ### v3.12.2 validation record
 
-The content baseline is `fb72190` on `release/v3.12.2`, cut from the v3.12.1 tag (`eecbfd1`). Individual fragments record checks at their own revisions with explicit limits; they do not qualify the combined patch. The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
+The content baseline is `b3f3265` on `release/v3.12.2`, cut from the v3.12.1 tag (`eecbfd1`). Individual fragments record checks at their own revisions with explicit limits; they do not qualify the combined patch. The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
 
 | Release check | Result / reference |
 |---|---|

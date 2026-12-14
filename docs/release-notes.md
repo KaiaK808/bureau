@@ -2,7 +2,7 @@
 
 **Release preparation · planned 2026-12-14 · source tag `v3.12.2` once published.** v3.12.2 is a patch release on [v3.12.1](release-notes-v3.12.1.md), with compatible fixes only. Tagging and publication remain separate maintainer operations.
 
-v3.12.2 is cut from the v3.12.1 tag on a maintenance line and is merged forward into main afterwards. Content since v3.12.1 is [6328a43](https://github.com/KaiaK808/bureau/commit/6328a434e5a669388c635df4a33ab7001216bf81), then [fb72190](https://github.com/KaiaK808/bureau/commit/fb721903b083c4bd9565ed8e90ec2341faa3ab3b). The [changelog](../CHANGELOG.md#3122---2026-12-14) collects both release fragments; there are no fragmentless commits in this release.
+v3.12.2 is cut from the v3.12.1 tag on a maintenance line and is merged forward into main afterwards. Content since v3.12.1 is [6328a43](https://github.com/KaiaK808/bureau/commit/6328a434e5a669388c635df4a33ab7001216bf81), then [2050b71](https://github.com/KaiaK808/bureau/commit/2050b7116a26d3564b43eea4557d216c4ccf811b), then [b3f3265](https://github.com/KaiaK808/bureau/commit/b3f32652d16e4ea91aaee8ac33e23f2b1eaf9ae6). The [changelog](../CHANGELOG.md#3122---2026-12-14) collects both release fragments; 2050b71 corrects the fix's fragment and configuration reference wording, and there are no other fragmentless commits in this release.
 
 ## What changed since v3.12.1
 
@@ -14,7 +14,7 @@ The regression method replays the recorded background call shapes and environmen
 
 ### Documentation
 
-**Published v3.12.1 record (fb72190).** The unchanged [archived notes](release-notes-v3.12.1.md) and [historical validation record](releases.md#v3121-validation-record) preserve the published tag/merge and GitHub Release with its source-tag footer, independent release review, both gate suites without reruns, release CI including the hosted-macOS job rerun, tested-tree comparisons and published-text pre-flight with the recreated private-terms list limits. That record refreshed install and upgrade markers and regenerated the manual for `main` after the tag. Main and tag CI passed on the first attempt; no manual live injection sample ran and adopter qualification remained pending. These historical results do not validate v3.12.2; the record itself requires only a source checkout update, with no adopting-repository resync or compatibility change.
+**Published v3.12.1 record (b3f3265).** The unchanged [archived notes](release-notes-v3.12.1.md) and [historical validation record](releases.md#v3121-validation-record) preserve the published tag/merge and GitHub Release with its source-tag footer, independent release review, both gate suites without reruns, release CI including the hosted-macOS job rerun, tested-tree comparisons and published-text pre-flight with the recreated private-terms list limits. That record refreshed install and upgrade markers and regenerated the manual for `main` after the tag. Main and tag CI passed on the first attempt; no manual live injection sample ran and adopter qualification remained pending. These historical results do not validate v3.12.2; the record itself requires only a source checkout update, with no adopting-repository resync or compatibility change.
 
 ## New files
 
@@ -44,16 +44,17 @@ For rollback, pause dispatch, drain/stop drivers and follow the [restore procedu
 
 ## Validation
 
-The content baseline is `fb72190` on `release/v3.12.2`, cut from the v3.12.1 tag (`eecbfd1`). Changes follow maintenance-line commit order:
+The content baseline is `b3f3265` on `release/v3.12.2`, cut from the v3.12.1 tag (`eecbfd1`). Changes follow maintenance-line commit order:
 
 | Commit | Change |
 |---|---|
 | `6328a43` | Claude Code background Git environment passes the agent boundary |
-| `fb72190` | v3.12.1 publication record carried from main's [publication-record PR](https://github.com/KaiaK808/bureau/pull/210) |
+| `2050b71` | Exact description of the two admitted Git values and a runnable Upgrade step |
+| `b3f3265` | v3.12.1 publication record carried from main's [publication-record PR](https://github.com/KaiaK808/bureau/pull/210) |
 
 The [fragments](../CHANGELOG.md#3122---2026-12-14) record checks at their individual revisions. The boundary-fix fragment records the regression method failing on the unchanged wrapper, a live one-turn Claude call recording no attempt events through the fixed wrapper against nine through the unchanged one, and the full suite. This one-turn observation does not qualify every Claude stage or the combined release. The publication record's release and CI facts are historical maintainer-supplied results; its own checks were changelog validation, manual rendering for `main` and `git diff --check`, with shell test drivers not run under its documentation-only execution limit.
 
-The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to `fb72190`.
+The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to `b3f3265`.
 
 | Release check | Result / reference |
 |---|---|
