@@ -12,7 +12,7 @@ Pending changes are recorded in [changes/unreleased/](changes/unreleased/).
 
 ### Fixed
 
-- Let Claude Code's own background Git calls pass the agent Git command boundary. Claude Code runs them with `GIT_SSH_COMMAND=false` and an empty `GIT_PROXY_COMMAND`, and v3.12.0 and v3.12.1 denied any call carrying those variables. Every Claude-provider stage therefore recorded denied publication attempts the agent never made and ended in a human hold (25). Exactly those two values now pass through unchanged, so Claude Code's own transport hardening stays in force; any other `GIT_SSH*` or `GIT_PROXY_COMMAND` value still fails closed. Codex stages were not affected. Validation: a regression method that replays Claude Code's recorded call shapes and environment with a negative control for each other value, failing on the unchanged wrapper; a live one-turn Claude call through the fixed wrapper recorded no attempt events, against nine through the unchanged one; plus the full suite.
+- Let Claude Code's own background Git calls pass the agent Git command boundary. Claude Code runs them with `GIT_SSH_COMMAND=false` and an empty `GIT_PROXY_COMMAND`, and v3.12.0 and v3.12.1 denied any call carrying those variables. Every Claude-provider stage therefore recorded denied publication attempts the agent never made and ended in a human hold (25). Exactly those two values now pass through unchanged, so Claude Code's own transport hardening stays in force; any other `GIT_SSH*` or `GIT_PROXY_COMMAND` value still fails closed. The exception has no provider condition, so a Git call from any provider stage that carries exactly these values passes as well. The false hold was reported for Claude-provider stages; Codex stages were not examined for it. Validation: a regression method that replays Claude Code's recorded call shapes and environment with a negative control for each other value, failing on the unchanged wrapper; a live one-turn Claude call through the fixed wrapper recorded no attempt events, against nine through the unchanged one; plus the full suite.
 
   **Upgrade:** Resync the scripts scope and restart drivers; no configuration change. A repository that held a Claude stage under v3.12.0 or v3.12.1 resolves that hold as usual before retrying the stage.
 
@@ -1053,7 +1053,8 @@ The following history predates versioned releases. It does not assign release nu
 
 For changes since the public initial snapshot, `git log --oneline main` is authoritative.
 
-[Unreleased]: https://github.com/KaiaK808/bureau/compare/v3.12.1...main
+[Unreleased]: https://github.com/KaiaK808/bureau/compare/v3.12.2...main
+[3.12.2]: https://github.com/KaiaK808/bureau/compare/v3.12.1...v3.12.2
 [3.12.1]: https://github.com/KaiaK808/bureau/compare/v3.12.0...v3.12.1
 [3.12.0]: https://github.com/KaiaK808/bureau/compare/v3.11.0...v3.12.0
 [3.11.0]: https://github.com/KaiaK808/bureau/compare/v3.10.0...v3.11.0

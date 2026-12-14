@@ -8,7 +8,7 @@ v3.12.2 is cut from the v3.12.1 tag on a maintenance line and is merged forward 
 
 ### Fixed
 
-**Claude Code's background Git calls pass the agent boundary (6328a43).** Claude Code runs its own background Git calls with exactly `GIT_SSH_COMMAND=false` and an empty `GIT_PROXY_COMMAND`. Under v3.12.0 and v3.12.1, the agent Git command boundary denied any call carrying those variables, so every Claude-provider stage recorded denied publication attempts the agent never made and ended in a human hold (25). Those two exact values now pass through unchanged, preserving Claude Code's own transport hardening. Every other `GIT_SSH*` or `GIT_PROXY_COMMAND` value still fails closed. Codex stages were unaffected.
+**Claude Code's background Git calls pass the agent boundary (6328a43).** Claude Code runs its own background Git calls with exactly `GIT_SSH_COMMAND=false` and an empty `GIT_PROXY_COMMAND`. Under v3.12.0 and v3.12.1, the agent Git command boundary denied any call carrying those variables, so every Claude-provider stage recorded denied publication attempts the agent never made and ended in a human hold (25). Those two exact values now pass through unchanged, preserving Claude Code's own transport hardening. Every other `GIT_SSH*` or `GIT_PROXY_COMMAND` value still fails closed. The exception has no provider condition, so a Git call from any provider stage that carries exactly these values passes as well. The false hold was reported for Claude-provider stages; Codex stages were not examined for it.
 
 The regression method replays the recorded background call shapes and environment and checks negative controls for other values. This fixes the false holds without permitting agent publication or changing the trusted-shell publication boundary. See [boundary behavior and limits](configuration.md#agent-git-publication-boundary).
 
@@ -38,7 +38,7 @@ Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required; merge-only worke
 
 ## Compatibility and rollback
 
-The fix admits only Claude Code's two exact transport-disabling values. Other transport overrides still fail closed, and agent publication remains denied. Codex stages and existing merge gates are unchanged. Source updates alone do not update installed scripts or running drivers.
+The fix admits only Claude Code's two exact transport-disabling values. Other transport overrides still fail closed, and agent publication remains denied. Existing merge gates are unchanged. Source updates alone do not update installed scripts or running drivers.
 
 For rollback, pause dispatch, drain/stop drivers and follow the [restore procedure](migration.md#restore-the-pre-upgrade-installation) to select the recorded previous source commit and restore the complete previous assets and installer records. Preserve subsequent work and shared holds/evidence, reconcile ownership and remote refs, diagnose and restart fresh stages before dispatch. No configuration reversal or dependency downgrade is required for this patch. Returning to v3.12.0 or v3.12.1 restores the Claude false-hold defect; rollback cannot undo comments, merges or other remote effects.
 

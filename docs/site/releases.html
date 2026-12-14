@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="22bb7548014a02091b71f7745005468fa290297da00189d8b6d412de176dde05">
+<meta name="bureau-source-sha256" content="87727a43171fe05288f3e8c9e208329e31602a390897b2e1a5f2d845e7e5ad5e">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -42,8 +42,11 @@ merged forward into main afterwards.</p>
 <code>GIT_PROXY_COMMAND</code>. Every other <code>GIT_SSH*</code> or
 <code>GIT_PROXY_COMMAND</code> value still fails closed. Under v3.12.0
 and v3.12.1 every Claude-provider stage ended in a false human hold
-(25); Codex stages were unaffected. The release also carries the
-published v3.12.1 record from main.</p>
+(25). The exception has no provider condition, so a Git call from any
+provider stage that carries exactly these values passes as well. The
+false hold was reported for Claude-provider stages; Codex stages were
+not examined for it. The release also carries the published v3.12.1
+record from main.</p>
 <p>From v3.12.1, once published, pause/drain and preserve work, select
 the source and compare installed script drift first, resync the complete
 scripts scope, then diagnose and restart drivers with fresh stage
