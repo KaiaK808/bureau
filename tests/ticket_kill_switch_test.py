@@ -208,7 +208,10 @@ while i<len(a):
     else: command=a[i:]; break
 if command[:1]==['push']:
     with (root/'events').open('a') as f: f.write('{"kind":"push"}\n')
-if command[:1]==['rev-list'] and (root/'late-read-failure').exists() and (root/'provider-done').exists():
+# 4e54ee0 adds private-history rev-list reads before the ticket checkpoint.
+# This outage belongs to implement's post-checkpoint commit count, not those reads.
+if command[:2]==['rev-list','--count'] and (root/'late-read-failure').exists() and (root/'provider-done').exists():
+    with (root/'events').open('a') as f: f.write('{"kind":"late-read-failure"}\n')
     (root/'fail-reads').touch()
 os.execv(os.environ['PR9_REAL_GIT'],[os.environ['PR9_REAL_GIT'],*a])
 '''
@@ -468,12 +471,18 @@ exit 130
         self.assertFalse([e for e in self.events() if e['kind'] in ('comment','move','gh-publication')])
 
     def test_negative_control_post_provider_is_required(self):
-        # An outage begins at the first post-pass Git comparison. Uncommitted
+        # An outage begins at implement's first post-pass commit count. Uncommitted
         # work needs no preservation push; a comment is still new publication.
         # The immediate post-pass read sees withdrawal; later reads cannot.
         self.control(target=STATES['backlog']); (self.root/'late-read-failure').touch()
         with baseline_fixture(self.root):
             self.assert_withdrawn(self.worker(),25,STATES['backlog'])
+            # EXIT preservation can count commits too; prove ordering rather
+            # than assuming no later count runs after withdrawal was consumed.
+            events=self.events()
+            withdrawn=next(i for i,e in enumerate(events) if e['kind']=='snapshot' and e['state']==STATES['backlog'])
+            outage=next(i for i,e in enumerate(events) if e['kind']=='late-read-failure')
+            self.assertLess(withdrawn,outage, 'outage began before the post-provider checkpoint')
             self.assert_no_providers()
         config=self.repo/'scripts/bureau-config.sh'; source=config.read_text()
         needle='  [ "$rc" != 130 ] || exit 130\n  bureau_ticket_checkpoint "${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}"\n'
@@ -485,6 +494,7 @@ exit 130
             # another mutation-induced ERROR detects the defect as well.
             self.assert_no_publication(self.events())
             self.assert_withdrawn(result,25,STATES['backlog'])
+        self.assertTrue((self.root/'fail-reads').exists(), 'mutant never reached the intended outage')
         self.assert_released()
         print('NEGATIVE CONTROL: removing the post-provider checkpoint posts a new comment and fails the withdrawal assertion')
 

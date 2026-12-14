@@ -40,6 +40,17 @@ qa_pin_base() {
   export BUREAU_BOUNDARY_BASE_REF="$QA_BASE_REF"
 }
 
+qa_prepare_publication() {
+  # No provider ran to initialize protected-path validation. Prepare the
+  # trusted shell publication without adding agent PR-discovery calls.
+  local snapshot rc=0
+  snapshot=$(mktemp) || return 24
+  bureau_boundary_command begin --resolved-branch "$BRANCH" --stage preparation --snapshot "$snapshot" || rc=$?
+  rm -f "$snapshot"
+  [ "$rc" != 25 ] || bureau_boundary_hold qa
+  return "$rc"
+}
+
 qa_trivy_final() {
   QA_TRIVY_NOTE=""
   QA_TRIVY_BLOCKED=0
@@ -55,6 +66,7 @@ qa_trivy_final() {
       echo "  [DRY_RUN] would: git push origin HEAD ($BRANCH)"
     else
       bureau_ticket_checkpoint "$ISSUE"
+      qa_prepare_publication || exit $?
       bureau_publish_stage HEAD || exit $?
     fi
   fi
@@ -395,14 +407,7 @@ fi
 # Prepare its trusted shell publication directly: no creative worker ran, so
 # do not add a provider PR-discovery call to the unchanged disabled path.
 if [ "$QA_PROVIDER_RAN" = false ]; then
-  QA_BOUNDARY_SNAPSHOT=$(mktemp) || exit 24
-  QA_BOUNDARY_RC=0
-  bureau_boundary_command begin --resolved-branch "$BRANCH" --stage preparation --snapshot "$QA_BOUNDARY_SNAPSHOT" || QA_BOUNDARY_RC=$?
-  rm -f "$QA_BOUNDARY_SNAPSHOT"
-  if [ "$QA_BOUNDARY_RC" != 0 ]; then
-    [ "$QA_BOUNDARY_RC" != 25 ] || bureau_boundary_hold qa
-    exit "$QA_BOUNDARY_RC"
-  fi
+  qa_prepare_publication || exit $?
 fi
 commit_stage_changes qa "$ISSUE" "$QA_GATE_CONTEXT"
 if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
