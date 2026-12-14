@@ -470,10 +470,11 @@ class Transaction:
             output = self.run(self.shell(
                 'if [ -f "${BUREAU_ENV_FILE:-}" ]; then bureau_load_env "$BUREAU_ENV_FILE"; fi; '
                 'bureau_secret_copy --optional API_KEY LINEAR_API_KEY; '
-                'export BUREAU_CURRENT_ISSUE="$2" BUREAU_PROVIDER_LOG_DIR="$4"; rc=0; '
+                'export BUREAU_CURRENT_ISSUE="$2" BUREAU_PROVIDER_LOG_DIR="$4" BRANCH="$5"; rc=0; '
+                'bureau_publication_prepare || exit $?; '
                 'run_stage_for conflict_resolver "$(cat "$3")" || rc=$?; '
                 '[ "$rc" = 0 ] || exit "$rc"; printf "\\nbureau-conflict-provider-complete\\n"',
-                self.issue, prompt, root / 'conflict-provider-runs'), trusted=True, provider_call=True)
+                self.issue, prompt, root / 'conflict-provider-runs', branch), trusted=True, provider_call=True)
             if not output.endswith(acknowledgment): raise Declined('provider stopped before completion')
             self.checkpoint()
             after = inventory(self.repo)

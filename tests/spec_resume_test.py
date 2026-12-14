@@ -330,7 +330,18 @@ run_stage_for() {
   fi
   printf '%s\n' "$phase" >> "$SPEC_TEST_ROOT/calls"
   printf '%s\n' "$1" >> "$SPEC_TEST_ROOT/prompts"
-  if [ "$stage" = spec_review ]; then cat "$SPEC_TEST_ROOT/review.json"; return; fi
+  if [ "$stage" = spec_review ]; then
+    # This fixture replaces the provider adapter. Keep its real before/after
+    # validation; unlike spec, review has no separate preparation call.
+    local snapshot result_rc=0 boundary_rc=0
+    snapshot=$(mktemp) || return 24
+    bureau_agent_boundary_begin "$stage" "$snapshot" || { result_rc=$?; rm -f "$snapshot"; return "$result_rc"; }
+    cat "$SPEC_TEST_ROOT/review.json" || result_rc=$?
+    bureau_agent_boundary_end "$snapshot" "$snapshot.attempts" || boundary_rc=$?
+    rm -f "$snapshot" "$snapshot.attempts"
+    [ "$boundary_rc" = 0 ] || return "$boundary_rc"
+    return "$result_rc"
+  fi
   dir=$(jq -r .feature_directory .specify/feature.json)
   case "$phase" in
     specify) cp "$SPEC_TEST_ROOT/spec-body" "$dir/spec.md" ;;
@@ -356,6 +367,10 @@ run_stage_for() {
         self.git('remote', 'add', 'origin', str(origin)); self.git('push', '-q', 'origin', 'main')
         self.env = {k:v for k,v in os.environ.items() if not k.startswith('BUREAU_')}
         self.env.update(BUREAU_CONFIG=str(self.repo / '.bureau.json'), SPEC_TEST_ROOT=str(self.root), PYTHONDONTWRITEBYTECODE='1')
+        # 4e54ee0 prepares publication before creative spec work: this fixture has no PR.
+        import boundary_gh
+        boundary_gh.install(self.root / 'boundary-bin')
+        self.env['PATH'] = str(self.root / 'boundary-bin') + os.pathsep + self.env['PATH']
 
     def write(self, name, text): (self.root / name).write_text(text)
     def write_config(self, config): (self.repo / '.bureau.json').write_text(json.dumps(config))

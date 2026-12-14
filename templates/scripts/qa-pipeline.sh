@@ -40,6 +40,17 @@ qa_pin_base() {
   export BUREAU_BOUNDARY_BASE_REF="$QA_BASE_REF"
 }
 
+qa_prepare_publication() {
+  # No provider ran to initialize protected-path validation. Prepare the
+  # trusted shell publication without adding agent PR-discovery calls.
+  local snapshot rc=0
+  snapshot=$(mktemp) || return 24
+  bureau_boundary_command begin --resolved-branch "$BRANCH" --stage preparation --snapshot "$snapshot" || rc=$?
+  rm -f "$snapshot"
+  [ "$rc" != 25 ] || bureau_boundary_hold qa
+  return "$rc"
+}
+
 qa_trivy_final() {
   QA_TRIVY_NOTE=""
   QA_TRIVY_BLOCKED=0
@@ -55,6 +66,7 @@ qa_trivy_final() {
       echo "  [DRY_RUN] would: git push origin HEAD ($BRANCH)"
     else
       bureau_ticket_checkpoint "$ISSUE"
+      qa_prepare_publication || exit $?
       bureau_publish_stage HEAD || exit $?
     fi
   fi
@@ -216,6 +228,8 @@ _qa_cleanup() {
     kill -TERM "$QA_COMPLETION_PID" 2>/dev/null || true
     wait "$QA_COMPLETION_PID" 2>/dev/null || true
   fi
+  bureau_boundary_session_ending
+  bureau_boundary_session_cleanup
   if [ -f "${QA_LOG_PATH:-}" ]; then bureau_archive_evidence_dir_log || true; fi
   # The full log is already in $QA_LOG_PATH when a needs-human arm ends with 25
   # because its label could not be written; nothing to keep there either.
@@ -389,6 +403,12 @@ fi
 # The executor publishes tracked edits and newly created tests, including when
 # Codex intentionally leaves all Git writes to us. A failed push must not route
 # the issue onward with tests that exist only in this disposable checkout.
+# A green provider-free run has no agent begin/end to initialize publication.
+# Prepare its trusted shell publication directly: no creative worker ran, so
+# do not add a provider PR-discovery call to the unchanged disabled path.
+if [ "$QA_PROVIDER_RAN" = false ]; then
+  qa_prepare_publication || exit $?
+fi
 commit_stage_changes qa "$ISSUE" "$QA_GATE_CONTEXT"
 if [ "${BUREAU_DRY_RUN:-0}" = "1" ]; then
   echo "  [DRY_RUN] would: git push origin HEAD ($BRANCH)"

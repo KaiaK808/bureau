@@ -62,7 +62,7 @@ class MeasurementFixtures(unittest.TestCase):
             self.assertEqual(before, dict(os.environ))
 
     def test_readiness_is_published_after_the_write_closes(self):
-        with tempfile.TemporaryDirectory(prefix='.qa-ready-fixture-', dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory(prefix='.qa-ready-fixture-', dir=os.environ.get('TMPDIR', ROOT)) as directory:
             ready = Path(directory) / 'ready'
             namespace = dict(Path=Path); exec(PUBLISH_READY, namespace)
             original = tempfile.NamedTemporaryFile
@@ -83,7 +83,7 @@ class MeasurementFixtures(unittest.TestCase):
 
 class ChangedTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix='.qa-changed-fixture-', dir=ROOT)
+        temp = tempfile.TemporaryDirectory(prefix='.qa-changed-fixture-', dir=os.environ.get('TMPDIR', ROOT))
         self.addCleanup(temp.cleanup); self.root = Path(temp.name).resolve()
         self.env = {**os.environ, **git_maintenance.OFF_ENV, 'TMPDIR':str(self.root),
                     'GIT_CONFIG_GLOBAL':os.devnull, 'GIT_CONFIG_NOSYSTEM':'1', 'PYTHONDONTWRITEBYTECODE':'1'}

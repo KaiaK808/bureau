@@ -271,7 +271,10 @@ print(json.dumps(dict(BUREAU_RUN_ID=run, BUREAU_STAGE_ATTEMPT_ID=attempt)))
             invocation = 'ISSUE=T-1\n' + call.group()
         else:
             invocation = 'commit_stage_changes ' + stage + ' T-1'
-        shell = 'set -euo pipefail\nsource scripts/bureau-env.sh\n' + helper + '\n' + invocation
+        # This isolates staging AFTER successful validation; mandatory path
+        # holds (including force-added caches) have real boundary contracts.
+        shell = ('set -euo pipefail\nsource scripts/bureau-env.sh\n'
+                 + 'bureau_validate_protected_paths() { :; }\n' + helper + '\n' + invocation)
         return self.run_command(['/bin/bash', '-c', shell], status=status)
 
     def check_stage_commits_exclude_cache(self, directory):

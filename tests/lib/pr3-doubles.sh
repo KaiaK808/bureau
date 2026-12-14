@@ -87,6 +87,8 @@ pr3_receives() { if [ -f "$SANDBOX/.pr3-receives" ]; then wc -l < "$SANDBOX/.pr3
 
 pr3_gh_pr_list() {
   local mode="$1"
+  # The fault belongs to publication, after validation; admission uses normal gh.
+  export BUREAU_STUB_PR_LOOKUP_PATH="$LIB_DIR/bin:$PATH"
   pr3_bin
   cat > "$SANDBOX/.pr3-bin/gh" <<GH
 #!/bin/bash

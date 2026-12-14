@@ -864,6 +864,10 @@ _throttle_record() { :; }
         self.git('push', '-q', 'origin', 'main'); self.base = self.git('rev-parse', 'main')
         self.git('checkout', '-q', 'feature'); self.head = self.git('rev-parse', 'HEAD')
         self.settings = {'repo': {}}
+        # The legacy fixture's instruction edit predates the stage. 4e54ee0
+        # refuses unpublished protected history during preparation, so publish
+        # this user-supplied input before asking Bureau to reconcile the sides.
+        self.git('push', '-q', 'origin', 'feature')
         self.success()
         self.assertEqual((self.repo / '.specify/feature.json').read_text(), 'ours\n')
         self.assertEqual((self.repo / 'rust/Cargo.lock').read_text(), 'theirs\n')

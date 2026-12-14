@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Command and publication boundaries; persistent remote changes are a backstop, not containment."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
+import importlib.util
 import fcntl
 import json
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 import re
 import selectors
 import shutil
+import stat
 import shlex
 import subprocess
 import sys
@@ -17,8 +19,32 @@ import time
 import tempfile
 
 SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
+REPORT_PATHS = 20
+REPORT_BYTES = 8192
+INITIAL_FETCH_SECONDS = 600
+INCREMENTAL_FETCH_SECONDS = 120
+HISTORY_RETENTION_SECONDS = 24 * 60 * 60
+HISTORY_LIMITS = {'initial_fetch_seconds': (INITIAL_FETCH_SECONDS, 30, 7200),
+                  'incremental_fetch_seconds': (INCREMENTAL_FETCH_SECONDS, 10, 1800),
+                  'read_seconds': (INCREMENTAL_FETCH_SECONDS, 10, 1800)}
+
 # Boundary outcomes only, not arbitrary process exits. bool is never an int here.
 BLOCKED_CODES = frozenset((0, 18, 19, 20, 24, 25))
+
+
+def protected_policy():
+    spec = importlib.util.spec_from_file_location('bureau_protected_policy',
+                                                 Path(__file__).with_name('bureau-review-config.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def authorized_protected_paths(repo, head):
+    # Only a future trusted, head-bound operator authorization may change this.
+    return frozenset()
+
+
 # Only named operations and the fixed internal helpers below are approved.
 # Aliases and unapproved external git-* commands fail closed.
 COMMANDS = frozenset('add am apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fetch fmt-merge-msg for-each-ref format-patch fsck gc get-tar-commit-id grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed pull range-diff read-tree rebase reflog remote repack rerere reset restore rev-list rev-parse revert rm shortlog show show-branch show-index show-ref sparse-checkout stash status stripspace submodule symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'.split())
@@ -330,11 +356,14 @@ def write_git_config(path, entries):
 
 
 class Boundary:
-    def __init__(self, repo, state, config=None, operation_base='', agent_temp_dirs=()):
+    def __init__(self, repo, state, config=None, operation_base='', agent_temp_dirs=(), owner_pid=None):
         self.repo, self.state = Path(repo).resolve(), Path(state)
+        self.import_root = Path(os.path.abspath(repo))
         self.config = config
         self.operation_base = operation_base
         self.agent_temp_dirs = agent_temp_dirs
+        self.owner_pid = os.getppid() if owner_pid is None else owner_pid
+        require(type(self.owner_pid) is int and self.owner_pid > 0, 24)
         self.git = shutil.which('git')
         if not self.git: raise BoundaryError(24, 'Git boundary unavailable')
 
@@ -377,10 +406,15 @@ class Boundary:
             return
         fields = {'blocked', 'repository', 'destination', 'ticket', 'protected', 'hooks_mode',
                   'operator_hooks', 'transport_config', 'tips'}
-        require(fields <= set(pin) and set(pin) <= fields | {'askpass_env', 'pr', 'github_repository', 'pr_target'}, code)
+        require(fields <= set(pin) and set(pin) <= fields | {'askpass_env', 'pr', 'github_repository', 'pr_target', 'paths', 'history_limits'}, code)
         # A pin from before askpass pinning, or one with a malformed helper
         # record, needs a fresh stage; the named error says so.
         self.pinned_askpass(pin)
+        if 'history_limits' in pin:
+            limits = pin['history_limits']
+            require(type(limits) is dict and set(limits) == set(HISTORY_LIMITS), code)
+            for key, (_, low, high) in HISTORY_LIMITS.items():
+                require(type(limits[key]) is int and low <= limits[key] <= high, code)
         require(type(pin['repository']) is str and re.fullmatch(r'[0-9a-f]{64}', pin['repository']) is not None, code)
         require(text(pin['destination']) and not pin['destination'].startswith('-'), code)
         require(text(pin['operator_hooks']) and Path(pin['operator_hooks']).is_absolute(), code)
@@ -413,6 +447,19 @@ class Boundary:
             require('pr' in pin and type(pin['pr_target']) is str, 18)
             self.valid_ref('refs/heads/' + pin['pr_target'], 18)
             require('refs/heads/' + pin['pr_target'] in pin['protected'], 18)
+        if 'paths' in pin:
+            paths = pin['paths']
+            require(type(paths) is dict and set(paths) ==
+                    {'base', 'imports', 'start', 'excluded', 'reconciled', 'baseline', 'pending', 'validated'}, 24)
+            require(sha(paths['base']) and sha(paths['start']), 24)
+            for key in ('excluded', 'reconciled'):
+                require(type(paths[key]) is list and all(sha(item) for item in paths[key]), 24)
+            for key in ('imports', 'pending'):
+                require(type(paths[key]) is list and all(text(item) for item in paths[key]) and
+                        paths[key] == sorted(set(paths[key])), 24)
+            require(type(paths['baseline']) is dict and all(type(k) is str and text(v)
+                    for k, v in paths['baseline'].items()), 24)
+            require(paths['validated'] is None or sha(paths['validated']), 24)
 
     def load_pin(self):
         pin = read_json(self.state, 24)
@@ -568,6 +615,51 @@ class Boundary:
             path = helpers.get(name)
             if path: self.check_askpass_path(name, path, roots)
 
+    def cleanup_history(self):
+        store = self.state.with_suffix('.history')
+        require(not store.is_symlink(), 24)
+        if store.exists(): shutil.rmtree(store)
+
+    def finish_session(self):
+        # A stage may have changed checkout or directory since research. Remove
+        # every history store it owns, retaining small boundary/evidence files.
+        if self.state.parent.name != 'agent-boundaries': return 0
+        for store in self.state.parent.glob('*.history'):
+            if store.is_symlink() or not store.is_dir(): continue
+            owner = store / 'owner.json'
+            if not owner.is_file() or owner.is_symlink(): continue
+            try: value = read_json(owner, 24)
+            except BoundaryError: continue
+            if type(value) is dict and type(value.get('pid')) is int and value['pid'] == self.owner_pid:
+                try: shutil.rmtree(store)
+                except OSError:
+                    print('Session history cleanup incomplete; store retained for later pruning', file=sys.stderr)
+        return 0
+
+    def prune_history(self):
+        # Never inspect unrelated directories or remove a live owner's store.
+        if self.state.parent.name != 'agent-boundaries': return
+        for store in self.state.parent.glob('*.history'):
+            if store == self.state.with_suffix('.history') or store.is_symlink() or not store.is_dir(): continue
+            try:
+                if time.time() - store.stat().st_mtime < HISTORY_RETENTION_SECONDS: continue
+                with store.with_suffix('.lock').open('a') as lock:
+                    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError: continue
+                    owner = read_json(store / 'owner.json', 24) if (store / 'owner.json').exists() else {}
+                    pid = owner.get('pid') if type(owner) is dict else None
+                    if type(pid) is int and pid > 0:
+                        try: os.kill(pid, 0)
+                        except ProcessLookupError: pass
+                        except PermissionError: continue
+                        else: continue
+                    elif owner: continue
+                    shutil.rmtree(store)
+            except (OSError, BoundaryError): continue
+
+    def history_limit(self, pin, key):
+        return pin.get('history_limits', {}).get(key, HISTORY_LIMITS[key][0])
+
     @contextmanager
     def transport_context(self, pin, history=False):
         # Preserve the shell's pinned credentials and protocol settings, while
@@ -575,10 +667,31 @@ class Boundary:
         # Publication needs local objects. Trusted history must never share them.
         # Ignore stage-selected temporary roots as well as Git repository locators.
         askpass = self.pinned_askpass(pin)
-        with tempfile.TemporaryDirectory(prefix='bureau-history-' if history else 'bureau-transport-', dir='/tmp') as scratch:
-            if history and Path(scratch).resolve().is_relative_to(self.repo):
-                raise BoundaryError(24, 'Private history location is inside checkout')
-            gitdir = Path(scratch) / 'repo.git'; gitdir.mkdir()
+        store = self.state.with_suffix('.history')
+        require(not store.is_symlink(), 24)
+        store = store.parent.resolve() / store.name
+        manager = nullcontext(str(store)) if history else tempfile.TemporaryDirectory(prefix='bureau-transport-', dir=os.environ.get('TMPDIR', '/tmp'))
+        with manager as scratch:
+            if history:
+                common = (self.repo / os.fsdecode(self.local_read('rev-parse', '--git-common-dir')).strip()).resolve()
+                location = Path(scratch).absolute()
+                if location.is_relative_to(self.repo) and not location.is_relative_to(common):
+                    raise BoundaryError(24, 'Private history location is inside checkout')
+                for parent in (location, *location.parents):
+                    require(not parent.is_symlink(), 24)
+                store.mkdir(mode=0o700, parents=True, exist_ok=True)
+                atomic(store / 'owner.json', dict(pid=self.owner_pid))
+                # Unlink before creating: never follow a planted symlink and
+                # never reuse graft bytes from an earlier call.
+                grafts = store / 'empty-grafts'
+                if grafts.is_symlink(): raise BoundaryError(24, 'Unsafe history graft file')
+                if grafts.exists():
+                    require(grafts.is_file(), 24)
+                    grafts.unlink()
+                with grafts.open('x') as out: os.chmod(out.fileno(), 0o600)
+            gitdir = Path(scratch) / 'repo.git'
+            if history and gitdir.exists(): self.check_store(gitdir)
+            gitdir.mkdir(exist_ok=history)
             config = gitdir / 'config'
             entries = []
             for row in pin['transport_config'].split('\0'):
@@ -620,11 +733,11 @@ class Boundary:
             replaced = {key.lower() for key in overrides}
             write_git_config(config, [(key, value) for key, value in entries if key.lower() not in replaced] + list(overrides.items()))
             (gitdir / 'HEAD').write_text('ref: refs/heads/bureau-unborn\n' if history else self.run('--no-replace-objects', 'rev-parse', 'HEAD') + '\n')
-            (gitdir / 'refs').mkdir()
+            (gitdir / 'refs').mkdir(exist_ok=history)
             if mode == 'on' and not history:
                 (gitdir / 'hooks').symlink_to(pin['operator_hooks'], target_is_directory=True)
             if history:
-                (gitdir / 'objects').mkdir()
+                (gitdir / 'objects').mkdir(exist_ok=True)
             else:
                 objects = self.run('--no-replace-objects', 'rev-parse', '--git-path', 'objects')
                 (gitdir / 'objects').symlink_to((self.repo / objects).resolve(), target_is_directory=True)
@@ -638,50 +751,76 @@ class Boundary:
             env.update(GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
                        GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1')
             if history:
-                grafts = Path(scratch) / 'empty-grafts'; grafts.touch(mode=0o600)
                 env.update(GIT_GRAFT_FILE=str(grafts), GIT_REPLACE_REF_BASE='refs/bureau-empty-replace/')
+                env['BUREAU_BOUNDARY_HISTORY_READ_SECONDS'] = str(self.history_limit(pin, 'read_seconds'))
+                self.check_store(gitdir)
                 yield [self.git, '--git-dir=' + str(gitdir), '--no-replace-objects', '-c', 'core.commitGraph=false'], env
             else:
                 yield [self.git, '--git-dir=' + str(gitdir), '--work-tree=' + str(self.repo)], env
 
-    def transport(self, pin, args, code, context=None):
+    def transport(self, pin, args, code, context=None, timeout=25):
         try:
             if context is not None:
                 command, env = context
                 # Relative credential helpers keep the pinned invocation cwd;
                 # the command and environment still select the private Git store.
                 p = subprocess.run([*command, *args], cwd=self.repo,
-                                   env=env, capture_output=True, text=True, timeout=25)
+                                   env=env, capture_output=True, text=True, timeout=timeout)
                 if p.returncode: raise BoundaryError(code, 'Pinned remote operation failed')
                 return p.stdout.strip()
             with self.transport_context(pin) as (command, env):
-                p = subprocess.run([*command, *args], cwd=self.repo, env=env, capture_output=True, text=True, timeout=25)
+                p = subprocess.run([*command, *args], cwd=self.repo, env=env, capture_output=True, text=True, timeout=timeout)
                 if p.returncode: raise BoundaryError(code, 'Pinned remote operation failed', fatal=args[0] != 'push')
                 return p.stdout.strip()
         except (OSError, subprocess.SubprocessError) as exc:
             raise BoundaryError(code, 'Pinned remote operation unavailable', fatal=args[0] != 'push') from exc
 
+    def check_store(self, gitdir):
+        # Private objects only. Never accept checkout accelerators or rewritten ancestry.
+        require(not gitdir.is_symlink() and gitdir.is_dir(), 24)
+        grafts = gitdir.parent / 'empty-grafts'
+        require(not grafts.is_symlink() and grafts.is_file() and grafts.stat().st_size == 0, 24)
+        for name in ('commondir', 'shallow', 'info/grafts', 'info/attributes', 'objects/info/alternates',
+                     'objects/info/http-alternates', 'refs/replace'):
+            path = gitdir / name
+            require(not path.exists() and not path.is_symlink(), 24)
+        for name in ('objects', 'objects/info', 'objects/pack', 'refs', 'info'):
+            require(not (gitdir / name).is_symlink(), 24)
+        packed = gitdir / 'packed-refs'
+        if packed.exists(): require(b'refs/replace/' not in packed.read_bytes(), 24)
+
     @contextmanager
     def history(self, pin, tips):
-        # Fetch complete history from the pinned destination, with no alternates,
-        # filter or shallow metadata inherited from the agent's checkout.
+        # One own-object store per session. Only remotely fetched, completely
+        # validated tips become negotiation refs; imported stage objects do not.
         with self.transport_context(pin, history=True) as context:
             tips = sorted(set(tips))
-            if tips:
-                self.transport(pin, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules',
-                                     '--no-filter', '--', pin['destination'], *tips], 18, context=context)
             gitdir = Path(context[0][1].split('=', 1)[1])
-            if (gitdir / 'shallow').exists() or (gitdir / 'objects/info/alternates').exists():
-                raise BoundaryError(18, 'Incomplete private boundary history')
-            if tips and self.history_read(context, 'rev-list', '--parents', *tips, '--').returncode:
-                raise BoundaryError(18, 'Incomplete private boundary history')
+            record = gitdir.parent / 'validated.json'
+            saved = read_json(record, 24) if record.exists() else dict(destination=pin['destination'], tips=[])
+            require(type(saved) is dict and set(saved) == {'destination', 'tips'} and
+                    saved['destination'] == pin['destination'] and type(saved['tips']) is list and
+                    all(sha(tip) for tip in saved['tips']), 24)
+            missing = sorted(set(tips) - set(saved['tips']))
+            if missing:
+                self.transport(pin, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules',
+                                     '--no-filter', '--', pin['destination'], *missing], 18, context=context,
+                               timeout=self.history_limit(pin, 'incremental_fetch_seconds' if saved['tips'] else 'initial_fetch_seconds'))
+                self.check_store(gitdir)
+                require(self.history_read(context, 'rev-list', '--parents', *missing, '--').returncode == 0, 18)
+                for tip in missing:
+                    require(self.history_read(context, 'update-ref', 'refs/heads/validated/' + tip, tip).returncode == 0, 24)
+                saved['tips'] = sorted(set(saved['tips']) | set(missing))
+                atomic(record, saved)
+            self.check_store(gitdir)
             yield context
 
     def history_read(self, context, *args, input=None):
         command, env = context
         try:
             return subprocess.run([*command, *args], cwd=Path(command[1].split('=', 1)[1]).parent,
-                                  env=env, input=input, capture_output=True, timeout=25)
+                                  env=env, input=input, capture_output=True,
+                                  timeout=int(env['BUREAU_BOUNDARY_HISTORY_READ_SECONDS']))
         except (OSError, subprocess.SubprocessError) as exc:
             raise BoundaryError(18, 'Private boundary history unavailable') from exc
 
@@ -696,16 +835,17 @@ class Boundary:
         if result.returncode not in (0, 1): raise BoundaryError(18, 'Remote ancestry unreadable')
         return result.returncode == 0
 
-    def import_stage_commits(self, context, *tips):
+    def import_stage_commits(self, context, *tips, trees=False):
         # Unpublished commits cannot be fetched from the remote. Copy only raw,
-        # hash-checked commit bytes for optional evidence, never checkout walks,
+        # hash-checked commit bytes for evidence and validation, never checkout walks,
         # packs, graphs, grafts, shallow boundaries or alternate object stores.
-        pending, seen = list(tips), set()
+        pending, seen, roots = list(tips), set(), []
         while pending:
             sha = pending.pop()
             if sha in seen: continue
             seen.add(sha)
-            if self.history_read(context, 'cat-file', '-e', sha + '^{commit}').returncode == 0: continue
+            present = self.history_read(context, 'cat-file', '-e', sha + '^{commit}').returncode == 0
+            if present: continue
             command = [self.git, '-C', str(self.repo), '--no-replace-objects', '-c', 'core.commitGraph=false',
                        '-c', 'core.fsmonitor=false', 'cat-file', 'commit', sha]
             try:
@@ -726,6 +866,435 @@ class Boundary:
                         raise BoundaryError(18, 'Invalid stage parent')
                     parent = line[7:].decode('ascii')
                     pending.append(parent)
+        if trees:
+            # Earlier provenance reads may have imported only commits. A
+            # restored tip can reuse a trusted tree while its intervening
+            # commits still lack trees. Walk all stage ancestry, excluding
+            # only complete, credential-fetched histories, not present objects.
+            roots = self.checked_history(context, 'rev-list', '--format=%T', '--no-commit-header',
+                                         *tips, '--not', '--glob=refs/heads/validated/*', '--').decode().splitlines()
+        # Validation needs raw trees, never rename similarity or blob filters.
+        # Copy hash-checked trees into the same independent history store.
+        while roots:
+            oid = roots.pop()
+            require(SHA.fullmatch(oid) is not None, 24)
+            if self.history_read(context, 'cat-file', '-e', oid + '^{tree}').returncode == 0: continue
+            raw = subprocess.run([self.git, '-C', str(self.repo), '--no-replace-objects',
+                                  'cat-file', 'tree', oid], env=context[1], capture_output=True, timeout=25)
+            require(raw.returncode == 0, 24)
+            digest = hashlib.new('sha1' if len(oid) == 40 else 'sha256',
+                                 b'tree ' + str(len(raw.stdout)).encode() + b'\0' + raw.stdout).hexdigest()
+            require(digest == oid, 24)
+            stored = self.history_read(context, 'hash-object', '-t', 'tree', '-w', '--stdin', input=raw.stdout)
+            require(stored.returncode == 0 and stored.stdout.decode().strip() == oid, 24)
+            rows = self.checked_history(context, 'ls-tree', '-z', oid).split(b'\0')
+            roots.extend(row.split(b'\t', 1)[0].split()[2].decode() for row in rows
+                         if row and row.split(b'\t', 1)[0].split()[1] == b'tree')
+
+    def checked_history(self, context, *args, input=None):
+        result = self.history_read(context, *args, input=input)
+        require(result.returncode == 0, 24)
+        return result.stdout
+
+    def local_read(self, *args):
+        env = {k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
+        env.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_LAZY_FETCH='1', GIT_NO_REPLACE_OBJECTS='1')
+        result = subprocess.run([self.git, '-C', str(self.repo), '--no-replace-objects',
+                                 '-c', 'core.fsmonitor=false', '-c', 'core.commitGraph=false', *args],
+                                env=env, capture_output=True, timeout=25)
+        require(result.returncode == 0, 24)
+        return result.stdout
+
+    def local_paths(self, imports):
+        policy = protected_policy()
+        names = self.local_read('ls-files', '-z', '--cached').split(b'\0')
+        names += [raw for raw in self.local_read('ls-files', '-z', '--others', '--exclude-standard').split(b'\0')
+                  if raw and policy.stageable_untracked(self.repo, os.fsdecode(raw))]
+        result = {}
+        for raw in names:
+            if not raw: continue
+            name = os.fsdecode(raw)
+            if not policy.sensitive(name, imports): continue
+            path = self.repo / name
+            # Never follow an agent-created parent symlink outside the checkout.
+            unsafe_parent = False
+            for parent in path.parents:
+                if parent == self.repo: break
+                if parent.is_symlink(): unsafe_parent = True; break
+            if unsafe_parent:
+                result['work:' + name] = 'symlink-parent'
+                continue
+            try: info = path.lstat()
+            except FileNotFoundError: continue
+            if stat.S_ISLNK(info.st_mode): data = os.fsencode(os.readlink(path)); mode = '120000'
+            elif stat.S_ISREG(info.st_mode):
+                data = path.read_bytes(); mode = '100755' if info.st_mode & 0o111 else '100644'
+            else: raise BoundaryError(24, 'Protected worktree path is unreadable')
+            result['work:' + name] = mode + ':' + hashlib.sha256(data).hexdigest()
+        for row in self.local_read('ls-files', '--stage', '-z').split(b'\0'):
+            if not row: continue
+            meta, raw = row.split(b'\t', 1); name = os.fsdecode(raw)
+            if policy.sensitive(name, imports):
+                result['index:' + name + ':' + meta.split()[2].decode()] = meta.decode()
+        return result
+
+    def ensure_paths(self, pin, base):
+        if 'paths' in pin: return
+        authority = pin['tips'][self.ref(pin.get('pr_target') or base)]
+        bases = {pin['tips'][ref] for ref in pin['protected']}
+        with self.history(pin, bases) as context:
+            repo = Path(context[0][1].split('=', 1)[1])
+            try:
+                imports = sorted(set().union(*(protected_policy().imported_paths(tip, repo, strict=True, import_root=self.import_root) for tip in bases)))
+            except ValueError as exc:
+                raise BoundaryError(24, str(exc)[:512]) from exc
+        pin['paths'] = dict(base=authority, imports=imports,
+                            start=self.run('--no-replace-objects', 'rev-parse', 'HEAD'),
+                            excluded=sorted({tip for tip in pin['tips'].values() if tip}),
+                            reconciled=[], baseline=self.local_paths(imports), pending=[], validated=None)
+        self.valid_pin(pin)
+        atomic(self.state, pin)
+
+    def changed_paths(self, context, old, new, imports):
+        rows = self.checked_history(context, 'diff-tree', '--no-commit-id', '-r', '--no-renames',
+                                    '--name-only', '-z', old, new, '--').split(b'\0')
+        policy = protected_policy()
+        return sorted({os.fsdecode(row) for row in rows if row and
+                       policy.sensitive(os.fsdecode(row), imports)})
+
+    def protected_findings(self, context, head, excluded, imports, reconciled=()):
+        commits = self.checked_history(context, 'rev-list', head, '--not', *excluded, '--').decode().splitlines()
+        findings = []
+        for commit in commits:
+            if commit in reconciled: continue
+            parents = self.checked_history(context, 'rev-list', '--parents', '-n', '1', commit).decode().split()[1:]
+            require(bool(parents), 24)
+            # Against the first parent, with rename detection off: both rename
+            # endpoints, deletions, modes and types are included in raw tree changes.
+            paths = self.changed_paths(context, parents[0], commit, imports)
+            for parent in parents[1:]:
+                paths = sorted(set(paths) & set(self.changed_paths(context, parent, commit, imports)))
+            if paths: findings.append(dict(commit=commit, paths=paths))
+        return findings
+
+    @staticmethod
+    def bounded_findings(findings):
+        rows, count = [], sum(len(row['paths']) for row in findings)
+        used = 0
+        for row in findings:
+            for name in row['paths']:
+                item = {key:value for key,value in row.items() if key != 'paths'}
+                item['paths'] = [name]
+                candidate = dict(findings=rows + [item], omitted_paths=count - used - 1)
+                if used >= REPORT_PATHS or len(json.dumps(candidate, ensure_ascii=True).encode()) > REPORT_BYTES - 64:
+                    return json.dumps(dict(findings=rows, omitted_paths=count - used), ensure_ascii=True)
+                rows.append(item); used += 1
+        return json.dumps(dict(findings=rows, omitted_paths=count - used), ensure_ascii=True)
+
+    def path_hold(self, pin, findings):
+        self.block(25)
+        append(self.state.with_suffix('.events.jsonl'), dict(type='protected_paths', findings=findings))
+        print('Protected paths held: ' + self.bounded_findings(findings), file=sys.stderr)
+        try: self.cleanup_history()
+        except (OSError, BoundaryError): pass
+        return 25
+
+    def operation_sides(self, context, pin, head):
+        def marker(name):
+            path = self.repo / os.fsdecode(self.local_read('rev-parse', '--git-path', name)).strip()
+            return path
+        merging = marker('MERGE_HEAD').exists()
+        rebasing = (marker('REBASE_HEAD').exists() or marker('rebase-merge').is_dir()
+                    or marker('rebase-apply').is_dir())
+        if not merging and not rebasing: return None
+        if merging and rebasing:
+            return dict(reason='Ambiguous operation: both merge and rebase markers are present')
+        name = 'MERGE_HEAD' if merging else 'REBASE_HEAD'
+        try: other = marker(name).read_text().strip()
+        except (OSError, UnicodeError):
+            return dict(reason='Ambiguous operation: ' + name + ' is missing or unreadable')
+        if not sha(other):
+            return dict(reason='Ambiguous operation: ' + name + ' does not identify one commit')
+        paths = pin['paths']
+        self.import_stage_commits(context, other, trees=True)
+        # Markers identify the operation, never authority. Unpublished protected
+        # edits on either side still hold, even if someone planted a marker.
+        findings = self.protected_findings(context, other, paths['excluded'], paths['imports'], paths['reconciled'])
+        if findings: return dict(findings=findings)
+        if merging:
+            if other not in paths['excluded']:
+                return dict(reason='Ambiguous operation: merge target is not a pinned trusted side')
+            bases = self.checked_history(context, 'merge-base', '--all', head, other).decode().splitlines()
+        else:
+            # A replay is a three-way application of the original commit's
+            # parent to the current rebased HEAD, not its older common ancestor.
+            bases = self.checked_history(context, 'rev-list', '--parents', '-n', '1', other).decode().split()[1:]
+        if len(bases) != 1:
+            return dict(reason=('Ambiguous operation: merge requires exactly one merge base' if merging
+                                else 'Ambiguous operation: replay requires exactly one parent'))
+        return dict(sides=(head, other), base=bases[0], findings=[])
+
+    def merge_attributes(self, context, pin, names):
+        # Resolve only the pinned base tree in a fresh private index. Never read
+        # ticket, checkout, user, system or private-store override attributes.
+        with tempfile.TemporaryDirectory(prefix='bureau-attributes-', dir=os.environ.get('TMPDIR', '/tmp')) as scratch:
+            command, env = context
+            trusted = (command + ['-c', 'core.attributesFile=' + os.devnull],
+                       {**env, 'GIT_INDEX_FILE':str(Path(scratch) / 'index'), 'GIT_ATTR_NOSYSTEM':'1'})
+            self.checked_history(trusted, 'read-tree', pin['paths']['base'])
+            # check-attr renders boolean states and literal driver names such
+            # as merge=set identically. Prefix explicit values in trusted
+            # attribute blobs so custom names cannot impersonate those states.
+            rows = self.checked_history(context, 'ls-tree', '-rz', pin['paths']['base'], '--')
+            for row in rows.split(b'\0'):
+                if not row: continue
+                meta, name = row.split(b'\t', 1)
+                mode, kind, oid = meta.split()
+                if name.rsplit(b'/', 1)[-1] != b'.gitattributes' or mode not in (b'100644', b'100755'): continue
+                raw = self.checked_history(context, 'cat-file', 'blob', oid.decode())
+                def distinguish(match):
+                    pattern, attributes = match.groups()
+                    if pattern.lstrip().startswith(b'#'): return match.group()
+                    return pattern + re.sub(rb'(?<!\S)merge=([^\s]+)', rb'merge=bureau-driver-\1', attributes)
+                adjusted = re.sub(rb'^([ \t]*(?:"(?:[^"\\\r\n]|\\.)*"|[^ \t\r\n]+))([ \t]+[^\r\n]*)',
+                                  distinguish, raw, flags=re.M)
+                if adjusted != raw:
+                    new = self.checked_history(context, 'hash-object', '-w', '--stdin', input=adjusted).strip()
+                    self.checked_history(trusted, 'update-index', '--cacheinfo', mode.decode(), new.decode(), os.fsdecode(name))
+            output = self.checked_history(trusted, 'check-attr', '--cached', '-z', '--stdin', 'merge',
+                                          input=b''.join(os.fsencode(name) + b'\0' for name in names))
+        fields = output.split(b'\0')
+        require(fields[-1] == b'' and len(fields) == 3 * len(names) + 1, 24)
+        values = {os.fsdecode(fields[i]):os.fsdecode(fields[i + 2]) for i in range(0, len(fields) - 1, 3)}
+        return {name:('builtin-' + value.removeprefix('bureau-driver-') if value in ('bureau-driver-union', 'bureau-driver-binary', 'bureau-driver-text')
+                      else value) for name, value in values.items()}
+
+    def operation_local_findings(self, context, pin, head, now, local):
+        dirty = {name for row in local for name in row['paths']}
+        unmerged = {key[6:].rsplit(':', 1)[0] for key in now
+                    if key.startswith('index:') and not key.endswith(':0')}
+        dirty.update(unmerged)
+        if not dirty: return local
+        try: operation = self.operation_sides(context, pin, head)
+        except BoundaryError as exc:
+            if exc.code != 24: raise
+            operation = dict(reason='Ambiguous operation: trusted sides could not be determined')
+        if operation is None: return local
+        if 'reason' in operation:
+            return [dict(commit=head, layer='index/worktree', paths=sorted(dirty), reason=operation['reason'])]
+        if operation['findings']: return local + operation['findings']
+        attributes = self.merge_attributes(context, pin, sorted(dirty))
+        trees = []
+        for tip in (*operation['sides'], operation['base']):
+            entries = {}
+            for row in self.checked_history(context, 'ls-tree', '-rz', tip, '--').split(b'\0'):
+                if row:
+                    meta, raw = row.split(b'\t', 1)
+                    mode, kind, oid = meta.decode().split()
+                    entries[os.fsdecode(raw)] = (mode, oid) if kind == 'blob' else ('gitlink', oid)
+            trees.append(entries)
+
+        def blob(entry):
+            mode, oid = entry
+            result = self.history_read(context, 'cat-file', 'blob', oid)
+            if result.returncode == 0: return result.stdout
+            # Local stage trees were copied without blobs. Verify raw bytes
+            # against the tree's hash before using them in a trusted merge.
+            data = self.local_read('cat-file', 'blob', oid)
+            digest = hashlib.new('sha1' if len(oid) == 40 else 'sha256',
+                                 b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+            require(digest == oid, 24)
+            return data
+
+        rejected = []
+        custom = []
+        for name in sorted(dirty):
+            driver = attributes[name]
+            if driver not in ('builtin-union', 'builtin-binary', 'builtin-text', 'set', 'unset', 'unspecified'):
+                custom.append(name); continue
+            if name in unmerged:
+                rejected.append(name); continue
+            left, right, base = (tree.get(name) for tree in trees)
+            accepted = {left, right}
+            merged = None
+            if (driver not in ('builtin-binary', 'unset') and left and right and base and left[0] == right[0] == base[0]
+                    and left[0] in ('100644', '100755')):
+                data = [blob(entry) for entry in (left, base, right)]
+                if all(b'\0' not in raw for raw in data):
+                    with tempfile.TemporaryDirectory(prefix='bureau-three-way-', dir=os.environ.get('TMPDIR', '/tmp')) as scratch:
+                        files = [Path(scratch) / str(i) for i in range(3)]
+                        for path, raw in zip(files, data): path.write_bytes(raw)
+                        flags = ['--union'] if driver == 'builtin-union' else []
+                        result = self.history_read(context, 'merge-file', '-p', *flags, *map(str, files))
+                    if result.returncode == 0:
+                        merged = result.stdout
+                        oid = hashlib.new('sha1' if len(left[1]) == 40 else 'sha256',
+                                          b'blob ' + str(len(merged)).encode() + b'\0' + merged).hexdigest()
+                        accepted.add((left[0], oid))
+            work = {None if entry is None else entry[0] + ':' + hashlib.sha256(blob(entry)).hexdigest()
+                    for entry in (left, right)}
+            if merged is not None: work.add(left[0] + ':' + hashlib.sha256(merged).hexdigest())
+            index = now.get('index:' + name + ':0')
+            staged = tuple(index.split()[:2]) if index is not None else None
+            if staged not in accepted or now.get('work:' + name) not in work: rejected.append(name)
+        findings = [dict(commit=head, layer='index/worktree', paths=rejected)] if rejected else []
+        if custom:
+            findings.append(dict(commit=head, layer='index/worktree', paths=custom,
+                                 reason='Trusted merge attribute names a custom driver'))
+        return findings
+
+    def local_findings(self, paths, head, moving=False):
+        now = self.local_paths(paths['imports'])
+        if moving:
+            # A trusted checkout/rebase can change protected HEAD content, but
+            # cannot smuggle dirty protected files into the replacement baseline.
+            changed = set()
+            for args in (('diff', '--name-only', '-z', '--no-renames', 'HEAD', '--'),
+                         ('diff', '--cached', '--name-only', '-z', '--no-renames', 'HEAD', '--')):
+                changed.update(os.fsdecode(raw) for raw in self.local_read(*args).split(b'\0') if raw)
+            tracked = {os.fsdecode(raw) for raw in self.local_read('ls-files', '-z', '--cached').split(b'\0') if raw}
+            changed.update(key[5:] for key in now if key.startswith('work:') and key[5:] not in tracked
+                           and now.get(key) != paths['baseline'].get(key))
+            dirty = sorted(name for name in changed if protected_policy().sensitive(name, paths['imports']))
+        else:
+            dirty = sorted({key.split(':', 1)[1].rsplit(':', 1)[0] if key.startswith('index:')
+                            else key.split(':', 1)[1] for key in set(now) | set(paths['baseline'])
+                            if now.get(key) != paths['baseline'].get(key)})
+        return now, [dict(commit=head, layer='index/worktree', paths=dirty)] if dirty else []
+
+    def prepare_paths(self, pin):
+        paths = pin['paths']
+        require(not paths['pending'], 24)
+        head = self.run('--no-replace-objects', 'rev-parse', 'HEAD')
+        with self.history(pin, paths['excluded']) as context:
+            self.import_stage_commits(context, head, trees=True)
+            findings = self.protected_findings(context, head, paths['excluded'], paths['imports'], paths['reconciled'])
+            try: now, local = self.local_findings(paths, head, moving=head != paths['start'])
+            except (OSError, BoundaryError):
+                if not findings: raise
+                now, local = paths['baseline'], []
+            if not findings: local = self.operation_local_findings(context, pin, head, now, local)
+        findings.extend(local)
+        if findings: return self.path_hold(pin, findings)
+        paths.update(start=head, baseline=now, validated=None)
+        atomic(self.state, pin)
+        return 0
+
+    def validate_paths(self, pin, head=None, completing=None):
+        require('paths' in pin, 24)
+        paths = pin['paths']
+        pending = set(paths['pending'])
+        if completing is not None:
+            if completing not in pending:
+                require(not pending and paths['validated'] is not None, 24)
+                completing = None
+        elif pending:
+            raise BoundaryError(24, 'Protected-path validation incomplete; publication refused')
+        head = head or self.run('--no-replace-objects', 'rev-parse', 'HEAD')
+        authorized = authorized_protected_paths(self.repo, head)
+        with self.history(pin, paths['excluded']) as context:
+            self.import_stage_commits(context, head, trees=True)
+            findings = self.protected_findings(context, head, paths['excluded'], paths['imports'], paths['reconciled'])
+            # Explicit final-tree comparison also covers history rewrites.
+            self.import_stage_commits(context, paths['start'], trees=True)
+            final = self.changed_paths(context, paths['start'], head, paths['imports'])
+            if final: findings.append(dict(commit=head, paths=final))
+        try: now = self.local_paths(paths['imports'])
+        except (OSError, BoundaryError):
+            # Known hostile history must not soften into an unavailable check
+            # just because another protected path cannot be inspected.
+            if not findings: raise
+            now = paths['baseline']
+        dirty = sorted({key.split(':', 1)[1].rsplit(':', 1)[0] if key.startswith('index:')
+                        else key.split(':', 1)[1] for key in set(now) | set(paths['baseline'])
+                        if now.get(key) != paths['baseline'].get(key)})
+        if dirty: findings.append(dict(commit=head, layer='index/worktree', paths=dirty))
+        # Publication authorization can only apply to this exact candidate.
+        # The independent merge scanner never consults this authorization seam.
+        findings = [{**row, 'paths':[name for name in row['paths'] if name not in authorized]} for row in findings]
+        findings = [row for row in findings if row['paths']]
+        if findings: return self.path_hold(pin, findings)
+        if completing is not None: pending.remove(completing)
+        paths['pending'] = sorted(pending)
+        paths['validated'] = head if not pending else None
+        atomic(self.state, pin)
+        return 0
+
+    def reconciled(self, branch, base, target, before, rebase=False):
+        pin = self.pin(branch, base, target)
+        self.ensure_paths(pin, base)
+        paths = pin['paths']; head = self.run('--no-replace-objects', 'rev-parse', 'HEAD')
+        require(not paths['pending'] and sha(before), 24)
+        with self.history(pin, paths['excluded']) as context:
+            self.import_stage_commits(context, before, head, trees=True)
+            parents = self.checked_history(context, 'rev-list', '--parents', '-n', '1', head).decode().split()[1:]
+            findings = self.protected_findings(context, before, paths['excluded'], paths['imports'], paths['reconciled'])
+            if rebase:
+                require(self.ancestor(context, paths['base'], head), 24)
+                findings.extend(self.protected_findings(context, head, [paths['base']], paths['imports']))
+                invalid = self.changed_paths(context, paths['base'], head, paths['imports'])
+            else:
+                require(len(parents) == 2 and parents[0] == before, 24)
+                if parents[1] not in paths['excluded']:
+                    current = self.tips(pin, allow_missing=True)
+                    rc = self.compare(pin, pin['tips'], current, 'reconciliation')
+                    if rc: return rc
+                    raise BoundaryError(24, 'Reconciliation parent is not a pinned base')
+                changed = self.changed_paths(context, before, head, paths['imports'])
+                bases = self.checked_history(context, 'merge-base', '--all', before, parents[1]).decode().splitlines()
+                require(len(bases) == 1, 24)
+                # Bureau's completed transaction may carry or combine base
+                # lessons. Any resolver agent was checked before this commit;
+                # only paths actually changed by that trusted base may advance.
+                base_changes = set(self.changed_paths(context, bases[0], parents[1], paths['imports']))
+                invalid = sorted(set(changed) - base_changes)
+            if invalid: findings.append(dict(commit=head, paths=invalid))
+        if findings: return self.path_hold(pin, findings)
+        paths['reconciled'].append(head)
+        paths.update(start=head, baseline=self.local_paths(paths['imports']), validated=head)
+        atomic(self.state, pin)
+        return 0
+
+    def protected_report(self):
+        path = self.state.with_suffix('.events.jsonl')
+        if path.exists():
+            for line in reversed(path.read_text(encoding='utf-8').splitlines()):
+                event = decode_json(line, 24)
+                if event.get('type') == 'protected_paths':
+                    print(self.bounded_findings(event['findings']))
+                    break
+        return 0
+
+    def publication_record(self, pin, head):
+        common = (self.repo / self.run('rev-parse', '--git-common-dir')).resolve()
+        key = hashlib.sha256((pin['destination'] + '\0' + str(pin['ticket']) + '\0' + head).encode()).hexdigest()
+        return common / 'bureau/publications' / (key + '.json')
+
+    def merge_check(self, branch, base, head, target=''):
+        # Mandatory even without charter enrollment. Never create proof here.
+        require(sha(head), 25)
+        pin = self.pin(branch, base, target or base)
+        pin['tips'] = self.tips(pin, allow_missing=True)
+        authority = pin['tips'][self.ref(target or base)]
+        record = read_json(self.publication_record(pin, head), 25)
+        require(type(record) is dict and set(record) == {'version', 'head', 'base', 'ticket', 'destination'} and
+                type(record['version']) is int and record['version'] == 1 and record['head'] == head and
+                sha(record['base']) and record['ticket'] == pin['ticket'] and
+                record['destination'] == hashlib.sha256(pin['destination'].encode()).hexdigest(), 25)
+        require(pin['tips'][pin['ticket']] == head, 25)
+        with self.history(pin, [authority, head]) as context:
+            try:
+                imports = protected_policy().imported_paths(authority, Path(context[0][1].split('=', 1)[1]),
+                                                           strict=True, import_root=self.import_root)
+            except ValueError as exc:
+                raise BoundaryError(24, str(exc)[:512]) from exc
+            findings = self.protected_findings(context, head, [authority], imports)
+            bases = self.checked_history(context, 'merge-base', '--all', authority, head).decode().splitlines()
+            require(len(bases) == 1, 25)
+            final = self.changed_paths(context, bases[0], head, imports)
+            if final: findings.append(dict(commit=head, paths=final))
+        if findings: return self.path_hold(pin, findings)
+        return 0
 
     def tips(self, pin, allow_missing=False):
         refs = sorted(set(pin['protected'] + ([pin['ticket']] if pin['ticket'] else [])))
@@ -778,6 +1347,16 @@ class Boundary:
         config = read_json(self.config, 24) if self.config else {}
         require(type(config) is dict and ('repo' not in config or type(config['repo']) is dict), 24)
         hooks = (config.get('repo') or {}).get('remote_git_runs_hooks')
+        # The same trusted initial configuration as hook policy, frozen in the
+        # pin. Never re-read a candidate checkout's configuration on later calls.
+        settings = (config.get('repo') or {}).get('boundary_history', {})
+        require(type(settings) is dict and set(settings) <= set(HISTORY_LIMITS), 24)
+        limits = {}
+        for key, (default, low, high) in HISTORY_LIMITS.items():
+            value = settings.get(key, default)
+            require(type(value) is int and low <= value <= high, 24)
+            limits[key] = value
+        pin['history_limits'] = limits
         pin['hooks_mode'] = 'on' if hooks is True else 'operator' if hooks == 'operator' else 'off'
         common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
         pin['operator_hooks'] = str(common / 'hooks')
@@ -856,6 +1435,7 @@ class Boundary:
     def begin(self, branch, base, target, snapshot, stage, pr=''):
         if not branch and stage not in ('research', 'upstream_summary'):
             raise BoundaryError(24, 'Ticket branch unavailable before agent launch')
+        if stage == 'preparation': self.prune_history()
         pin = self.pin(branch, base, target)
         if pr:
             if not re.fullmatch(r'[1-9][0-9]*', str(pr)): raise BoundaryError(24, 'Invalid known PR number')
@@ -881,6 +1461,22 @@ class Boundary:
         # invalidates this stage. Do not silently rebaseline an agent bypass.
         rc = self.compare(pin, pin['tips'], before, stage)
         if rc: return rc
+        self.ensure_paths(pin, base)
+        if stage == 'preparation':
+            require(not pin['paths']['pending'], 24)
+            rc = self.prepare_paths(pin)
+            if rc: return rc
+        if stage != 'preparation':
+            if not pin['paths']['pending']:
+                _, findings = self.local_findings(pin['paths'], self.run('--no-replace-objects', 'rev-parse', 'HEAD'))
+                if findings: return self.path_hold(pin, findings)
+            token = hashlib.sha256(str(Path(snapshot).resolve()).encode()).hexdigest()
+            require(token not in pin['paths']['pending'], 24)
+            pin['paths']['pending'] = sorted(set(pin['paths']['pending']) | {token})
+            pin['paths']['validated'] = None
+            # Persist before launch. A crash cannot reach a preservation push
+            # with the previous pass's validation permission.
+            atomic(self.state, pin)
         atomic(snapshot, dict(repository=pin['repository'], before=before, pr=pull,
                               head=self.run('--no-replace-objects', 'rev-parse', 'HEAD'), stage=stage))
         return 0
@@ -953,6 +1549,9 @@ class Boundary:
             self.event(pin, 'denied_snapshot', before=saved['before'], after=after, stage=saved['stage'])
             pin['blocked'] = 25; atomic(self.state, pin)
             return 25
+        if rc == 0:
+            token = hashlib.sha256(str(Path(snapshot).resolve()).encode()).hexdigest()
+            return self.validate_paths(pin, completing=token)
         return rc
 
     def valid_attempts(self, attempts):
@@ -975,6 +1574,8 @@ class Boundary:
         current = self.tips(pin, allow_missing=True)
         rc = self.compare(pin, pin['tips'], current, 'confirm')
         if rc: return rc
+        rc = self.validate_paths(pin)
+        if rc: return rc
         remote = current[pin['ticket']]
         if not remote: return 18
         with self.history(pin, [remote]) as context:
@@ -988,6 +1589,14 @@ class Boundary:
         before = self.tips(pin, allow_missing=True)
         rc = self.compare(pin, pin['tips'], before, 'publish')
         if rc: return rc
+        # Recheck exact candidate, final tree and all local layers. No safe
+        # subset may escape a held checkout, including a pre-hook revision.
+        rc = self.validate_paths(pin)
+        if rc: return rc
+        require(pin['paths']['validated'] is not None, 24)
+        if sha != pin['paths']['validated']:
+            rc = self.validate_paths(pin, head=sha)
+            if rc: return rc
         args = ['push', '--no-follow-tags', '--recurse-submodules=no']
         if lease is not None:
             if not SHA.fullmatch(lease): raise BoundaryError(24, 'Invalid expected old head')
@@ -1002,6 +1611,8 @@ class Boundary:
         if rc: return rc
         pin['tips'] = after; atomic(self.state, pin)
         self.event(pin, 'shell_publish', pin['ticket'], before[pin['ticket']], sha, 'publish')
+        atomic(self.publication_record(pin, sha), dict(version=1, head=sha, base=pin['paths']['base'],
+               ticket=pin['ticket'], destination=hashlib.sha256(pin['destination'].encode()).hexdigest()))
         return 0
 
 
@@ -1009,12 +1620,31 @@ def ticket_sha(value): return bool(SHA.fullmatch(value))
 
 
 def execute(args):
-    b = Boundary(args.repo, args.state, args.config, args.operation_base, args.agent_temp)
+    try: return execute_boundary(args)
+    finally:
+        if args.finish_session:
+            # Cleanup cannot replace a hold, timeout or cancellation outcome.
+            try: Boundary(args.repo, args.state, owner_pid=args.owner_pid).finish_session()
+            except (OSError, BoundaryError): pass
+
+
+def execute_boundary(args):
+    b = Boundary(args.repo, args.state, args.config, args.operation_base,
+                 agent_temp_dirs=args.agent_temp, owner_pid=args.owner_pid)
+    if args.action == 'finish': return b.finish_session()
     if args.action == 'invalidate': return b.block(args.code)
     if args.action == 'begin': return b.begin(args.branch, args.base, args.target, args.snapshot, args.stage, args.pr)
     if args.action == 'end': return b.end(args.snapshot, args.attempts)
     if args.action == 'confirm': return b.confirms(args.branch, args.base, args.target, args.sha)
     if args.action == 'publish': return b.publish(args.branch, args.base, args.target, args.sha, args.lease)
+    if args.action == 'validate': return b.validate_paths(b.load_pin())
+    if args.action == 'reconciled': return b.reconciled(args.branch, args.base, args.target, args.from_head, args.rebase)
+    if args.action == 'merge-check': return b.merge_check(args.branch, args.base, args.sha, args.target)
+    if args.action == 'protected-status':
+        path = b.state.with_suffix('.events.jsonl')
+        return 0 if path.exists() and any(decode_json(line, 24).get('type') == 'protected_paths'
+                                         for line in path.read_text().splitlines()) else 1
+    if args.action == 'report': return b.protected_report()
     # Status validates the whole pin, including the pinned askpass record.
     b.load_pin()
     return 0
@@ -1022,17 +1652,29 @@ def execute(args):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('action', choices=('begin', 'end', 'publish', 'status', 'invalidate', 'confirm'))
+    p.add_argument('action', choices=('begin', 'end', 'publish', 'status', 'invalidate', 'confirm',
+                                    'validate', 'reconciled', 'merge-check', 'report', 'protected-status', 'finish'))
     p.add_argument('--repo', required=True); p.add_argument('--state', required=True)
     p.add_argument('--branch', default=''); p.add_argument('--base', default='main'); p.add_argument('--target', default='')
     p.add_argument('--config')
     p.add_argument('--pr', default='')
     p.add_argument('--operation-base', default='')
     p.add_argument('--agent-temp', action='append', default=[])
+    p.add_argument('--owner-pid', type=int, default=os.getppid())
+    p.add_argument('--finish-session', action='store_true')
     p.add_argument('--snapshot'); p.add_argument('--attempts'); p.add_argument('--stage', default='stage')
     p.add_argument('--code', type=int, choices=(18, 24, 25), default=24)
     p.add_argument('--sha'); p.add_argument('--lease')
+    p.add_argument('--from-head')
+    p.add_argument('--rebase', action='store_true')
     args = p.parse_args()
+    # Finish never waits on a state lock or latches state, even on cleanup
+    # failures. It only inspects owner records and removes this owner's stores.
+    if args.action == 'finish':
+        try: return execute(args)
+        except Exception:
+            print('Session history cleanup unavailable; no boundary state changed', file=sys.stderr)
+            return 0
     try:
         state = Path(args.state)
         state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

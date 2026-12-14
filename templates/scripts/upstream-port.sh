@@ -107,7 +107,14 @@ TMP_DIFF="$(mktemp -t upstream-port-diff.XXXXXX)"
 TMP_BUILD_LOG="$(mktemp -t upstream-port-build.XXXXXX)"
 TMP_TEST_LOG="$(mktemp -t upstream-port-test.XXXXXX)"
 readonly TMP_DIFF TMP_BUILD_LOG TMP_TEST_LOG
-trap 'rm -f "$TMP_DIFF" "$TMP_BUILD_LOG" "$TMP_TEST_LOG"' EXIT
+_upstream_cleanup() {
+  local rc=$?
+  bureau_boundary_session_ending
+  bureau_boundary_session_cleanup
+  rm -f "$TMP_DIFF" "$TMP_BUILD_LOG" "$TMP_TEST_LOG" || true
+  return "$rc"
+}
+trap _upstream_cleanup EXIT
 
 log_step() {
   printf '==> %s\n' "$*" >&2
@@ -495,6 +502,7 @@ if ! git checkout -b "$BRANCH" origin/main >/dev/null 2>&1; then
   git checkout -b "$BRANCH" origin/main >&2 || true
   on_failure "$EXIT_GH_FAILED" "git checkout -b"
 fi
+bureau_publication_prepare || exit $?
 
 # --------------------------------------------------------------------------
 # Step 8 — fetch upstream diff via gh api.

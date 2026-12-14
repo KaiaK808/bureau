@@ -379,7 +379,14 @@ class RecoveryReportTests(unittest.TestCase):
         report = self.report()
         self.assertEqual(self.snapshot(), before)
         self.assertIn('Foreign checkout', report)
-        self.assertIn('directory outside a Git checkout', report)
+        # A caller may confine TMPDIR below its source checkout. Recovery
+        # deliberately ignores inherited Git discovery overrides; use real
+        # filesystem discovery as the independent oracle in either layout.
+        discovery = subprocess.run(['git', '-C', str(plain), 'rev-parse', '--show-toplevel'],
+            env=self.env, capture_output=True, text=True, timeout=10)
+        location = ("directory inside checkout '" + str(Path(discovery.stdout.strip()).resolve()) + "'"
+                    if discovery.returncode == 0 else 'directory outside a Git checkout')
+        self.assertIn(location, report)
         for path in (plain, foreign):
             self.assert_workspace_inspection(report, path)
 
