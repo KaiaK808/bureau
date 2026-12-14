@@ -1,4 +1,5 @@
 """Injected activity deadlines, native process inspection, pipes and withdrawal."""
+from pathlib import Path
 import json
 import os
 import select
@@ -265,8 +266,7 @@ while len(list(root.glob('started-*')))<3 and time.monotonic()<deadline:
 assert len(list(root.glob('started-*')))==3, 'specialists did not rendezvous'
 if phase=='correctness': (root/'state').write_text(json.loads((root/'control').read_text())['target'])
 else:
-    until=time.monotonic()+2
-    while time.monotonic()<until:
+    while not (root/'release-specialists').exists():
         print(json.dumps(dict(type='stream_event',event=dict(type='content_block_delta',delta=dict(type='text_delta',text='working')))),flush=True)
         time.sleep(.08)
     common=root/'repo with spaces'/'.git'
@@ -284,14 +284,38 @@ class ReviewWithdrawal(WithdrawalFixture):
             import shutil
             shutil.copytree(os.environ['BUREAU_TEST_SILENCE_SCRIPTS'], self.repo/'scripts', dirs_exist_ok=True)
         (self.bin/'claude').write_text(REVIEW_PROVIDER)
+        # Synchronize with the parent's observation of correctness completion,
+        # not wall time. Boundary validation can outlast the old two seconds.
+        pipeline = self.repo/'scripts/code-review-pipeline.sh'
+        source = pipeline.read_text()
+        anchor = "    # Withdrawal waits for every current call, including inactive's exit 25."
+        assert source.count(anchor) == 1
+        source = source.replace(anchor, '\n'.join([
+            '    if [ -n "${codes[0]}" ] && [ ! -f "$PR9_FIXTURE/observed-correctness" ]; then',
+            '      printf \'%s\\n\' "$REVIEW_TMP/cancel-specialists" > "$PR9_FIXTURE/observed-correctness.tmp"',
+            '      mv "$PR9_FIXTURE/observed-correctness.tmp" "$PR9_FIXTURE/observed-correctness"',
+            '    fi', anchor]), 1)
+        pipeline.write_text(source)
 
     def check_withdrawal(self, silence, key, code):
-        # Each provider waits for serialized boundary admission before the
-        # two-second in-flight workload. This is a withdrawal test; the
-        # watchdog still uses its separate short silence deadline.
+        # The controller releases siblings after the parent observed the
+        # completed correctness call, but never after erroneous cancellation.
         self.config['agents']['code_review']=dict(enabled=True,timeout_seconds=15,silence_timeout_seconds=silence)
         self.save_config(); self.state('build_review'); self.control(target=STATES[key])
-        result=self.worker('code-review')
+        import threading
+        stop = threading.Event()
+        def release():
+            while not stop.wait(.01):
+                observed = self.root/'observed-correctness'
+                if observed.exists():
+                    cancel = Path(observed.read_text().strip())
+                    if not cancel.exists(): (self.root/'release-specialists').touch()
+                    return
+        controller = threading.Thread(target=release)
+        controller.start()
+        try: result=self.worker('code-review')
+        finally:
+            stop.set(); controller.join()
         self.assertEqual(code,result.returncode,result.stdout+result.stderr)
         for phase in ('correctness','security','performance'):
             self.assertTrue((self.root/('finished-'+phase)).exists(), 'withdrawal cancelled an in-flight '+phase+' call')

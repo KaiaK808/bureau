@@ -214,6 +214,8 @@ class SupervisionPipelineTests(unittest.TestCase):
         (self.repo/'.gitignore').write_text('.bureau.json\n.env\nlogs/\n.worktrees/\n__pycache__/\n')
         (self.repo/'tests').mkdir(); (self.repo/'tests/test_smoke.py').write_text('import unittest\nclass Smoke(unittest.TestCase):\n    def test_ok(self): self.assertEqual(2 + 3, 5)\n')
         shutil.copytree(ROOT/'templates/scripts',self.repo/'scripts',ignore=shutil.ignore_patterns('__pycache__'))
+        from runtime_fixture import confine_codex_tmp
+        confine_codex_tmp(self.repo/'scripts')
         if os.environ.get('BUREAU_TEST_TICK_SCRIPT'):
             shutil.copy(os.environ['BUREAU_TEST_TICK_SCRIPT'],self.repo/'scripts/bureau-tick.sh')
         self.git('add','.'); self.git('commit','-qm','test: fixture main')

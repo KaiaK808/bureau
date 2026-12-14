@@ -248,6 +248,7 @@ post_implementation_hold() {
 }
 
 run_stage_for() {
+  local stage="$1" snapshot rc=0 boundary_rc=0
   shift
   local args=()
   while [ "$#" -gt 0 ]; do
@@ -257,7 +258,19 @@ run_stage_for() {
       *) args+=("$1"); shift ;;
     esac
   done
-  "$FAKE_CLAUDE_BIN" "${args[@]}"
+  snapshot=$(mktemp) || return 24
+  PATH="${BUREAU_STUB_PR_LOOKUP_PATH:-$PATH}" bureau_agent_boundary_begin "$stage" "$snapshot" || { rc=$?; rm -f "$snapshot"; return "$rc"; }
+  local provider_signal=0 provider_traps
+  provider_traps=$(trap -p HUP INT TERM)
+  trap 'provider_signal=1' HUP INT TERM
+  "$FAKE_CLAUDE_BIN" "${args[@]}" || rc=$?
+  bureau_agent_boundary_end "$snapshot" "$snapshot.attempts" || boundary_rc=$?
+  trap - HUP INT TERM
+  eval "$provider_traps"
+  [ "$provider_signal" = 0 ] || rc=130
+  rm -f "$snapshot" "$snapshot.attempts"
+  [ "$boundary_rc" = 0 ] || return "$boundary_rc"
+  return "$rc"
 }
 precondition_runner() { _record precondition_runner "$1"; }
 resolve_runner_for_stage() { echo "${BUREAU_STUB_RUNNER:-claude}"; }

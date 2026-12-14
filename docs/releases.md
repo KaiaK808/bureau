@@ -4,7 +4,39 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-This source tree contains **Bureau v3.12.1**, published **2026-12-12**, a patch release on v3.12.0. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.1), "Bureau v3.12.1 — Acceptance gaps and merge authority stated correctly", is published as latest on 2026-12-12, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/release-notes.md) as its body plus a short footer naming source tag `v3.12.1` and linking the [tag-bound upgrade section](https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/migration.md#upgrade-from-v3120) and [tag-bound field manual](https://github.com/KaiaK808/bureau/tree/v3.12.1/docs/site). Annotated tag `v3.12.1` (tag object `4390646eb8f2b9c7eea41f1f4e76e06d62cca254`) points at merge commit `eecbfd149f812a78216863884fbdd7e1c28d4ce3` of [#209](https://github.com/KaiaK808/bureau/pull/209), merged on 2026-12-12. The merge has parents `5a8c68b` and `a8aa508`; its tree equals release head `a8aa508`. The [release notes](release-notes.md) cover all three PRs in first-parent merge order through main `5a8c68b`; the [changelog](../CHANGELOG.md#3121---2026-12-12) contains all three release fragments, with no fragmentless merges.
+**Release preparation.** This source tree prepares **Bureau v3.12.2**, planned for **2026-12-14**, a patch release on v3.12.1 with compatible fixes only and source tag `v3.12.2` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.12.2 — Claude stages pass the Git boundary again". The [release notes](release-notes.md) cover `6328a43`, `2050b71` and `b3f3265` in order through maintenance-line head `b3f3265`; the [changelog](../CHANGELOG.md#3122---2026-12-14) contains both fragments, and `2050b71` only corrects the fix's fragment and configuration reference wording.
+
+v3.12.2 is cut from the v3.12.1 tag on a maintenance line and is merged forward into main afterwards.
+
+Claude Code's own background Git calls now pass with exactly `GIT_SSH_COMMAND=false` and an empty `GIT_PROXY_COMMAND`. Every other `GIT_SSH*` or `GIT_PROXY_COMMAND` value still fails closed. Under v3.12.0 and v3.12.1 every Claude-provider stage ended in a false human hold (25). The exception has no provider condition, so a Git call from any provider stage that carries exactly these values passes as well. The false hold was reported for Claude-provider stages; Codex stages were not examined for it. The release also carries the published v3.12.1 record from main.
+
+From v3.12.1, once published, pause/drain and preserve work, select the source and compare installed script drift first, resync the complete scripts scope, then diagnose and restart drivers with fresh stage sessions before dispatch. No configuration key, default, protocol value or dependency changes; no adopter interfaces/CI/workflows resync is required. Resolve a Claude stage held under v3.12.0 or v3.12.1 as usual before retrying it. Adopters that rolled back to v3.11.0 because of this defect, and those still on v3.11.0 or earlier, follow the v3.12.0 upgrade first, then this procedure. The publication record itself requires only a source checkout update. See [Upgrade from v3.12.1](migration.md#upgrade-from-v3121) for the ordered procedure and rollback.
+
+### v3.12.2 validation record
+
+The content baseline is `b3f3265` on `release/v3.12.2`, cut from the v3.12.1 tag (`eecbfd1`). Individual fragments record checks at their own revisions with explicit limits; they do not qualify the combined patch. The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
+
+| Release check | Result / reference |
+|---|---|
+| Independent release review rounds | TBD |
+| macOS gate suite and tested ref | TBD |
+| Remote gate suite and tested ref | TBD |
+| Release PR CI jobs, runs and results | TBD |
+| Release-branch and main push CI jobs, runs and results | TBD |
+| Tag CI jobs, run and result | TBD |
+| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
+| Published-text pre-flight (`release_preflight`) | TBD |
+| Tag object and merge commit | TBD |
+| Publication date | TBD |
+| Manual live injection sample and adopter qualification | TBD |
+
+See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.12.1 validation below does not validate v3.12.2.
+
+## Previous stable releases
+
+### v3.12.1
+
+**Bureau v3.12.1**, published **2026-12-12**, is a patch release on v3.12.0. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.1), "Bureau v3.12.1 — Acceptance gaps and merge authority stated correctly", remains the latest published release until v3.12.2 is published, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/release-notes.md) as its body plus a short footer naming source tag `v3.12.1` and linking the [tag-bound upgrade section](https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/migration.md#upgrade-from-v3120) and [tag-bound field manual](https://github.com/KaiaK808/bureau/tree/v3.12.1/docs/site). Annotated tag `v3.12.1` (tag object `4390646eb8f2b9c7eea41f1f4e76e06d62cca254`) points at merge commit `eecbfd149f812a78216863884fbdd7e1c28d4ce3` of [#209](https://github.com/KaiaK808/bureau/pull/209), merged on 2026-12-12. The merge has parents `5a8c68b` and `a8aa508`; its tree equals release head `a8aa508`. The [release notes](release-notes-v3.12.1.md) cover all three PRs in first-parent merge order through main `5a8c68b`; the [changelog](../CHANGELOG.md#3121---2026-12-12) contains all three release fragments, with no fragmentless merges.
 
 The release excludes pipeline-only checks from acceptance gaps and names the actual convergence reason. Acceptance briefs name `agents.merge_mode` as merge authority, and reviewer guidance asks for human inspection before any merge without changing dispositions. Documentation clarifies the existing automatic merge default and gates, Linear secrets-file resolution and the decision record, retires the landscape page and records the published v3.12.0.
 
@@ -30,13 +62,11 @@ The merged content baseline is main `5a8c68b`. Individual fragments record check
 
 The tag-bound manual uses `--ref v3.12.1`; this publication record lands on main after the tag and regenerates the manual with `python3 -B scripts/render_docs.py --ref main`, so main's manual repository links follow main again.
 
-See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.12.0 validation below does not validate v3.12.1.
-
-## Previous stable releases
+See [release validation](release-notes-v3.12.1.md#validation), [known limitations](release-notes-v3.12.1.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.12.0 validation below does not validate v3.12.1.
 
 ### v3.12.0
 
-**Bureau v3.12.0**, published **2026-12-11**, is a minor release on v3.11.0. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.0), "Bureau v3.12.0 — Agents publish only through the boundary", is now the previous stable release, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/release-notes.md) as its body. Annotated tag `v3.12.0` (tag object `4b6b91fe3920c61a08739e9ce7847ebd02111050`) points at merge commit `b273fc18ab095075bff1da2294cc1a0f08e7461f` of [#207](https://github.com/KaiaK808/bureau/pull/207), merged on 2026-12-11. The merge has parents `47ae0f6` and `ffab0dc`; its tree equals release head `ffab0dc`. The [release notes](release-notes-v3.12.0.md) cover all eleven PRs in first-parent merge order through main `47ae0f6`; the [changelog](../CHANGELOG.md#3120---2026-12-11) contains all nine release fragments and entries for the three fragmentless test-only merges #198, #206 and #204.
+**Bureau v3.12.0**, published **2026-12-11**, is a minor release on v3.11.0. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.0), "Bureau v3.12.0 — Agents publish only through the boundary", is an earlier stable release, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/release-notes.md) as its body. Annotated tag `v3.12.0` (tag object `4b6b91fe3920c61a08739e9ce7847ebd02111050`) points at merge commit `b273fc18ab095075bff1da2294cc1a0f08e7461f` of [#207](https://github.com/KaiaK808/bureau/pull/207), merged on 2026-12-11. The merge has parents `47ae0f6` and `ffab0dc`; its tree equals release head `ffab0dc`. The [release notes](release-notes-v3.12.0.md) cover all eleven PRs in first-parent merge order through main `47ae0f6`; the [changelog](../CHANGELOG.md#3120---2026-12-11) contains all nine release fragments and entries for the three fragmentless test-only merges #198, #206 and #204.
 
 The release adds mandatory agent Git command/publication boundaries and pinned askpass authentication, defaults the advisor off in unattended Claude stages, and records CI-caused, code-caused or unknown evidence per red acceptance check without changing merge gates. Admission snapshots avoid remote-tracking ref locks. Test fixtures, the GitHub Pages field manual, adopter helper-test guidance and the v3.11.0 publication record complete the release.
 

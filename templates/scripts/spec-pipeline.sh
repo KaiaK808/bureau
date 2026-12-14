@@ -69,7 +69,24 @@ echo "  Done."
 # Cleared before the final move_issue → Spec Review so success doesn't fire it.
 _spec_recovery() {
   local rc=$?
+  bureau_boundary_session_ending
+  bureau_boundary_session_cleanup
   [ "$rc" = 0 ] && return 0
+  # Publication holds stay parked. Other human stops (such as divergence
+  # before preparation) retain the existing Triage recovery contract.
+  if [ "$rc" = 25 ]; then
+    [ "${_BUREAU_PUBLICATION_HELD:-0}" != 1 ] || return 25
+    local publication_state publication_rc=0
+    publication_state=$(bureau_boundary_path) || return 25
+    if [ -e "$publication_state" ]; then
+      bureau_boundary_command status >/dev/null 2>&1 || publication_rc=$?
+      # An unreadable existing boundary cannot authorize recovery/routing.
+      [ "$publication_rc" = 0 ] || return 25
+    elif [ -n "${_BUREAU_BOUNDARY_STATE:-}" ]; then
+      # A previously prepared boundary disappeared; absence is not clearance.
+      return 25
+    fi
+  fi
   # A provider/subshell may already have latched withdrawal. A fresh checkpoint
   # also covers withdrawal during a failed local unit: never reverse that move.
   [ "$rc" != 130 ] || return 130
@@ -290,6 +307,7 @@ fi
 ALLOCATED_DIR=$(cd "$WANTED_DIR" && pwd -P)
 jq -n --arg dir "$ALLOCATED_DIR" '{feature_directory:$dir}' > .specify/feature.json
 export SPECIFY_FEATURE="$ALLOCATED_NAME" SPECIFY_FEATURE_DIRECTORY="$ALLOCATED_DIR"
+bureau_publication_prepare || exit $?
 
 # Read lessons after branch reconciliation so retries use this ticket's tasks.
 LESSONS_CONTEXT=$(build_lessons_context spec "$ALLOCATED_DIR" "origin/$SPEC_BASE...HEAD")
@@ -433,7 +451,7 @@ echo ""
 echo "Phase 5/5: push + update Linear"
 BRANCH=$(git branch --show-current)
 if [ "$BRANCH" = "main" ] || [ -z "$BRANCH" ]; then
-  trap - EXIT
+  trap bureau_boundary_session_cleanup EXIT
   echo "ERROR: Not on a feature branch. Moving $ISSUE back to Triage."
   post_comment "$ISSUE" "❌ Spec pipeline aborted — not on a feature branch after speckit phases. Routing back to Triage." || true
   move_issue "$ISSUE" "$BUREAU_STATE_TRIAGE" || true
@@ -496,7 +514,7 @@ fi
 bureau_ticket_checkpoint "$ISSUE" latched
 
 # Clear the recovery trap — we're about to succeed.
-trap - EXIT
+trap bureau_boundary_session_cleanup EXIT
 
 # Idempotency: if Claude detected no artifact change, post no comment. The
 # bureau-branch marker is already on the issue from the previous spec run.

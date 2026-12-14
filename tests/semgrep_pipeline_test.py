@@ -281,7 +281,15 @@ class MergePipelineTests(unittest.TestCase):
         values = []
         with tempfile.TemporaryDirectory(prefix='bureau-semgrep-merge-') as tmp:
             root=Path(tmp).resolve(); scripts=root/'manifest';scripts.mkdir()
-            installed=fixture.fake_install(root,scripts)
+            inactive = all(case in ('off','disabled','advisory','charter-disabled','charter-enabled') for case in cases)
+            if inactive:
+                # Off/advisory merge checks must need neither a scanner nor a
+                # virtual environment. Leave its configured path nonexistent.
+                manifest=scripts/'bureau-semgrep-unused.json';manifest.write_text('{}')
+                installed=dict(venv=root/'absent-scanner',manifest=manifest,
+                               settings=root/'scanner-settings.json',prefix=[])
+            else:
+                installed=fixture.fake_install(root,scripts)
             prepare=root/'prepare.py';collect=root/'collect.py';result=root/'result.json'
             hook_source=root/'hook-source.py';hook_source.write_text(MERGE_INPUT_HOOK)
             prepare.write_text(r'''import importlib.util,json,os,pathlib,shutil,subprocess,sys
@@ -392,13 +400,14 @@ pathlib.Path(os.environ['SEMGREP_RESULT']).write_text(json.dumps(value))
                  'BUREAU_CALLER_STOP':'0'}
             for case in cases:
                 with self.subTest(case=case):
-                    (installed['site']/'semgrep/__init__.py').write_text('')
+                    if not inactive: (installed['site']/'semgrep/__init__.py').write_text('')
                     installed['settings'].write_text('{}')
                     proc=run_group(['bash','-c',MERGE_RUNNER],cwd=ROOT,env={**env,'SEMGREP_CASE':case},
                                         capture_output=True,text=True,timeout=90)
                     self.assertEqual(proc.returncode,0,proc.stdout+proc.stderr)
                     value=json.loads(result.read_text())
                     values.append(value)
+                    if inactive: self.assertFalse(installed['venv'].exists(), 'disabled merge created a scanner environment')
                     expected = '0' if case in ('exact','off','disabled','advisory','charter-disabled','charter-enabled') else '25'
                     concurrent = case.endswith(('during-scan','after-gates','during-final-fetch','during-gates'))
                     if case.startswith(('base-','head-','retarget-')) and concurrent: expected = '2'

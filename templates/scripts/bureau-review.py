@@ -445,7 +445,7 @@ def configuration_findings(base, head, repo=None):
                  msg='Agent configuration changed; the proposed diff requires human inspection before the merge. Only the pinned PR base configuration governed this review.',
                  finding_id=sha(('AGENT_CONFIG:' + path).encode()),
                  specialists=[], actionable_specialists=[], anchors=[])
-            for path in sorted(os.fsdecode(p) for p in changed.split(b'\0') if p) if config.sensitive(path) or path in dependencies]
+            for path in sorted(os.fsdecode(p) for p in changed.split(b'\0') if p) if config.sensitive(path, dependencies)]
 
 
 def main():

@@ -36,6 +36,11 @@ with path.with_suffix('.calls').open('a') as out: out.write(json.dumps([Path(sys
 with path.with_suffix('.pids').open('a') as out: out.write(str(os.getpid())+'\n')
 if Path(sys.argv[0]).name == 'gh':
     if data.get('gh_fail'): sys.exit(1)
+    # The stage boundary asks about this ticket only; these judged-stage
+    # fixtures have no PR. Keep the admission API snapshots below unchanged.
+    if (len(args) == 8 and args[:3] == ['pr', 'list', '--head']
+            and args[4:] == ['--json', 'number', '--jq', '.[0].number']):
+        sys.exit(0)
     endpoint = args[-1]
     prs = data.get('prs', [])
     if '?state=open' in endpoint:
@@ -1017,8 +1022,14 @@ touch "$BUREAU_TEST_STOP/UNEXPECTED"
             out.write('''
 precondition_runner() { :; }
 run_stage_for() {
+  local snapshot rc=0
+  snapshot=$(mktemp) || return 24
+  bureau_agent_boundary_begin "$1" "$snapshot" || return $?
   printf 'paid\\n' >> "$BUREAU_TEST_PAID"
-  cat "$BUREAU_TEST_RESULT"
+  cat "$BUREAU_TEST_RESULT" || rc=$?
+  bureau_agent_boundary_end "$snapshot" "$snapshot.attempts" || rc=$?
+  rm -f "$snapshot" "$snapshot.attempts"
+  return "$rc"
 }
 ''')
         env={**self.env,'BUREAU_WORKSPACE_MODE':'disposable',

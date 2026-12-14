@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b3848a7bf15ef428176b8da409dc095dc79377c5d2a773394cfc9b1d8a12ec69">
+<meta name="bureau-source-sha256" content="026a2da329dc5b5ba0abced660aa27066e87253218989c96980f62935bd96ba1">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -24,11 +24,120 @@ update and an adopting-repository resync are separate steps, so a
 release must document both the changes and the required operator
 actions.</p>
 <h2 id="current-release-status">Current release status</h2>
-<p>This source tree contains <strong>Bureau v3.12.1</strong>, published
-<strong>2026-12-12</strong>, a patch release on v3.12.0. The <a
+<p><strong>Release preparation.</strong> This source tree prepares
+<strong>Bureau v3.12.2</strong>, planned for
+<strong>2026-12-14</strong>, a patch release on v3.12.1 with compatible
+fixes only and source tag <code>v3.12.2</code> once published. Tagging
+and publication remain separate maintainer operations. The title is
+"Bureau v3.12.2 — Claude stages pass the Git boundary again". The <a
+href="release-notes.html">release notes</a> cover <code>6328a43</code>,
+<code>2050b71</code> and <code>b3f3265</code> in order through
+maintenance-line head <code>b3f3265</code>; the <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3122---2026-12-14">changelog</a> contains both
+fragments, and <code>2050b71</code> only corrects the fix's fragment and
+configuration reference wording.</p>
+<p>v3.12.2 is cut from the v3.12.1 tag on a maintenance line and is
+merged forward into main afterwards.</p>
+<p>Claude Code's own background Git calls now pass with exactly
+<code>GIT_SSH_COMMAND=false</code> and an empty
+<code>GIT_PROXY_COMMAND</code>. Every other <code>GIT_SSH*</code> or
+<code>GIT_PROXY_COMMAND</code> value still fails closed. Under v3.12.0
+and v3.12.1 every Claude-provider stage ended in a false human hold
+(25). The exception has no provider condition, so a Git call from any
+provider stage that carries exactly these values passes as well. The
+false hold was reported for Claude-provider stages; Codex stages were
+not examined for it. The release also carries the published v3.12.1
+record from main.</p>
+<p>From v3.12.1, once published, pause/drain and preserve work, select
+the source and compare installed script drift first, resync the complete
+scripts scope, then diagnose and restart drivers with fresh stage
+sessions before dispatch. No configuration key, default, protocol value
+or dependency changes; no adopter interfaces/CI/workflows resync is
+required. Resolve a Claude stage held under v3.12.0 or v3.12.1 as usual
+before retrying it. Adopters that rolled back to v3.11.0 because of this
+defect, and those still on v3.11.0 or earlier, follow the v3.12.0
+upgrade first, then this procedure. The publication record itself
+requires only a source checkout update. See <a
+href="migration.html#upgrade-from-v3121">Upgrade from v3.12.1</a> for the
+ordered procedure and rollback.</p>
+<h3 id="v3122-validation-record">v3.12.2 validation record</h3>
+<p>The content baseline is <code>b3f3265</code> on
+<code>release/v3.12.2</code>, cut from the v3.12.1 tag
+(<code>eecbfd1</code>). Individual fragments record checks at their own
+revisions with explicit limits; they do not qualify the combined patch.
+The release branch's own suites, review, CI, tested-tree comparison,
+pre-flight, publication and manual live injection sample remain to be
+recorded by the maintainer. This preparation changes documentation only;
+templates, tests and scripts must remain identical to that baseline.</p>
+<table>
+<thead>
+<tr>
+<th>Release check</th>
+<th>Result / reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Independent release review rounds</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>macOS gate suite and tested ref</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Remote gate suite and tested ref</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Release PR CI jobs, runs and results</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Release-branch and main push CI jobs, runs and results</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Tag CI jobs, run and result</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Final candidate/tag tested-tree comparison
+(<code>release_verify</code>)</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Published-text pre-flight (<code>release_preflight</code>)</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Tag object and merge commit</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Publication date</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Manual live injection sample and adopter qualification</td>
+<td>TBD</td>
+</tr>
+</tbody>
+</table>
+<p>See <a href="release-notes.html#validation">release validation</a>, <a
+href="release-notes.html#known-limitations">known limitations</a>, <a
+href="#verify-the-tested-release-trees">release tree verification</a>
+and <a href="#pre-flight-the-published-text">published-text
+pre-flight</a>. Historical v3.12.1 validation below does not validate
+v3.12.2.</p>
+<h2 id="previous-stable-releases">Previous stable releases</h2>
+<h3 id="v3121">v3.12.1</h3>
+<p><strong>Bureau v3.12.1</strong>, published
+<strong>2026-12-12</strong>, is a patch release on v3.12.0. The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.1">GitHub
 Release</a>, "Bureau v3.12.1 — Acceptance gaps and merge authority
-stated correctly", is published as latest on 2026-12-12, with <a
+stated correctly", remains the latest published release until v3.12.2 is
+published, with <a
 href="https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/release-notes.md"><code>docs/release-notes.md</code>
 at the tag</a> as its body plus a short footer naming source tag
 <code>v3.12.1</code> and linking the <a
@@ -41,9 +150,9 @@ commit <code>eecbfd149f812a78216863884fbdd7e1c28d4ce3</code> of <a
 href="https://github.com/KaiaK808/bureau/pull/209">#209</a>, merged on
 2026-12-12. The merge has parents <code>5a8c68b</code> and
 <code>a8aa508</code>; its tree equals release head <code>a8aa508</code>.
-The <a href="release-notes.html">release notes</a> cover all three PRs in
-first-parent merge order through main <code>5a8c68b</code>; the <a
-href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3121---2026-12-12">changelog</a> contains all
+The <a href="release-notes-v3.12.1.html">release notes</a> cover all three
+PRs in first-parent merge order through main <code>5a8c68b</code>; the
+<a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3121---2026-12-12">changelog</a> contains all
 three release fragments, with no fragmentless merges.</p>
 <p>The release excludes pipeline-only checks from acceptance gaps and
 names the actual convergence reason. Acceptance briefs name
@@ -183,19 +292,19 @@ run.</td>
 publication record lands on main after the tag and regenerates the
 manual with <code>python3 -B scripts/render_docs.py --ref main</code>,
 so main's manual repository links follow main again.</p>
-<p>See <a href="release-notes.html#validation">release validation</a>, <a
-href="release-notes.html#known-limitations">known limitations</a>, <a
-href="#verify-the-tested-release-trees">release tree verification</a>
+<p>See <a href="release-notes-v3.12.1.html#validation">release
+validation</a>, <a
+href="release-notes-v3.12.1.html#known-limitations">known limitations</a>,
+<a href="#verify-the-tested-release-trees">release tree verification</a>
 and <a href="#pre-flight-the-published-text">published-text
 pre-flight</a>. Historical v3.12.0 validation below does not validate
 v3.12.1.</p>
-<h2 id="previous-stable-releases">Previous stable releases</h2>
 <h3 id="v3120">v3.12.0</h3>
 <p><strong>Bureau v3.12.0</strong>, published
 <strong>2026-12-11</strong>, is a minor release on v3.11.0. The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.0">GitHub
 Release</a>, "Bureau v3.12.0 — Agents publish only through the
-boundary", is now the previous stable release, with <a
+boundary", is an earlier stable release, with <a
 href="https://github.com/KaiaK808/bureau/blob/v3.12.0/docs/release-notes.md"><code>docs/release-notes.md</code>
 at the tag</a> as its body. Annotated tag <code>v3.12.0</code> (tag
 object <code>4b6b91fe3920c61a08739e9ce7847ebd02111050</code>) points at
