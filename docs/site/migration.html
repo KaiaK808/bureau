@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="8ce5e047738dcf90d326572804eba79b1058aee473cdc2ae31d8d480e20c8fc2">
+<meta name="bureau-source-sha256" content="4a2291b98377b03a6043feb54ebbd0e9a1b02b69d5034fae33d7cfd16a3f97b3">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -331,8 +331,10 @@ it. These checks do not prove live provider access. The boundary now
 admits exactly <code>GIT_SSH_COMMAND=false</code> and an empty
 <code>GIT_PROXY_COMMAND</code> unchanged; every other
 <code>GIT_SSH*</code> or <code>GIT_PROXY_COMMAND</code> value still
-fails closed. Agent publication remains denied, and Codex stages were
-unaffected.</p></li>
+fails closed. Agent publication remains denied. The exception has no
+provider condition, so a Git call from any provider stage that carries
+exactly these values passes as well; the false hold was reported for
+Claude-provider stages.</p></li>
 <li><p><strong>Resolve existing holds, restart drivers with fresh stage
 sessions, then resume dispatch.</strong> A repository that held a Claude
 stage under v3.12.0 or v3.12.1 resolves that hold as usual before

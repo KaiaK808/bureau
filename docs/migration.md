@@ -122,7 +122,7 @@ An intentionally `main`-tracking installation can instead use `git pull --ff-onl
    python3 -B scripts/bureau-runtime.py status
    ```
 
-   Treat status output as private and remove credentials before sharing it. These checks do not prove live provider access. The boundary now admits exactly `GIT_SSH_COMMAND=false` and an empty `GIT_PROXY_COMMAND` unchanged; every other `GIT_SSH*` or `GIT_PROXY_COMMAND` value still fails closed. Agent publication remains denied, and Codex stages were unaffected.
+   Treat status output as private and remove credentials before sharing it. These checks do not prove live provider access. The boundary now admits exactly `GIT_SSH_COMMAND=false` and an empty `GIT_PROXY_COMMAND` unchanged; every other `GIT_SSH*` or `GIT_PROXY_COMMAND` value still fails closed. Agent publication remains denied. The exception has no provider condition, so a Git call from any provider stage that carries exactly these values passes as well; the false hold was reported for Claude-provider stages.
 
 5. **Resolve existing holds, restart drivers with fresh stage sessions, then resume dispatch.** A repository that held a Claude stage under v3.12.0 or v3.12.1 resolves that hold as usual before retrying the stage. Preserve the hold/evidence and local work, follow its owning recovery procedure, and confirm every old driver/provider has stopped. Resync does not clear a hold. Restart the installation's existing launcher/scheduler with the complete script set. For the standard background launcher:
 
