@@ -114,7 +114,7 @@ class ConflictFailureInsightsTests(unittest.TestCase):
         result, later_row = self.run_hook(hook, 2)
         self.assertEqual(result.returncode, expected[0], result.stdout + result.stderr)
         if hook == 'rebase':
-            self.assertIn('Agent Git publication boundary held', result.stderr)
+            self.assertIn('Agent Git publication boundary or GitHub boundary held', result.stderr)
             self.assertNotIn('Rebase succeeded', result.stdout)
             self.assertEqual(self.fixture.git('-C', str(self.fixture.worker), 'rev-parse', 'HEAD'), self.fixture.old_head)
             self.assertEqual(self.fixture.git('-C', str(self.fixture.worker), 'status', '--porcelain'), '')

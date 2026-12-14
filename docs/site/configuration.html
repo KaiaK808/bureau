@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="b282841f914aa7bec11d82b60d376ff48c5032f96df59aa36cd7c1ce9004fbd3">
+<meta name="bureau-source-sha256" content="fb9cc8bc888eac3b5d16733daf2225de0d819bfecd8d2b2ed73dd798b7bc1346">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2000,7 +2000,7 @@ implementation still exits 14 on a red gate, and QA red still returns to
 Build. Independent blockers survive green tests. Provider
 errors/timeouts retain their existing handling and do not authorize a
 delegated check. Existing sandbox-only reruns remain available. See <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a> for the boundary
+href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a> for the boundary
 and limits.</p>
 <p>Without delegation, Codex implementation and QA briefs require the
 configured test command verbatim as its own command from the repository
@@ -2901,7 +2901,7 @@ passes through such a name (<code>alias/key</code> with
 name anywhere below it or that cannot be searched completely is skipped
 with one warning line. Code running as the same user can still read
 files and other processes' environments; see <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.1/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>
 Bureau always sets <code>PYTHONDONTWRITEBYTECODE=1</code> after
 filtering, including clean mode.</td>
 </tr>
@@ -3007,7 +3007,7 @@ run their hooks either way, without the Bureau secrets. Hooks only: a
 credential helper, a filter or an fsmonitor named in the git
 configuration still runs, and <code>gh</code>'s own git calls keep their
 hooks; see <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.1/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a></td>
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a></td>
 </tr>
 <tr>
 <td><code>repo.post_implement_command</code></td>
@@ -4802,6 +4802,21 @@ configuration overrides, <code>core.sshCommand</code>,
 denied, and every boundary ancestry, reachability and object check
 disables replacement objects, including publication confirmation. Custom
 stages must publish from the trusted shell.</p>
+<p>Every provider child also receives a <code>gh</code> wrapper that
+denies every invocation, including reads, merges, aliases, extensions,
+authentication and REST or GraphQL commands. This is command mediation,
+not recognition of selected merge spellings. The same child boundary
+runs after both <code>default</code> and <code>clean</code> environment
+filtering and provider login setup. It forces a fresh empty
+<code>GH_CONFIG_DIR</code>, <code>GH_PROMPT_DISABLED=1</code> and
+<code>GIT_TERMINAL_PROMPT=0</code>; GitHub token variables remain
+removed by the existing filter. The operator HOME and Claude/Codex login
+directories are not changed. The child configuration directory is
+removed after the provider and its owned children stop. A mediated
+invocation records a URL-free machine boundary event and holds with 25
+even if the agent ignores its command exit. There is no general
+agent-side <code>gh</code> exemption. Any GitHub context needed by an
+agent must come from trusted shell reads.</p>
 <p>Immediately before each provider launch,
 <code>bureau_agent_boundary_begin</code> pins repository identity, the
 canonical origin publication destination (including an existing single
@@ -4818,6 +4833,91 @@ provider and its owned children stop,
 pinned destination. Local <code>origin/*</code> refs cannot establish
 that the remote stayed unchanged. A ticket branch equal to a protected
 base is refused before launch.</p>
+<p>The same before/after boundary helpers snapshot a known PR number,
+state, head SHA, head branch, target branch and merge commit. The shell
+resolves the ticket branch once before PR discovery, using the same
+branch for the PR lookup and Git snapshot. Explicit branch variables
+retain precedence; otherwise the full symbolic HEAD must start with
+<code>refs/heads/</code>. The shell removes exactly that prefix before
+excluding the configured base and selected target, looking up the PR and
+pinning the Git ref. Same-named tags cannot change the resolved branch
+or bypass those exclusions. Detached HEAD and symbolic refs outside
+<code>refs/heads/</code> supply no fallback branch. The shell uses its
+known number or looks up the open PR for that resolved branch; an
+unavailable lookup or malformed PR response, including an empty or
+invalid head or base ref, stops and latches 18. Persisted boundary input
+is validated before use, including exact field types, allowed values and
+ref-map membership. Duplicate JSON keys, unknown fields, partial writes,
+invalid UTF-8, decoder exceptions and recoverable read failures cannot
+authorize publication or produce arbitrary process exits. Invalid pin
+structure or configuration returns and latches 24; unusable saved remote
+tips, PR data, stage snapshots and remote responses return and latch 18.
+A recognizable existing human hold remains 25 in both state and command
+outcome, including when another field is malformed. A missing status pin
+is unavailable and latches 24. Only initial preparation may create a new
+pin from absent state. The initial trusted read pins the GitHub
+repository identity, and later PR reads select that repository
+explicitly. The actual PR target joins the protected refs. After the
+provider and its owned children stop, the PR read precedes base-ref
+advancement classification. A changed PR snapshot, including an
+unexpectedly merged PR, stops further publication and routing with 25
+and the same durable hold and alert. Evidence and the operator log
+report the PR number, pinned head and observed merge commit. A completed
+merge is an observed effect, not successful Bureau completion and not
+prevented or reversed by this check.</p>
+<p>A pin requires <code>blocked</code> as an exact integer in
+<code>0</code>, <code>18</code>, <code>19</code>, <code>20</code>,
+<code>24</code> or <code>25</code>; booleans, strings, floats and other
+numbers are invalid. These represent ready, failed remote read, rejected
+leased publication, fresh preparation required, unavailable boundary and
+human hold. A latch-only object requires a nonzero code. Full pins
+require a 64-character lowercase hexadecimal repository digest matching
+the checkout, a nonempty destination without control characters or a
+leading option, an absolute operator-hooks path, a hook mode of
+<code>off</code>, <code>on</code> or <code>operator</code>, valid
+serialized Git configuration, a nullable ticket branch ref and a sorted
+unique nonempty protected branch-ref list excluding the ticket. Tip maps
+must have exactly those refs, with lowercase 40- or 64-character
+hexadecimal object IDs of one format; only the ticket tip may be null in
+a pin. Optional PR metadata requires a positive exact integer number and
+an owner/repository string together; a saved PR target must be a valid
+protected branch. Unknown fields are invalid.</p>
+<p>Stage snapshots require the matching repository digest, an exact
+before-tip map with nonnull protected tips, a commit ID, a nonempty
+control-free stage string and either null PR data or the pinned open PR
+identity, head branch and target. PR snapshots require exactly the
+number, allowed state (<code>OPEN</code>, <code>CLOSED</code>,
+<code>MERGED</code>), head commit, valid head/base branch names and a
+merge-commit object containing only a commit ID exactly when merged.
+Optional completion fields require a valid end PR, end commit, exact
+protected-base map and null or a unique list of commit IDs for stage
+evidence. Denial records accept only the documented event fields and
+event types, a bounded lowercase operation name, nullable branch ref and
+nonempty control-free stage/repository strings; a GitHub denial requires
+operation <code>gh</code> and no target ref. Aggregate records allow
+only <code>attempts</code> and optional
+<code>failure_cause: "human_hold"</code>. Any nonempty denial evidence
+establishes 25 before reading snapshots, even if its contents are
+unusable.</p>
+<p><code>invalidate --code 18</code>, <code>24</code> or <code>25</code>
+atomically replaces unreadable or malformed old state with the requested
+failure latch, without printing its bytes or fields. A recognizable
+exact integer human hold keeps 25. Valid existing pins retain their
+metadata; malformed pins become minimal latch objects. Recovery uses the
+same temporary-file replacement and file/directory synchronization as
+normal state writes. If the containing directory cannot be written or
+synchronized, durability cannot be established and publication remains
+refused.</p>
+<p>The merge stage retains authenticated GitHub CLI use in the trusted
+shell. Its final <code>_merge_pr()</code> call stays outside the
+provider child environment, with both independent gate evaluations,
+final target checks and <code>--match-head-commit</code> unchanged. A
+conflict-resolver provider started during merge base refresh receives
+the full agent boundary; being a child of the merge stage grants no
+merge authority. A PR observed as merged during an agent pass is held
+before routing and is separate from the merge stage recovery path for an
+earlier completed merge after a crash. Reconcile the hold before
+resuming; the detector does not authorize that recovery.</p>
 <p>Bureau's shell publishers use <code>bureau_publish_stage</code> with
 an exact commit SHA and explicit
 <code>refs/heads/&lt;ticket-branch&gt;</code>. The destination and
@@ -4987,15 +5087,24 @@ executable, a directly invoked helper executable, or a replaced PATH or
 comparison detects a persistent change to the observed refs only after
 its remote effect. A push followed by restoration between observations,
 direct SSH, another executable or clone, other refs and shared-user
-credential access remain possible. The <code>gh</code> command,
-protected paths and filesystem write scope are outside this boundary.
-Server-side base-branch protection that denies direct pushes by the
-automation identity is the stronger backstop.</p>
+credential access remain possible. An absolute <code>gh</code>
+executable can bypass PATH mediation; the empty configuration removes
+the normal stored CLI login but does not isolate credentials. An agent
+can override <code>GH_CONFIG_DIR</code>, read accessible credentials or
+call an API directly. PR and ref snapshots detect some persistent
+effects only after completion; transient effects between observations
+can escape detection. Protected paths and filesystem write scope remain
+outside this boundary. Server-side permissions that separate
+agent-accessible credentials from merge authority, together with
+base-branch protection denying direct pushes by the automation identity,
+are the stronger backstop.</p>
 <p>Upgrade by resyncing the complete <code>scripts</code> scope and
 restarting drivers. <code>--update</code> alone changes configuration
 and does not install this boundary. Move any custom stage push from the
-agent into the trusted shell. Existing remote URLs and Git configuration
-require no mutation.</p></main>
+agent into the trusted shell. Custom stages that use <code>gh</code>
+inside the agent need shell-supplied context or an explicitly designed
+read broker. No GitHub logout, operator credential migration, remote URL
+change or Git configuration mutation is needed.</p></main>
 </div>
 </body>
 </html>

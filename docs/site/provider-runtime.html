@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="2f179c8d6217be0603e52bf5a24ffed192ad61314e105a3c2c07621291d471cc">
+<meta name="bureau-source-sha256" content="fcd6171208ce292058b58b174ba1d77c11623975b47aeb28c6ed622d07b25f58">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -171,7 +171,7 @@ their values, <code>BASH_ENV</code> and <code>ENV</code>; with
 <code>repo.untrusted_env: "clean"</code> with only the base variables
 plus the provider's own login and network variables (see the <a
 href="configuration.html">configuration reference</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.1/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>).
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>).
 Both modes switch off stored Git credential helpers and terminal
 prompting, and drop inherited <code>GIT_CONFIG_PARAMETERS</code>
 entirely so an included file cannot restore helpers after the reset,
@@ -496,7 +496,7 @@ previous outside log in its next brief; QA receives its initial shell
 output and records the final outside log. Ordinary red routing and
 independent blockers remain. Absent/false retains the recovery flow
 below. See <a href="configuration.html">configuration</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.1/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a>.</p>
+href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a>.</p>
 <p>Codex may abort or fail a configured gate inside its sandbox even
 when it passes outside. For these holds, report <code>NEEDS_HUMAN</code>
 with an exhaustive <code>notes.needs_human</code> array: each gate entry
@@ -609,12 +609,15 @@ cleanup, and makes a restarted dispatcher refuse with exit 25 and
 <code>human_hold</code>. Worker EXIT cleanup checks the same hold before
 detaching the branch or removing registration, while preserving its
 original exit. This remains durable when later writes fail. A failed
-initial hold write prevents launch. Stop and inspect the writers,
-reconcile saved work and explicitly remove their hold files before
-releasing the run or restarting dispatch; existing
-<code>dispatch-termination.json</code> holds also require explicit
-removal. Stored IDs are never signalled during release or
-reconciliation. Conflict helpers and validation leave an uncertain
+initial hold write prevents launch. The explicit operator command
+<code>bureau-runtime.py recovery-report --repo &lt;repository&gt; --ticket &lt;ticket-id&gt;</code>
+prints ordered inspection and recovery commands without writing records
+or taking locks. Existing stop diagnostics point to it; no automatic
+startup inventory is added. See <a
+href="troubleshooting.html#sigkill-left-a-process-hold-at-restart">recovery
+report</a>. Existing <code>dispatch-termination.json</code> holds still
+require explicit removal. Stored IDs are never signalled during release
+or reconciliation. Conflict helpers and validation leave an uncertain
 merge/index/worktree in place for the operator. Implementation checks
 the shared hold before another provider pass, hook bookkeeping or
 publication, including its EXIT push. A held timeout or cancellation

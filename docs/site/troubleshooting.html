@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="8c3098678b5e6a5bc22524656826f6229296298839119429d7dd5b2713588afe">
+<meta name="bureau-source-sha256" content="5ff1c998909cec833daacab0f9cb5184092b3f7639f10b7598b3e43db56744dc">
 <title>troubleshooting · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -912,6 +912,62 @@ new stage starts while you close them.</p></li>
 <p>A run started under <code>nohup</code> ignores the hang-up on purpose
 and outlives its terminal, as before v3.2; stop it with
 <code>kill -TERM &lt;pid&gt;</code> as above.</p>
+<h3 id="sigkill-left-a-process-hold-at-restart">SIGKILL left a process
+hold at restart</h3>
+<p>SIGKILL cannot run cleanup traps. Save partial work first, including
+untracked and ignored files, then run
+<code>python3 scripts/bureau-runtime.py recovery-report --repo &lt;repository&gt; --ticket &lt;ticket-id&gt;</code>.
+The command inventories the selected ticket's stale process holds, run
+leases, unpublished local merge commits and unregistered worktree
+directories. Existing unregistered-worktree, local-commit and stale
+ownership or release refusals point to this command. No new admission
+gate or exit code is added.</p>
+<p>The report writes nothing and takes no lock. Every inventory Git call
+disables global and system configuration, hooks, fsmonitor, optional
+locks and lazy fetching (<code>GIT_NO_LAZY_FETCH=1</code>).
+Repository-local configuration still applies: <code>git status</code>
+may run filter drivers configured by the operator. In a split-index
+checkout (<code>core.splitIndex</code> true or unreadable, or a
+<code>sharedindex.*</code> file in the checkout's Git directory) the
+report skips <code>git status</code>, because any Git command that reads
+a split index refreshes the shared index's modification time. The
+folder's guidance then says that status was skipped; check it for
+uncommitted, untracked and ignored files by hand. Its cleanliness stays
+unproven, so a review checkpoint in such a checkout is listed for
+inspection. A printed report exits 0 even when leftovers exist; usage
+and repository errors return nonzero. Independent evidence collection
+continues after malformed or unreadable records, invalid paths,
+out-of-range process identities and unexpected errors within a record or
+workspace, with the affected path and inspection guidance. Record and
+worker-marker reads accept only regular files of at most 1 MiB;
+symlinks, FIFOs, devices, oversized files and deeply nested JSON receive
+inspection guidance. Unsafe or unresolvable paths, including NULs and
+symlink loops, receive inspection guidance. Out-of-range process or
+group IDs remain uncertain. Display text escapes terminal controls, and
+commands containing control characters use Bash ANSI-C quoting on a
+single line. Records whose ticket identity cannot be read are listed as
+uncertain; valid records for other tickets are excluded. Live or
+uncertain owners are never classified as stale, current workspace
+ownership takes precedence over historical notes, and a validated clean
+review checkpoint with no hold or lease remains an ordinary
+checkpoint.</p>
+<p>Inspect and stop all writers manually, then follow the report in
+order: hold, lease, merge commit, worktree. The report is read-only,
+takes no lock and cannot prove that detached descendants stopped;
+recheck every suggested command before use. Corrupt or unreadable
+records receive inspection guidance, without removal commands. The
+existing <code>release</code> command retains its owner and
+process-group checks. Save and publish the listed merge SHAs before
+reconciling directories. Every leftover folder receives an escaped,
+quoted path, the available checkout or ownership information, and advice
+to save partial work, including untracked and ignored files, then move
+or remove the folder by hand after inspection. This applies to linked
+worktrees, primary and foreign checkouts, enclosed directories and
+directories outside a checkout. The report prints no command that moves,
+removes or resets a folder, and performs no index queries to prove a
+folder safe to move. Choose a different unused branch if a suggested
+recovery branch exists. The report never signals a process or clears
+ownership automatically.</p>
 <h3
 id="shepherdsh-bailed-mid-run--how-to-resume"><code>shepherd.sh</code>
 bailed mid-run — how to resume</h3>
@@ -1649,7 +1705,7 @@ that git lists, or <code>.git/info/attributes</code>) and the key is
 neither <code>true</code> nor <code>"operator"</code> with an executable
 <code>pre-push</code> hook in the main checkout's hooks directory (<a
 href="configuration.html">configuration</a>, <a
-href="https://github.com/KaiaK808/bureau/blob/v3.12.1/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>).
+href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>).
 The string <code>"operator"</code> runs only the main checkout's own
 hooks directory; commands outside a repository keep the hooks off, and
 <code>clone</code> is refused with exit 128 before git runs unless the

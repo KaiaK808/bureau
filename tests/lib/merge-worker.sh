@@ -18,6 +18,17 @@ EOF
   cat > "$SB/bin/gh" <<'EOF'
 #!/bin/bash
 if [ "${1:-}" = pr ] && [ "${2:-}" = list ]; then echo 7; exit 0; fi
+if [ "$*" = 'repo view --json nameWithOwner --jq .nameWithOwner' ]; then echo test/repo; exit 0; fi
+if [ "$#" = 7 ] && [ "$1" = pr ] && [ "$2" = view ] && [[ "$3" =~ ^[1-9][0-9]*$ ]] \
+  && [ "$4" = --repo ] && [ "$5" = test/repo ] && [ "$6" = --json ] \
+  && [ "$7" = number,state,headRefOid,headRefName,baseRefName,mergeCommit ]; then
+  fixture=$(cd "$(dirname "$0")/.." && pwd)
+  branch=$(cat "$fixture/pr-branch") || exit 1
+  head=$(git ls-remote origin "refs/heads/$branch" | cut -f1) || exit 1
+  jq -nc --argjson number "$3" --arg branch "$branch" --arg head "$head" \
+    '{number:$number,state:"OPEN",headRefOid:$head,headRefName:$branch,baseRefName:"main",mergeCommit:null}'
+  exit $?
+fi
 exit 0
 EOF
   cat > "$SB/bin/git" <<EOF
@@ -68,6 +79,7 @@ merge_fixture() {
   git -C "$REPO" commit -qm foundation
   git -C "$REPO" push -q origin main
   BRANCH=007-merge-retry
+  printf '%s\n' "$BRANCH" > "$SB/pr-branch"
   git -C "$REPO" checkout -qb "$BRANCH"
   mkdir -p "$REPO/specs/$BRANCH"
   printf '# Tasks\n- [ ] T001 Implement\n' > "$REPO/specs/$BRANCH/tasks.md"

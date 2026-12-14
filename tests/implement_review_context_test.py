@@ -38,10 +38,9 @@ if os.environ.get('FIXTURE_REVIEW') == '1':
     repo = pathlib.Path.cwd()
     value = json.loads((repo / ('review-' + phase + '.json')).read_text())
     if phase == 'correctness' and os.environ.get('FIXTURE_REVIEW_FAIL') == '1':
-        path = repo / '.pr2-gh/pr.json'
-        pr = json.loads(path.read_text())
-        pr['headRefName'] = 'changed-during-review'
-        path.write_text(json.dumps(pr))
+        # Fail feedback publication after the verdict. Changing the PR during
+        # a specialist now triggers the earlier agent boundary instead.
+        (repo / '.pr2-gh/fail_review_publication').touch()
     print(json.dumps({'type':'result', 'result':json.dumps(value), 'structured_output':value,
                       'usage': {'input_tokens':1, 'output_tokens':1}}))
     sys.exit(0)

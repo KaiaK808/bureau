@@ -163,6 +163,8 @@ grep -qF "LINEAR_API_KEY=$PR1_LINEAR" "$MARKS/fsmonitor.env" 2>/dev/null || fail
 pr1_pass "A+B control: the v3.0.2 forms run the branch's module, hook and filter with the key"
 
 # ── C  the provider starts without the seven ──────────────────────────────────
+python3 -B "$REPO_ROOT/tests/boundary_gh.py" --install "$TMP/provider-bin"
+export PATH="$TMP/provider-bin:$PATH"
 PROV="$TMP/prov-scripts"; rm -rf "$PROV"; cp -R "$SCRIPTS" "$PROV"
 cat > "$PROV/bureau-provider.py" <<EOF
 import os, sys
