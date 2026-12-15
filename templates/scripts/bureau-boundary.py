@@ -231,6 +231,11 @@ def git_wrapper(real, events, identity, args):
                             target_ref=target, **identity))
         print('Bureau denied agent Git publication or unsupported command; human reconciliation required (25).', file=sys.stderr)
         return 25
+    if operation == 'fsmonitor--daemon':
+        # Claude Code starts its own watcher. Never launch a daemon that
+        # outlives the stage or write denial evidence, which latches a hold.
+        print('Bureau refuses the Git file-system watcher daemon.', file=sys.stderr)
+        return 1
     if operation not in COMMANDS | INTERNAL_COMMANDS: return deny()
     globals_ = args[:len(args) - len(rest) - 1] if args else []
     # Inspect effective configuration, including -c/--config-env, without
