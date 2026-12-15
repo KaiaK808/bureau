@@ -8,6 +8,16 @@ Refreshing installed assets requires **updating the source skill and resyncing e
 
 Pending changes are recorded in [changes/unreleased/](changes/unreleased/).
 
+## [3.12.3] - 2026-12-15
+
+### Fixed
+
+- Refuse `git fsmonitor--daemon` with exit 1 and a short stderr diagnostic for every subcommand, without running a daemon or recording a publication attempt. Claude Code's own watcher startup no longer triggers a human hold; other unsupported Git commands retain denial evidence and exit 25. **Upgrade:** compare installed drift, run `/bureau-init --resync-scripts`, and restart drivers with fresh stage sessions; no configuration change is required. Validation: individually ran `python3 -B tests/agent_boundary_test.py BoundaryTests.test_claude_code_fsmonitor_daemon_refused_without_hold -v`, `python3 -B tests/agent_boundary_test.py BoundaryTests.test_claude_code_background_git_environment_passes -v` and `python3 -B tests/agent_boundary_test.py BoundaryTests.test_transport_command_overrides_and_external_helpers_fail_closed -v`; ran an unchanged-source negative control, `bash tests/test_no_internal_refs.sh`, `git diff --check`, `python3 -B scripts/changelog.py check` and `python3 -B scripts/render_docs.py --ref main`. The full suite, unsupported-fsmonitor platforms and live provider sessions remain unverified.
+
+### Documentation
+
+- Record the published v3.12.2 tag and maintenance-line merge, the GitHub Release and its source-tag footer, the independent fix and release reviews including the declined release-title finding, both full gate suites passing without reruns, release CI including the release-branch push on the merge commit, the tested-tree comparisons and generic published-text pre-flight with the private-terms list not recreated; refresh install and upgrade markers and regenerate the static manual with `--ref main` after the tag. Documentation only; update the source checkout for this record, with no adopting-repository resync or compatibility change. Validated with `python3 -B scripts/changelog.py check`, `python3 -B scripts/render_docs.py --ref main` and `git diff --check`; shell test drivers were not run under the documentation-only execution limit. Release and CI facts are maintainer-supplied; tag CI passed on the first attempt, no manual live injection sample was run and adopter qualification remains pending, with no v3.12.2 resync yet and the maintained adopter holding the resync steps for one resync after its current change merges.
+
 ## [3.12.2] - 2026-12-14
 
 ### Fixed
