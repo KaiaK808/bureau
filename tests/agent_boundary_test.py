@@ -237,6 +237,38 @@ class BoundaryTests(unittest.TestCase):
                 self.assertTrue(marker.exists())
         self.fixture(check)
 
+    def test_alternate_refs_command_neutralized(self):
+        def check(f):
+            (f.repo / '.git/objects/info/alternates').write_text(str(f.origin / 'objects') + '\n')
+            marker = f.root / 'alternate-refs-ran'
+            helper = f.root / 'alternate-refs-helper'
+            helper.write_text('#!/bin/sh\n[ "$1" = ' + shlex.quote(str(f.origin.resolve())) + ' ] || exit 1\n'
+                              + 'printf ran > ' + shlex.quote(str(marker)) + '\n'
+                              + 'printf "%s\\n" ' + f.base + '\n')
+            helper.chmod(0o700)
+            command = shlex.quote(str(helper))
+            calls = [('option', ['-c', 'core.alternateRefsCommand=' + command]),
+                     ('environment', ['--config-env', 'core.alternateRefsCommand=ALTERNATE_REFS_COMMAND']),
+                     ('repository', [])]
+            with patch.dict(f.env, {'ALTERNATE_REFS_COMMAND':command}):
+                for label, prefix in calls:
+                    with self.subTest(source=label):
+                        if label == 'repository':
+                            f.git('config', 'core.alternateRefsCommand', command)
+                        args = [*prefix, 'rev-list', '--alternate-refs', '--no-walk', 'HEAD']
+                        # Raw Git proves the alternate is visited through each config source.
+                        raw = subprocess.run([f.real, *args], cwd=f.repo, env=f.env,
+                                             capture_output=True, text=True, timeout=10)
+                        self.assertEqual(raw.returncode, 0, raw.stderr)
+                        self.assertTrue(marker.exists(), label)
+                        marker.unlink()
+                        p, events = f.wrapped(args, label='alternate-' + label)
+                        self.assertEqual(p.returncode, 0, p.stderr)
+                        self.assertEqual(p.stdout.strip(), f.base)
+                        self.assertFalse(marker.exists(), label)
+                        self.assertEqual(events.read_text(), '', label)
+        self.fixture(check)
+
     def test_claude_code_background_git_environment_passes(self):
         # Claude Code's own git calls carry GIT_SSH_COMMAND=false, an empty
         # GIT_PROXY_COMMAND, no allowed protocol and aliases. They publish
