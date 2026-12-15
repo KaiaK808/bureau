@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="809013a08aeeb7a440e23cf6e471a6578b2b47fc48283d11c733016be18f3baf">
+<meta name="bureau-source-sha256" content="3d514ba1e49a9aae5dcb3a8c1b7be28adf9e7ec7d646fc424a2aea389ae80a2c">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -117,10 +117,11 @@ that held a Claude stage under v3.12.2 resolves that hold as usual
 before retrying the stage.</p>
 <p><strong>Optional plugin-sync workaround.</strong> Set
 <code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> in the
-environment that starts the Claude stage to stop the background plugin
-sync described under <a href="#known-limitations">Known limitations</a>.
-This is a separate optional upgrade step; v3.12.3 does not set it by
-default.</p>
+environment that starts the Claude stage, and on an already running tmux
+server with <code>tmux set-environment -g</code>, to stop the background
+plugin sync described under <a href="#known-limitations">Known
+limitations</a>. This is a separate optional upgrade step; v3.12.3 does
+not set it by default.</p>
 <p><strong>From v3.12.1 or earlier.</strong> Follow the <a
 href="migration.html#upgrade-from-v3121">v3.12.2 upgrade</a> and its
 cumulative prerequisites first, then this patch procedure. The v3.12.2

@@ -34,7 +34,7 @@ Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required; merge-only worke
 
 **From v3.12.2, once v3.12.3 is published.** Follow the single ordered [Upgrade from v3.12.2](migration.md#upgrade-from-v3122): pause/drain and preserve work, select the source and compare installed script drift first, preview/apply the complete scripts scope with `/bureau-init --resync-scripts` (`$bureau-init --resync-scripts` in Codex), diagnose, then restart drivers with fresh stage sessions before dispatch. No configuration change or interfaces, CI or workflows resync is needed; `--update` alone changes configuration only. A repository that held a Claude stage under v3.12.2 resolves that hold as usual before retrying the stage.
 
-**Optional plugin-sync workaround.** Set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the environment that starts the Claude stage to stop the background plugin sync described under [Known limitations](#known-limitations). This is a separate optional upgrade step; v3.12.3 does not set it by default.
+**Optional plugin-sync workaround.** Set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the environment that starts the Claude stage, and on an already running tmux server with `tmux set-environment -g`, to stop the background plugin sync described under [Known limitations](#known-limitations). This is a separate optional upgrade step; v3.12.3 does not set it by default.
 
 **From v3.12.1 or earlier.** Follow the [v3.12.2 upgrade](migration.md#upgrade-from-v3121) and its cumulative prerequisites first, then this patch procedure. The v3.12.2 publication record itself needs only the [source checkout update](migration.md#select-the-source-release).
 

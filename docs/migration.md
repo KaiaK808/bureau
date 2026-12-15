@@ -130,7 +130,13 @@ An intentionally `main`-tracking installation can instead use `git pull --ff-onl
    export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
    ```
 
-   For background drivers, export it in the trusted launch shell before restarting them in step 6 so their Claude stage children inherit it. For app-only operation, set it in the environment used to start the fresh Claude stage. This step is optional and changes no Bureau configuration or default. Bureau's own Claude provider is planned to set it in the next minor release; no date is promised.
+   For background drivers, export it in the trusted launch shell before restarting them in step 6 so their Claude stage children inherit it. The standard launcher starts its windows in tmux, and a tmux server that is already running keeps its own environment, so also set the value on that server before the restart:
+
+   ```sh
+   tmux set-environment -g CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC 1
+   ```
+
+   For app-only operation, set it in the environment used to start the fresh Claude stage. This step is optional and changes no Bureau configuration or default. Bureau's own Claude provider is planned to set it in the next minor release; no date is promised.
 
 6. **Resolve existing holds, restart drivers with fresh stage sessions, then resume dispatch.** A repository that held a Claude stage under v3.12.2 resolves that hold as usual before retrying the stage. Preserve the hold/evidence and local work, follow its owning recovery procedure, and confirm every old driver/provider has stopped. Resync does not clear a hold. Restart the installation's existing launcher/scheduler with the complete script set. For the standard background launcher:
 
