@@ -5,6 +5,7 @@ Python uses lexical AST bindings and local helper calls; shell uses local assign
 import ast
 from dataclasses import dataclass
 import io
+import itertools
 from pathlib import Path
 import re
 import shlex
@@ -31,13 +32,32 @@ class Finding:
 
 
 def python_comments(source):
-    return {token.start[0]: token.string for token in tokenize.generate_tokens(io.StringIO(source).readline)
+    lines = source.splitlines()
+    return {token.start[0]: (token.string, not lines[token.start[0] - 1][:token.start[1]].strip())
+            for token in tokenize.generate_tokens(io.StringIO(source).readline)
             if token.type == tokenize.COMMENT}
 
 
-def waived(comments, line):
-    return any(re.search(r'\bhollow-ok:\s*\S', comments.get(number, ''))
-               for number in (line - 1, line))
+class Waivers:
+    """An annotation owns one check; rescanning that check keeps its decision."""
+    def __init__(self, comments):
+        self.comments = comments
+        self.used = set()
+        self.decisions = {}
+
+    def waived(self, line, column, shape):
+        check = (line, column, shape)
+        if check not in self.decisions:
+            self.decisions[check] = False
+            for number in (line, line - 1):
+                comment, standalone = self.comments.get(number, ('', False))
+                if number in self.used or (number != line and not standalone):
+                    continue
+                if re.search(r'\bhollow-ok:\s*\S', comment):
+                    self.used.add(number)
+                    self.decisions[check] = True
+                    break
+        return self.decisions[check]
 
 
 def key(node):
@@ -56,7 +76,12 @@ def fails(statements):
         if isinstance(statement, ast.Assert) and isinstance(statement.test, ast.Constant) and not statement.test.value:
             return True
         if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
-            if call_name(statement.value).split('.')[-1] in ('fail', 'fatal', 'error'):
+            name = call_name(statement.value)
+            if name in ('self.fail', 'pytest.fail', 'sys.exit', 'os._exit', 'unittest.TestCase.fail'):
+                return True
+            method = name.split('.')[-1]
+            if (name.startswith(('self.', 'unittest.TestCase.')) and method.startswith('assert')
+                    and method in unittest.TestCase.__dict__):
                 return True
     return False
 
@@ -66,13 +91,14 @@ class PythonScanner(ast.NodeVisitor):
         self.source = source
         self.lines = source.splitlines()
         self.filename = filename
-        self.comments = python_comments(source)
+        self.waivers = Waivers(python_comments(source))
         self.bindings = dict.fromkeys(ROOT_NAMES, REPOSITORY)
         self.arguments = arguments or {}
         self.findings = []
         self.swallowing = False
         self.functions = {}
         self.calls = []
+        self.filtered = {}
 
     def origin(self, node):
         if node is None:
@@ -93,6 +119,8 @@ class PythonScanner(ast.NodeVisitor):
         if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
             origins = {self.origin(element) for element in node.elts}
             return REPOSITORY if REPOSITORY in origins else UNKNOWN
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+            return self.origin(node.generators[0].iter)
         if isinstance(node, ast.Attribute):
             return self.origin(node.value)
         if isinstance(node, ast.Subscript):
@@ -117,8 +145,15 @@ class PythonScanner(ast.NodeVisitor):
         return UNKNOWN
 
     def report(self, node, shape):
-        if not waived(self.comments, node.lineno):
+        if not self.waivers.waived(node.lineno, node.col_offset, shape):
             self.findings.append(Finding(self.filename, node.lineno, shape, self.lines[node.lineno - 1].strip()))
+
+    def polarities(self, node, negative=False):
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return self.polarities(node.operand, not negative)
+        if isinstance(node, ast.BoolOp):
+            return {polarity for value in node.values for polarity in self.polarities(value, negative)}
+        return {negative} if self.checks(node) else set()
 
     def checks(self, node):
         result = []
@@ -173,36 +208,46 @@ class PythonScanner(ast.NodeVisitor):
     def bind(self, target, origin):
         if isinstance(target, (ast.Name, ast.Attribute)):
             self.bindings[key(target)] = origin
+            self.filtered.pop(key(target), None)
         elif isinstance(target, (ast.Tuple, ast.List)):
             for element in target.elts:
                 self.bind(element, origin)
 
     def visit_Assign(self, node):
         self.visit(node.value)
+        conditions = self.filtered.get(key(node.value), ())
         for target in node.targets:
             origin = self.origin(node.value)
             # Shell entrypoints often receive ROOT as an argv value.
             if origin == UNKNOWN and key(target) in ROOT_NAMES and 'sys.argv' in key(node.value):
                 origin = REPOSITORY
             self.bind(target, origin)
+            if conditions:
+                self.filtered[key(target)] = conditions
 
     def visit_AnnAssign(self, node):
         if node.value:
             self.visit(node.value)
+            conditions = self.filtered.get(key(node.value), ())
             self.bind(node.target, self.origin(node.value))
+            if conditions:
+                self.filtered[key(node.target)] = conditions
 
     def visit_FunctionDef(self, node):
         self.scan_function(node, {})
 
     def scan_function(self, node, arguments):
         saved = self.bindings.copy()
+        filtered = self.filtered.copy()
         swallowing = self.swallowing
         self.swallowing = False
         for argument in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
             self.bindings[argument.arg] = arguments.get(argument.arg, UNKNOWN)
+            self.filtered.pop(argument.arg, None)
         for statement in node.body:
             self.visit(statement)
         self.bindings = saved
+        self.filtered = filtered
         self.swallowing = swallowing
 
     visit_AsyncFunctionDef = visit_FunctionDef
@@ -217,6 +262,9 @@ class PythonScanner(ast.NodeVisitor):
 
     def visit_For(self, node):
         self.visit(node.iter)
+        if self.reads_or_asserts(node.body):
+            for condition in self.filtered.get(key(node.iter), ()):
+                self.report(condition, 'conditional-skip')
         # Directory enumeration already selects existing entries. is_file then
         # separates files from directories and does not hide a missing target.
         self.bind(node.target, self.origin(node.iter))
@@ -225,14 +273,23 @@ class PythonScanner(ast.NodeVisitor):
 
     def visit_comprehension_expression(self, node):
         saved = self.bindings.copy()
+        filtered = self.filtered.copy()
+        conditions = []
         for generator in node.generators:
             self.visit(generator.iter)
             self.bind(generator.target, self.origin(generator.iter))
             for condition in generator.ifs:
                 self.visit(condition)
+                if self.checks(condition):
+                    conditions.append(condition)
         for value in (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,):
+            if self.reads_or_asserts([value]):
+                for condition in conditions:
+                    self.report(condition, 'conditional-skip')
             self.visit(value)
         self.bindings = saved
+        self.filtered = filtered
+        self.filtered[key(node)] = conditions
 
     visit_ListComp = visit_comprehension_expression
     visit_SetComp = visit_comprehension_expression
@@ -242,13 +299,22 @@ class PythonScanner(ast.NodeVisitor):
     def visit_IfExp(self, node):
         if self.checks(node.test):
             paths = self.origin(node.body) == REPOSITORY and self.origin(node.orelse) == REPOSITORY
-            self.report(node, 'fallback' if paths else 'conditional-skip')
+            if paths or self.reads_or_asserts([node.body, node.orelse]):
+                self.report(node, 'fallback' if paths else 'conditional-skip')
+        self.generic_visit(node)
+
+    def visit_BoolOp(self, node):
+        for index, value in enumerate(node.values[:-1]):
+            polarities = self.polarities(value)
+            skips_missing = (False in polarities and isinstance(node.op, ast.And)
+                             or True in polarities and isinstance(node.op, ast.Or))
+            if skips_missing and self.reads_or_asserts(node.values[index + 1:]):
+                self.report(value, 'conditional-skip')
         self.generic_visit(node)
 
     def visit_If(self, node):
         self.visit(node.test)
-        if self.checks(node.test):
-            negative = isinstance(node.test, ast.UnaryOp) and isinstance(node.test.op, ast.Not)
+        for negative in self.polarities(node.test):
             present, missing = (node.orelse, node.body) if negative else (node.body, node.orelse)
             skips = any(isinstance(child, (ast.Pass, ast.Continue, ast.Return, ast.Break))
                         or (isinstance(child, ast.Call) and call_name(child).endswith('skipTest'))
@@ -260,12 +326,15 @@ class PythonScanner(ast.NodeVisitor):
             elif not fails(missing) and (self.reads_or_asserts(present) or skips):
                 self.report(node, 'conditional-skip')
         saved = self.bindings.copy()
+        filtered = self.filtered.copy()
         for statement in node.body:
             self.visit(statement)
         self.bindings = saved.copy()
+        self.filtered = filtered.copy()
         for statement in node.orelse:
             self.visit(statement)
         self.bindings = saved
+        self.filtered = filtered
 
     def visit_Try(self, node):
         catches_missing = any(
@@ -286,12 +355,6 @@ class PythonScanner(ast.NodeVisitor):
         if self.swallowing and self.read_target(node) is not None:
             self.report(node, 'swallowed-read')
         self.generic_visit(node)
-        # A newly built directory is a fixture even when it lives below ROOT.
-        if isinstance(node.func, ast.Attribute) and node.func.attr == 'mkdir':
-            if not any(kw.arg == 'exist_ok' and isinstance(kw.value, ast.Constant) and kw.value.value for kw in node.keywords):
-                self.bind(node.func.value, TEMPORARY)
-        elif call_name(node) in ('os.mkdir', 'os.makedirs') and node.args:
-            self.bind(node.args[0], TEMPORARY)
         function = self.functions.get(call_name(node))
         if function:
             arguments = {parameter.arg: self.origin(value)
@@ -344,7 +407,7 @@ def shell_comment(line):
 
 
 def shell_origin(text, bindings, cwd=UNKNOWN):
-    if 'mktemp' in text or re.search(r'\$\{?TMPDIR\b', text):
+    if re.search(r'\$\(\s*mktemp\b|`\s*mktemp\b|\$\{?TMPDIR\b', text):
         return TEMPORARY
     if ('dirname' in text and ('$0' in text or 'BASH_SOURCE' in text)) or 'rev-parse --show-toplevel' in text:
         return REPOSITORY
@@ -355,6 +418,78 @@ def shell_origin(text, bindings, cwd=UNKNOWN):
     if not variables and re.match(r'[\w./-]+$', text.strip('"\'')):
         return cwd
     return UNKNOWN
+
+
+def shell_branches(text):
+    """Collect commands and their control depth in the arms of a shell if body.
+
+    Nested control structures cannot establish an unconditional failure. This bounded token pass handles the guard forms used by the tests, without evaluating shell code or treating quoted command arguments as keywords.
+    """
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=';&|\n')
+    lexer.whitespace = ' \t\r'
+    lexer.whitespace_split = True
+    commands = [[], []]
+    branch = depth = 0
+    connector = ''
+    pending = []
+    tokens = (part for token in lexer
+              for part in (re.findall(r'&&|\|\||[;&|\n]', token) if re.fullmatch(r'[;&|\n]+', token) else [token]))
+    for token in itertools.chain(tokens, [';']):
+        if token not in (';', '\n', '&&', '||', '&', '|'):
+            pending.append(token)
+            continue
+        words, pending = pending, []
+        while words and words[0] in ('then', 'do', 'else', 'elif', 'fi', 'done', 'esac'):
+            keyword, words = words[0], words[1:]
+            if keyword in ('fi', 'done', 'esac'):
+                if depth == 0:
+                    return commands
+                depth -= 1
+                words = []
+            elif keyword in ('else', 'elif') and depth == 0:
+                branch = 1
+        if words and words[0] in ('if', 'for', 'while', 'until', 'case'):
+            depth += 1
+        elif words:
+            commands[branch].append((words, connector, depth))
+        connector = token
+    return commands
+
+
+def shell_fails(commands):
+    for words, connector, depth in commands:
+        if depth or connector in ('&&', '||', '|', '&'):
+            continue
+        if words[0] in ('fail', 'fatal'):
+            return True
+        if words[0] in ('exit', 'return') and len(words) > 1 and re.fullmatch(r'[1-9][0-9]*', words[1]):
+            return True
+    return False
+
+
+def shell_assertion(line):
+    return bool(re.search(r'\b(?:assert\w*|check\w*|grep|diff|cmp)\b|\[\[?\s', line))
+
+
+def shell_swallowed_read(lines, index, bindings, cwd):
+    """Find optional read substitutions whose result reaches a visible assertion."""
+    assignment = re.match(r'\s*(?:export |local )?(\w+)=(.*)', lines[index])
+    if not assignment:
+        return None
+    for substitution in re.finditer(r'\$\(([^()]*)\)', assignment[2]):
+        read = re.search(r'\b(?:cat|head|tail|sed|awk)\s+(.+?)\s*\|\|\s*(?:true\b|:(?=\s|$)|echo\b)', substitution[1])
+        if not read:
+            continue
+        targets = shell_tokens(read[1])
+        if not any(shell_origin(target, bindings, cwd) == REPOSITORY for target in targets):
+            continue
+        variable = assignment[1]
+        for later in lines[index + 1:]:
+            if re.match(r'\s*(?:export |local )?' + re.escape(variable) + r'=', later):
+                break
+            if re.search(r'\$\{?' + re.escape(variable) + r'\b', later) and shell_assertion(later):
+                return assignment.start(2)
+    return None
 
 
 def scan_shell(source, filename='fixture.sh'):
@@ -403,11 +538,14 @@ def scan_shell(source, filename='fixture.sh'):
     bindings = dict.fromkeys(ROOT_NAMES, REPOSITORY)
     guard = re.compile(r'''(?:\[\[?|\btest)\s+(!\s+)?-[ef]\s+("[^"]*"|'[^']*'|[^\s;\]]+)''')
     evidence = re.compile(r'\b(?:grep|cat|head|tail|sed|awk|wc|diff|cmp|source|assert\w*|check\w*)\b|\[\s|\b\w+=')
-    failure = re.compile(r'(?:^|[;&|{\n])\s*(?:fail|fatal|exit [1-9][0-9]*|return [1-9][0-9]*)\b')
     for index, line in enumerate(masked):
-        comments[index + 1] = shell_comment(line)
+        comment = shell_comment(line)
+        comments[index + 1] = (comment, line.lstrip().startswith('#'))
+        if comment:
+            masked[index] = line[:-len(comment)]
+    waivers = Waivers(comments)
     for index, raw in enumerate(masked):
-        line = raw[:len(raw) - len(comments[index + 1])] if comments[index + 1] else raw
+        line = raw
         assignment = re.match(r'\s*(?:export |local )?([A-Za-z_][A-Za-z_0-9]*)=(.*)', line)
         if assignment:
             bindings[assignment[1]] = shell_origin(assignment[2], bindings, cwd)
@@ -415,46 +553,44 @@ def scan_shell(source, filename='fixture.sh'):
         if loop and not re.search(r'[*?]', loop[2]):
             origins = {shell_origin(token, bindings, cwd) for token in shell_tokens(loop[2].rstrip(';'))}
             bindings[loop[1]] = origins.pop() if len(origins) == 1 else UNKNOWN
-        mkdir = re.match(r'\s*mkdir(?:\s+-[A-Za-z]+)*\s+(.+?)(?:;|$)', line)
-        if mkdir:
-            for variable in re.findall(r'^["\']?\$\{?(\w+)\}?["\']?$', mkdir[1]):
-                bindings[variable] = TEMPORARY
         cd = re.match(r'\s*cd\s+([^;]+)', line)
         if cd:
             cwd = shell_origin(cd[1], bindings, cwd)
-        for match in guard.finditer(line):
+        swallowed = shell_swallowed_read(masked, index, bindings, cwd)
+        if swallowed is not None and not waivers.waived(index + 1, swallowed, 'swallowed-read'):
+            findings.append(Finding(filename, index + 1, 'swallowed-read', lines[index].strip()))
+        matches = list(guard.finditer(line))
+        for number, match in enumerate(matches):
             if shell_origin(match[2], bindings, cwd) != REPOSITORY:
                 continue
-            tail = line[match.end():]
+            end = matches[number + 1].start() if number + 1 < len(matches) else len(line)
+            tail = line[match.end():end]
             shape = None
-            if re.search(r'\bthen\b', tail):
-                block = tail.split('then', 1)[1]
-                depth = 1 - len(re.findall(r'(?:^|;)\s*fi\b', block))
-                cursor = index + 1
-                while depth > 0 and cursor < len(masked):
-                    part = masked[cursor]
-                    depth += len(re.findall(r'(?:^|;)\s*if\b', part))
-                    depth -= len(re.findall(r'(?:^|;)\s*fi\b', part))
-                    block += '\n' + part
-                    cursor += 1
-                branches = re.split(r'\belse\b', block, maxsplit=1)
-                present = branches[0]
-                missing = branches[1] if len(branches) > 1 else ''
+            then_tail = tail
+            if not re.search(r'\bthen\b', tail) and index + 1 < len(masked) and re.match(r'\s*then\b', masked[index + 1]):
+                then_tail += '\n' + masked[index + 1]
+            if re.search(r'\bthen\b', then_tail):
+                block = then_tail.split('then', 1)[1]
+                start = index + (2 if '\n' in then_tail else 1)
+                present, missing = shell_branches(block + '\n' + '\n'.join(masked[start:]))
                 if match[1]:
                     present, missing = missing, present
-                if not failure.search(missing) and evidence.search(present):
-                    shape = 'fallback' if len(branches) > 1 and evidence.search(missing) else 'conditional-skip'
-                if not failure.search(missing) and re.search(r'\b(?:continue|return 0)\b', missing):
+                branch_text = lambda branch: '\n'.join(' '.join(words) for words, _, _ in branch)
+                if not shell_fails(missing) and evidence.search(branch_text(present)):
+                    shape = 'fallback' if evidence.search(branch_text(missing)) else 'conditional-skip'
+                if not shell_fails(missing) and re.search(r'\b(?:continue|return 0)\b', branch_text(missing)):
                     shape = 'conditional-skip'
             elif '&&' in tail:
                 branches = tail.split('&&', 1)[1].split('||', 1)
                 missing = branches[1] if len(branches) > 1 else ''
-                if evidence.search(branches[0]) and not failure.search(missing):
+                if not match[1] and evidence.search(branches[0]) and not shell_fails(shell_branches(missing)[0]):
                     shape = 'fallback' if len(branches) > 1 and evidence.search(missing) else 'conditional-skip'
+            elif match[1] and '||' in tail and evidence.search(tail.split('||', 1)[1]):
+                shape = 'conditional-skip'
             elif re.search(r'\|\|\s*(?:continue|return(?:\s+0)?\b)', tail):
                 shape = 'conditional-skip'
-            if shape and not waived(comments, index + 1):
-                findings.append(Finding(filename, index + 1, shape, raw.strip()))
+            if shape and not waivers.waived(index + 1, match.start(), shape):
+                findings.append(Finding(filename, index + 1, shape, lines[index].strip()))
     return sorted(set(findings))
 
 
@@ -469,6 +605,87 @@ def scan_tree(root):
 
 
 class HollowAssertionTests(unittest.TestCase):
+    def test_logging_is_not_explicit_failure(self):
+        for logger in ('logging.error', 'logging.fatal', 'logger.error', 'logger.fail'):
+            with self.subTest(logger=logger):
+                source = f"try:\n    (ROOT / 'a').read_text()\nexcept FileNotFoundError:\n    {logger}('missing')"
+                self.assertEqual(['swallowed-read'], [hit.shape for hit in scan_python(source)])
+
+    def test_compound_and_filtered_assertion_controls(self):
+        examples = {
+            'return-or': "def check(skip):\n    p = ROOT / 'a'\n    if not p.exists() or skip:\n        return\n    assert p.read_text()",
+            'continue-or': "for p in [ROOT / 'a']:\n    if not p.exists() or skip:\n        continue\n    assert p.read_text()",
+            'short-circuit': "p = ROOT / 'a'\np.exists() and self.assertIn('guard', p.read_text())",
+            'comprehension-assert': "[self.assertIn('guard', p.read_text()) for p in [ROOT / 'a'] if p.exists()]",
+            'filtered-loop': "for p in [p for p in [ROOT / 'a'] if p.exists()]:\n    assert p.read_text()",
+            'assigned-filter': "paths = [p for p in [ROOT / 'a'] if p.exists()]\nfor p in paths:\n    self.assertIn('guard', p.read_text())",
+        }
+        for name, source in examples.items():
+            with self.subTest(control=name):
+                self.assertEqual(['conditional-skip'], [hit.shape for hit in scan_python(source)])
+
+    def test_shell_guard_and_swallowed_read_controls(self):
+        examples = {
+            'next-line-then': ('conditional-skip', 'if [ -f "$ROOT/a" ]\nthen\n    grep guard "$ROOT/a"\nfi'),
+            'negative-or': ('conditional-skip', '[ ! -f "$ROOT/a" ] || grep guard "$ROOT/a"'),
+            'conditional-failure': ('conditional-skip', 'if [ -f "$ROOT/a" ]; then\n    grep guard "$ROOT/a"\nelse\n    if [ "$strict" = yes ]; then\n        exit 1\n    fi\nfi'),
+        }
+        for recovery in ('true', ':', 'echo missing'):
+            examples['swallowed-' + recovery] = ('swallowed-read', f'text=$(cat "$ROOT/a" 2>/dev/null || {recovery})\nassert_contains "$text" guard')
+        for name, (shape, source) in examples.items():
+            with self.subTest(control=name):
+                self.assertEqual([shape], [hit.shape for hit in scan_shell(source)])
+
+    def test_waiver_belongs_to_one_check(self):
+        for scanner, guard, statement in ((scan_python, guard_python(), 'unrelated = 1'),
+                                          (scan_shell, guard_shell(), 'unrelated=1')):
+            with self.subTest(scanner=scanner.__name__, control='unrelated-inline'):
+                source = statement + '  # hollow-ok: unrelated fixture\n' + guard
+                self.assertEqual(1, len(scanner(source)))
+            with self.subTest(scanner=scanner.__name__, control='inline-reuse'):
+                source = guard + '  # hollow-ok: release relocation\n' + guard
+                self.assertEqual([2], [hit.line for hit in scanner(source)])
+            with self.subTest(scanner=scanner.__name__, control='same-line-reuse'):
+                source = guard + '; ' + guard + '  # hollow-ok: one relocation'
+                self.assertEqual(1, len(scanner(source)))
+
+    def test_directory_creation_does_not_prove_temporary_origin(self):
+        for creation in ('os.makedirs(p, exist_ok=True)', 'os.mkdir(p)', 'p.mkdir()', 'p.mkdir(exist_ok=True)'):
+            with self.subTest(creation=creation):
+                source = f"p = ROOT / 'fixture'\n{creation}\nif (p / 'a').exists():\n    assert (p / 'a').read_text()"
+                self.assertEqual(['conditional-skip'], [hit.shape for hit in scan_python(source)])
+        for creation in ('mkdir -p "$X"', 'mkdir "$X"'):
+            with self.subTest(creation=creation):
+                source = 'X="$ROOT/fixture"\n' + creation + '\n[ -f "$X/a" ] && grep guard "$X/a"'
+                self.assertEqual(['conditional-skip'], [hit.shape for hit in scan_shell(source)])
+
+    def test_optional_observations_are_safe(self):
+        self.assertEqual(scan_python("path = ROOT / 'a'\nlabel = 'present' if path.exists() else 'absent'"), [])
+        for recovery in ('true', ':', 'echo missing'):
+            self.assertEqual(scan_shell(f'text=$(cat "$ROOT/a" 2>/dev/null || {recovery})\necho "$text"'), [])
+        self.assertEqual(scan_shell('text=$(cat "$ROOT/a" || true)\ntext=fixture\nassert_contains "$text" guard'), [])
+        self.assertEqual(scan_shell('ROOT=$(mktemp -d)\ntext=$(cat "$ROOT/a" || true)\nassert_contains "$text" guard'), [])
+        self.assertEqual(scan_shell('X="$TMPDIR/fixture"\ntext=$(cat "$X/a" || true)\nassert_contains "$text" guard'), [])
+        self.assertEqual(scan_shell('code=$(sed -n "1p" "$ROOT/a"); echo "$code" | grep guard || true'), [])
+
+    def test_explicit_failure_helpers_and_nested_shell_commands(self):
+        for failure in ("self.fail('missing')", "pytest.fail('missing')", 'sys.exit(1)', 'assert False',
+                        "self.assertTrue(False, 'missing')", "unittest.TestCase.assertEqual(self, 1, 0)", 'raise'):
+            with self.subTest(failure=failure):
+                self.assertEqual(scan_python("try:\n    (ROOT / 'a').read_text()\nexcept FileNotFoundError:\n    " + failure), [])
+        source = 'if [ -f "$ROOT/a" ]; then\n    pass=$((pass + 1))\nelse\n    fail=$((fail + 1))\n    messages+=("missing")\n    exit 1\nfi'
+        self.assertEqual(scan_shell(source), [])
+        self.assertEqual(scan_shell(source.replace('; then', '\nthen')), [])
+        source = 'if [ -f "$ROOT/a" ]; then\n    if [ "$strict" = yes ]; then\n        grep guard "$ROOT/a"\n    fi\nfi'
+        self.assertEqual(['conditional-skip'], [hit.shape for hit in scan_shell(source)])
+
+    def test_fragment_describes_focused_validation_and_upgrade(self):
+        source = (ROOT / 'changes/unreleased/hollow-assertion-lint.md').read_text()
+        validation = source.split('Validation:', 1)[1]
+        self.assertNotRegex(validation.lower(), r'pending|full.suite|hosted|publication boundary|source inventory|git snapshot')
+        self.assertIn('no resync', source.lower())
+        self.assertIn('tests and contributor docs only', source.lower())
+
     def test_python_negative_controls(self):
         examples = (
             ('fallback', "a = ROOT / 'a.md'\nb = ROOT / 'b.md'\np = a if a.exists() else b"),
@@ -558,12 +775,12 @@ class HollowAssertionTests(unittest.TestCase):
         self.assertEqual(scan_python("with tempfile.TemporaryDirectory() as directory:\n"
                                      "    repo = Path(directory)\n    if (repo / 'a').exists():\n"
                                      "        assert (repo / 'a').read_text()"), [])
-        fixture = "fixture = ROOT / 'fixture'\nfixture.mkdir()\nif (fixture / 'a').exists():\n    assert (fixture / 'a').read_text()"
+        fixture = "fixture = Path(tempfile.mkdtemp()) / 'fixture'\nfixture.mkdir()\nif (fixture / 'a').exists():\n    assert (fixture / 'a').read_text()"
         self.assertEqual(scan_python(fixture), [])
-        self.assertEqual(len(scan_python(fixture.replace('fixture.mkdir()\n', ''))), 1)
+        self.assertEqual(scan_python(fixture.replace('fixture.mkdir()\n', '')), [])
         for prefix in ('ROOT=$(mktemp -d)', 'ROOT="$TMPDIR/fixture"', 'TMP=$(mktemp -d)\nROOT="$TMP/repo"'):
             self.assertEqual(scan_shell(prefix + '\n' + guard_shell()), [])
-        self.assertEqual(scan_shell('FIXTURE="$ROOT/fixture"\nmkdir "$FIXTURE"\n' + guard_shell().replace('$ROOT', '$FIXTURE')), [])
+        self.assertEqual(scan_shell('FIXTURE="$TMPDIR/fixture"\nmkdir "$FIXTURE"\n' + guard_shell().replace('$ROOT', '$FIXTURE')), [])
 
     def test_explicit_missing_file_failures_are_safe(self):
         self.assertEqual(scan_python("try:\n    (ROOT / 'a').read_text()\nexcept OSError:\n    raise"), [])

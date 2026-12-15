@@ -41,6 +41,7 @@ def existing_reference(ref, document, line):
         target.resolve().relative_to(root)
         if not target.is_file():
             raise ValueError('missing file')
+        # hollow-ok: failed reference reads enter errors through fail() and cause sys.exit(1) below.
         if match[2] and int(match[2]) > len(target.read_text(encoding='utf-8').splitlines()):
             raise ValueError('line outside file')
     except (OSError, UnicodeError, ValueError):
