@@ -273,8 +273,11 @@ def git_wrapper(real, events, identity, args):
         if len(rest) != 2 or not re.match(r'https?://', rest[1]): return deny()
     # These apply to agent Git only. The parent shell retains its own hooks,
     # credential policy and executable search path.
+    # Empty alternateRefsCommand tries an empty executable; this fixed shell
+    # no-op ignores the appended alternate path and runs no configured program.
     settings = ['-c', 'core.hooksPath=' + str(Path(events).parent / 'empty-hooks'),
-                '-c', 'core.fsmonitor=false', '-c', 'protocol.allow=never']
+                '-c', 'core.fsmonitor=false', '-c', 'core.alternateRefsCommand=:; :',
+                '-c', 'protocol.allow=never']
     protocols = {'file', 'http', 'https', 'git', 'ssh'}
     protocols.update(key.split('.')[1] for key, _, _ in rows if re.fullmatch(r'protocol\.[^.]+\.allow', key.lower()))
     for protocol in sorted(protocols | {'ext', 'fd'}):
