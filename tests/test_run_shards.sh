@@ -143,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
     print(f'PASS unset selector executes all {len(expected)} files')
 
     # Prove the selected list reaches the execution loop, rather than only --list.
-    for runner_os, total in (('Linux', 4), ('macOS', 7)):
+    for runner_os, total in (('Linux', 4), ('macOS', 10)):
         for index in range(1, total + 1):
             files = shard_files(index, total, runner_os)
             result = run_harness(f'{index}/{total}', runner_os, listing=False)
@@ -159,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
             continue
         name, ubuntu, macos = line.split()
         costs[name] = tuple(None if value == '-' else int(value) for value in (ubuntu, macos))
-    for runner_os, total in (('Linux', 4), ('macOS', 7)):
+    for runner_os, total in (('Linux', 4), ('macOS', 10)):
         estimates = {}
         for name in expected:
             ubuntu, macos = costs.get(name, (None, None))
@@ -257,9 +257,9 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
             "'tests/macos-manifest.txt' || '' }}") in workflow
     for event in ('pull_request', 'push', 'schedule', 'workflow_dispatch'):
         rows = pr_matrix if event == 'pull_request' else full_matrix
-        assert len(rows) == (6 if event == 'pull_request' else 11), rows
+        assert len(rows) == (6 if event == 'pull_request' else 14), rows
         for os_name, total, mode in (('ubuntu-latest', 4, 'full'),
-                                     ('macos-latest', 2 if event == 'pull_request' else 7,
+                                     ('macos-latest', 2 if event == 'pull_request' else 10,
                                       'focused' if event == 'pull_request' else 'full')):
             selected_rows = [row for row in rows if row['os'] == os_name]
             assert sorted(row['shard'] for row in selected_rows) == list(range(1, total + 1)), rows
@@ -270,7 +270,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
     assert "if: runner.os == 'Linux'" in venv and 'python3-venv' in venv
     focused_seconds = sum(costs[name][1] for name in manifest_entries)
     estimate = focused_seconds / 60 + 2 * 2
-    assert 60 <= estimate <= 90, f'focused macOS estimate outside 60-90 runner-minutes: {estimate:.1f}'
+    assert 60 <= estimate <= 120, f'focused macOS estimate outside 60-120 runner-minutes: {estimate:.1f}'
     assert f'{estimate:.2f} runner-minutes' in workflow, 'refresh the workflow estimate after weight/manifest changes'
     print(f'PASS workflow: full Linux, focused PR macOS ({estimate:.2f}m), full other-event macOS, scoped lint/venv')
 

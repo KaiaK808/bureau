@@ -28,8 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PR macOS: 56 entries, 5,159 weighted test seconds / 60 + 2 jobs * 2m setup
-        # = 89.98 runner-minutes (two ~45m jobs). Other events run all 7 macOS shards.
+        # PR macOS: 56 entries, 6,170 weighted test seconds / 60 + 2 jobs * 2m setup
+        # = 106.83 runner-minutes (two ~53m jobs). Other events run all 10 macOS shards.
         include: >-
           ${{ fromJSON(github.event_name == 'pull_request' && '[
             { "os": "ubuntu-latest", "mode": "full", "shard": 1, "total": 4 },
@@ -43,13 +43,16 @@ jobs:
             { "os": "ubuntu-latest", "mode": "full", "shard": 2, "total": 4 },
             { "os": "ubuntu-latest", "mode": "full", "shard": 3, "total": 4 },
             { "os": "ubuntu-latest", "mode": "full", "shard": 4, "total": 4 },
-            { "os": "macos-latest", "mode": "full", "shard": 1, "total": 7 },
-            { "os": "macos-latest", "mode": "full", "shard": 2, "total": 7 },
-            { "os": "macos-latest", "mode": "full", "shard": 3, "total": 7 },
-            { "os": "macos-latest", "mode": "full", "shard": 4, "total": 7 },
-            { "os": "macos-latest", "mode": "full", "shard": 5, "total": 7 },
-            { "os": "macos-latest", "mode": "full", "shard": 6, "total": 7 },
-            { "os": "macos-latest", "mode": "full", "shard": 7, "total": 7 }
+            { "os": "macos-latest", "mode": "full", "shard": 1, "total": 10 },
+            { "os": "macos-latest", "mode": "full", "shard": 2, "total": 10 },
+            { "os": "macos-latest", "mode": "full", "shard": 3, "total": 10 },
+            { "os": "macos-latest", "mode": "full", "shard": 4, "total": 10 },
+            { "os": "macos-latest", "mode": "full", "shard": 5, "total": 10 },
+            { "os": "macos-latest", "mode": "full", "shard": 6, "total": 10 },
+            { "os": "macos-latest", "mode": "full", "shard": 7, "total": 10 },
+            { "os": "macos-latest", "mode": "full", "shard": 8, "total": 10 },
+            { "os": "macos-latest", "mode": "full", "shard": 9, "total": 10 },
+            { "os": "macos-latest", "mode": "full", "shard": 10, "total": 10 }
           ]') }}
     runs-on: ${{ matrix.os }}
     env:
