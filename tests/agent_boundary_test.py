@@ -267,6 +267,60 @@ class BoundaryTests(unittest.TestCase):
                     self.assertNotIn('fixture-command', events.read_text())
         self.fixture(check)
 
+    def test_claude_code_fsmonitor_daemon_refused_without_hold(self):
+        hardened = {'GIT_SSH_COMMAND':'false', 'GIT_PROXY_COMMAND':'', 'GIT_ALLOW_PROTOCOL':'/',
+                    'GIT_TERMINAL_PROMPT':'0', 'GIT_CONFIG_PARAMETERS':"'alias.remote-none=version' "
+                    "'alias.remote-none.command=version' 'fetch.bundleURI=' 'help.autocorrect=0'"}
+        settings = ['protocol.ext.allow=never',
+                    'core.alternateRefsCommand=f() { git --git-dir="$1" for-each-ref --format=\'%(objectname)\'; }; f',
+                    'submodule.recurse=false', 'log.showSignature=false', 'format.pretty=medium',
+                    'mailmap.blob=', 'gc.auto=0', 'maintenance.auto=false', 'diff.autoRefreshIndex=false']
+        hooks = ('applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit '
+                 'prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge '
+                 'pre-push pre-receive update proc-receive post-receive post-update '
+                 'reference-transaction push-to-checkout pre-auto-gc post-rewrite sendemail-validate '
+                 'fsmonitor-watchman p4-changelist p4-prepare-changelist p4-post-changelist '
+                 'p4-pre-submit post-index-change').split()
+        settings += ['hook.' + hook + '.enabled=false' for hook in hooks]
+        prefix = [arg for setting in settings for arg in ('-c', setting)]
+        prefix += ['--literal-pathspecs', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=',
+                   '-c', 'core.askPass=', '-c', 'core.quotePath=false', '-c', 'core.safecrlf=false']
+        def check(f):
+            for operation in ('run', 'start', 'stop'):
+                with self.subTest(operation=operation):
+                    self.assertEqual(f.begin(), 0)
+                    try:
+                        with patch.dict(f.env, hardened):
+                            p, events = f.wrapped(['-C', str(f.repo), *prefix, 'fsmonitor--daemon', operation],
+                                                  label='fsmonitor-' + operation)
+                    finally:
+                        status = subprocess.run([f.real, '-C', str(f.repo), 'fsmonitor--daemon', 'status'],
+                                                env={**f.env, 'LC_ALL':'C'}, capture_output=True, text=True, timeout=5)
+                        if status.returncode == 0:
+                            # Clean up only this fixture's daemon before failing.
+                            subprocess.run([f.real, '-C', str(f.repo), 'fsmonitor--daemon', 'stop'],
+                                           env=f.env, capture_output=True, timeout=5, check=True)
+                    self.assertEqual(p.returncode, 1, p.stderr)
+                    self.assertEqual(p.stdout, '')
+                    self.assertEqual(p.stderr, 'Bureau refuses the Git file-system watcher daemon.\n')
+                    self.assertEqual(events.read_text(), '')
+                    self.assertEqual(f.b.end(f.snapshot, events), 0)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 0)
+                    with self.subTest(assertion='daemon-status'):
+                        diagnostic = status.stdout + status.stderr
+                        if ('not supported on this platform' in diagnostic or
+                                "'fsmonitor--daemon' is not a git command" in diagnostic):
+                            self.skipTest('Git fsmonitor is unsupported; wrapper refusal and hold checks passed')
+                        self.assertEqual(status.returncode, 1, diagnostic)
+                        self.assertIn('is not watching', diagnostic)
+            p, events = f.wrapped([*prefix, 'frobnicate'], label='unknown-operation')
+            self.assertEqual(p.returncode, 25, p.stderr)
+            self.assertEqual(json.loads(events.read_text()),
+                             dict(type='agent_publication_denied', operation='frobnicate', target_ref=None,
+                                  stage='implement', repository='repository'))
+            self.assertEqual(f.b.end(f.snapshot, events), 25)
+        self.fixture(check)
+
     def test_missing_git_and_protected_ticket_refuse_preparation(self):
         def check(f):
             empty = f.root / 'empty-bin'; empty.mkdir()

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="1f104b94dcc7f6d2891edce6e52bd45e98d9326a1755ebe3579e34b91d8e6e6b">
+<meta name="bureau-source-sha256" content="5a48b289171e0918503983008ee9ccf72b30bef58baf96654536bf439dc8973b">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -4763,12 +4763,14 @@ child-only Git wrapper. It denies every agent <code>push</code>,
 including a push to the ticket branch, and remote-write entry points
 such as <code>send-pack</code>. Supported Git global options are
 consumed before classifying the command; unknown options, aliases and
-unapproved external Git commands fail closed. The wrapper is mandatory
-regardless of <code>repo.untrusted_git_credentials</code>. There is no
-configuration escape hatch for agent pushes. Agents may edit locally
-and, where their stage permits it, commit. The wrapper mirrors Git's
-helper directory through a private <code>GIT_EXEC_PATH</code>, so nested
-plain <code>git</code> commands from helpers such as
+unapproved external Git commands fail closed. The wrapper refuses Git's
+file-system watcher daemon without running it and without a hold,
+because Claude Code starts that daemon on its own. The wrapper is
+mandatory regardless of <code>repo.untrusted_git_credentials</code>.
+There is no configuration escape hatch for agent pushes. Agents may edit
+locally and, where their stage permits it, commit. The wrapper mirrors
+Git's helper directory through a private <code>GIT_EXEC_PATH</code>, so
+nested plain <code>git</code> commands from helpers such as
 <code>submodule foreach</code> still enter the wrapper. The read-only
 exec-path query and fixed internal helpers remain available;
 executable-path overrides do not. Pack-transfer and local-operation
