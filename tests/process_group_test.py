@@ -950,13 +950,126 @@ bureau_untrusted_env() {
         self.assertIs(uncertain.exception.__cause__, failure)
 
     def test_inspection_bad_row_reports_cause_without_process_output(self):
-        for output in ('PRIVATE_PROCESS_OUTPUT\n', '123456 S PRIVATE_PROCESS_OUTPUT\n', '123456 ?\n'):
+        for output, label in (('PRIVATE_PROCESS_OUTPUT\n', 'unreadable group'),
+                              ('123456 S PRIVATE_PROCESS_OUTPUT\n', 'extra fields'),
+                              ('123456 ?\n', 'unreadable state')):
             with self.subTest(output=output), patch.object(r.subprocess, 'check_output', return_value=output):
                 with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
                     self.inspectors[r.pg]({123456})
             self.assertEqual(str(uncertain.exception), 'Cannot confirm process groups stopped; '
-                             'process-state inspection unavailable: unparsable process-state row')
+                             f'process-state inspection unavailable: unparsable process-state row ({label})')
             self.assertIsInstance(uncertain.exception.__cause__, ValueError)
+
+    def test_inspection_ignores_unrelated_bad_rows(self):
+        for bad in ('654321', '654321 ', '654321 ?', '654321 0',
+                    '654321 S PRIVATE_PROCESS_OUTPUT'):
+            for checked, expected in (('123456 S+', {123456}), ('123456 Z+', set()), ('', set())):
+                with self.subTest(bad=bad, checked=checked), \
+                        patch.object(r.subprocess, 'check_output', return_value=bad + '\n' + checked) as ps:
+                    self.assertEqual(self.inspectors[r.pg]({123456}), expected)
+                self.assertEqual(ps.call_count, 1)
+
+    def test_inspection_checked_group_bad_state_fails_closed(self):
+        for bad in ('123456', '123456 ', '123456 ?', '123456 0'):
+            with self.subTest(bad=bad), \
+                    patch.object(r.subprocess, 'check_output', return_value='123456 Z\n' + bad) as ps:
+                with self.assertRaises(r.pg.TerminationUncertain):
+                    self.inspectors[r.pg]({123456})
+            self.assertEqual(ps.call_count, 1)
+
+    def test_inspection_unreadable_group_retries_with_fresh_listing(self):
+        for bad in ('PRIVATE_PROCESS_OUTPUT', '? S', '', '? S PRIVATE_PROCESS_OUTPUT'):
+            for first, second, expected in (('123456 S+', '123456 Z+', set()),
+                                             ('123456 Z+', '123456 S+', {123456})):
+                with self.subTest(bad=bad, first=first), \
+                        patch.dict(os.environ, {'BUREAU_TEST_PROCESS_INSPECT_SECONDS': '30'}), \
+                        patch.object(r.subprocess, 'check_output',
+                                     side_effect=[first + '\n' + bad + '\n', second + '\n654321 ?\n']) as ps:
+                    self.assertEqual(self.inspectors[r.pg]({123456}), expected)
+                self.assertEqual(ps.call_args_list, [unittest.mock.call(
+                    ['/bin/ps', '-axo', 'pgid=,stat='], text=True,
+                    stderr=subprocess.DEVNULL, timeout=30)] * 2)
+
+    def test_inspection_persistent_unreadable_group_fails_closed(self):
+        with patch.object(r.subprocess, 'check_output', side_effect=[
+                '123456 Z\nPRIVATE_PROCESS_OUTPUT\n', '123456 Z\n? S\n']) as ps:
+            with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
+                self.inspectors[r.pg]({123456})
+        self.assertEqual(ps.call_count, 2)
+        self.assertEqual(str(uncertain.exception), 'Cannot confirm process groups stopped; '
+                         'process-state inspection unavailable: unparsable process-state row (unreadable group)')
+
+    def test_inspection_valid_listing_uses_one_ps_call(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(r.subprocess, 'check_output',
+                return_value='123456 Z\n123456 S+\n234567 Z+\n654321 R\n') as ps:
+            self.assertEqual(self.inspectors[r.pg]({123456, 234567}), {123456})
+        ps.assert_called_once_with(['/bin/ps', '-axo', 'pgid=,stat='], text=True,
+                                   stderr=subprocess.DEVNULL, timeout=2)
+
+    def test_inspection_first_bad_row_shape_is_reported(self):
+        for bad, label in (('123456', 'missing state'), ('123456 ', 'missing state'),
+                           ('123456 ?', 'unreadable state'), ('123456 ? extra', 'extra fields')):
+            with self.subTest(bad=bad), patch.object(r.subprocess, 'check_output',
+                    return_value='654321 ?\n' + bad + '\n123456 S extra\n') as ps:
+                with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
+                    self.inspectors[r.pg]({123456})
+            self.assertEqual(str(uncertain.exception), 'Cannot confirm process groups stopped; '
+                             f'process-state inspection unavailable: unparsable process-state row ({label})')
+            self.assertEqual(ps.call_count, 1)
+
+    def test_inspection_retry_keeps_checked_group_validation(self):
+        with patch.object(r.subprocess, 'check_output',
+                          side_effect=['? S\n', '123456 ?\n']) as ps:
+            with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
+                self.inspectors[r.pg]({123456})
+        self.assertEqual(ps.call_count, 2)
+        self.assertEqual(str(uncertain.exception), 'Cannot confirm process groups stopped; '
+                         'process-state inspection unavailable: unparsable process-state row (unreadable state)')
+
+    def test_inspection_retry_validates_checked_rows_before_rereading(self):
+        # A malformed checked row fails closed whether it comes before or after
+        # the unattributable row, and the second listing is never read.
+        for first in ('? S\n123456 ?\n', '123456 ?\n? S\n'):
+            with self.subTest(first=first), patch.object(r.subprocess, 'check_output',
+                    side_effect=[first, '123456 Z\n']) as ps:
+                with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
+                    self.inspectors[r.pg]({123456})
+            self.assertEqual(ps.call_count, 1)
+            self.assertEqual(str(uncertain.exception), 'Cannot confirm process groups stopped; '
+                             'process-state inspection unavailable: unparsable process-state row (unreadable state)')
+
+    def test_inspection_formatted_chain_has_no_process_output(self):
+        # The cause stays chained for diagnosis; its rendered form names the
+        # failure without the captured listing.
+        import traceback
+        for failure in (subprocess.TimeoutExpired('ps', 2, output='PRIVATE_PROCESS_OUTPUT'),
+                        subprocess.CalledProcessError(1, 'ps', output='PRIVATE_PROCESS_OUTPUT')):
+            for listings in ([failure], ['? S\n', failure]):
+                with self.subTest(failure=type(failure).__name__, retry=len(listings) == 2), \
+                        patch.dict(os.environ, {}, clear=True), \
+                        patch.object(r.subprocess, 'check_output', side_effect=listings):
+                    with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
+                        self.inspectors[r.pg]({123456})
+                exc = uncertain.exception
+                rendered = ''.join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+                self.assertIs(uncertain.exception.__cause__, failure)
+                self.assertNotIn('PRIVATE_PROCESS_OUTPUT', rendered)
+
+    def test_inspection_retry_failure_reports_cause_without_process_output(self):
+        for failure, cause in ((PermissionError(errno.EACCES, 'PRIVATE_PROCESS_OUTPUT'),
+                                f'OS error (errno {errno.EACCES})'),
+                               (subprocess.TimeoutExpired('ps', 2, output='PRIVATE_PROCESS_OUTPUT'),
+                                'timeout after 2 s'),
+                               (subprocess.CalledProcessError(1, 'ps', output='PRIVATE_PROCESS_OUTPUT'),
+                                'ps command failed')):
+            with self.subTest(cause=cause), patch.dict(os.environ, {}, clear=True), \
+                    patch.object(r.subprocess, 'check_output', side_effect=['? S\n', failure]) as ps:
+                with self.assertRaises(r.pg.TerminationUncertain) as uncertain:
+                    self.inspectors[r.pg]({123456})
+            self.assertEqual(ps.call_count, 2)
+            self.assertIs(uncertain.exception.__cause__, failure)
+            self.assertEqual(str(uncertain.exception), 'Cannot confirm process groups stopped; '
+                             'process-state inspection unavailable: ' + cause)
 
     def test_inspection_os_error_reports_errno_without_process_output(self):
         failure = PermissionError(errno.EACCES, 'PRIVATE_PROCESS_OUTPUT')

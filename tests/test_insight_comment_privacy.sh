@@ -123,7 +123,9 @@ PY
     cat >> "$SCRIPTS_DIR/bureau-config.sh" <<'EOF'
 python3() {
   case "$*" in *'def scrub(value):'*) return 1 ;; esac
-  command python3 "$@"
+  # A subshell keeps Bash from replacing a background caller's shell with the
+  # forwarded command, which ended review specialists before their provider ran.
+  (command python3 "$@")
 }
 EOF
   fi
