@@ -491,7 +491,13 @@ class WrapperTests(unittest.TestCase):
         names = sorted(p.name for p in (ROOT/'tests').glob('test_*.sh'))
         for group in ('policy', 'execution', 'process', 'negative'):
             self.assertIn('test_wrapper_' + group + '.sh', weights)
-        for os_index, count in ((0,4),(1,7)):
+        workflow = (ROOT/'.github/workflows/test.yml').read_text()
+        def full_shards(os_name):
+            # The CI matrix is the source of truth for the full shard count.
+            totals = set(__import__('re').findall(r'"os": "' + os_name + r'", "mode": "full", "shard": \d+, "total": (\d+)', workflow))
+            self.assertEqual(len(totals), 1, (os_name, totals))
+            return int(totals.pop())
+        for os_index, count in ((0,full_shards('ubuntu-latest')),(1,full_shards('macos-latest'))):
             loads = [0]*count
             for name in sorted(names, key=lambda n: (-weights.get(n,(60,120))[os_index], n)):
                 loads[loads.index(min(loads))] += weights.get(name,(60,120))[os_index]
@@ -499,7 +505,8 @@ class WrapperTests(unittest.TestCase):
             self.assertLessEqual(max(loads),1.1*sum(loads)/count)
         manifest = [line.split('#')[0].strip() for line in (ROOT/'tests/macos-manifest.txt').read_text().splitlines()]
         seconds = sum(weights[name][1] for name in manifest if name)
-        self.assertLessEqual(seconds/60+4,90)
+        # Same focused macOS budget as tests/test_run_shards.sh: 60 to 120 runner-minutes.
+        self.assertTrue(60 <= seconds/60+4 <= 120, seconds/60+4)
 
 
     def test_literal_argv_environment_and_canonical_output(self):
