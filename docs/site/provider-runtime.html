@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="fcd6171208ce292058b58b174ba1d77c11623975b47aeb28c6ed622d07b25f58">
+<meta name="bureau-source-sha256" content="ed82390c5822e31c7d2b6a784139ca5d3d5bb7f6d4a62d083d0d350ad56e9eef">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -445,14 +445,17 @@ same profile resolution. Unset retains the inherited
 ignores these settings. <code>--describe</code> reports the configured
 directory as <code>config_dir</code> (<code>null</code> when unset).</p>
 <p>Every background Claude child gets
-<code>CLAUDE_CODE_DISABLE_AUTO_MEMORY=1</code>, after environment
-filtering, even when the parent sets it to <code>0</code>. This covers
-spec, spec review, research, UX, copy, implement, QA, review
-specialists, the fallback merger, the shadow finding verifier, conflict
-resolution, upstream port resolution and upstream summaries. It also
-applies behind Headroom, during the login check and in the CLI
-capability probe. Bureau does not change the parent environment or
-interactive Claude sessions outside Bureau.</p>
+<code>CLAUDE_CODE_DISABLE_AUTO_MEMORY=1</code> and
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code>, after
+environment filtering, even when the parent sets either to
+<code>0</code>. Disabling nonessential traffic stops background plugin
+and marketplace sync, which calls Git. This covers spec, spec review,
+research, UX, copy, implement, QA, review specialists, the fallback
+merger, the shadow finding verifier, conflict resolution, upstream port
+resolution and upstream summaries. It also applies behind Headroom,
+during the login check and in the CLI capability probe. Bureau does not
+change the parent environment or interactive Claude sessions outside
+Bureau.</p>
 <p>Doctor lists directories per enabled Claude stage in
 <code>claude_config_dirs</code>, using the launcher's resolution and
 child environment. One warning names every stage inheriting a profile

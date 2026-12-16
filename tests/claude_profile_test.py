@@ -201,12 +201,14 @@ class ProfileTests(unittest.TestCase):
         self.assertIsInstance(caught[0], AssertionError)
         self.assertIn('inherited profile warning missing', str(caught[0]))
 
-    def assert_memory_off(self, provider):
+    def assert_background_guards(self, provider):
         for stage in STAGES:
             for mode in ('default', 'clean'):
                 for configured in (False, True):
                     with self.subTest(stage=stage, mode=mode, configured=configured):
-                        env = {**os.environ, 'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0'}
+                        env = {**os.environ, 'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0',
+                               'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '0'}
+                        parent = env.copy()
                         config = {'agents': {'runner': 'claude'}}
                         if configured: config['agents']['providers'] = {'claude': {'config_dir': str(self.lean)}}
                         options = provider.configuration(stage, config, env)
@@ -216,30 +218,46 @@ class ProfileTests(unittest.TestCase):
                             options['phase'] = phase
                             child = provider.claude_env(options, provider.untrusted_env(env, mode, 'claude'))
                             self.assertEqual(child.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'), '1', 'auto-memory guard missing')
-                        self.assertEqual(env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'], '0', 'parent environment changed')
+                            self.assertEqual(child.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'), '1', 'nonessential-traffic guard missing')
+                        self.assertEqual(env, parent, 'parent environment changed')
 
-    def test_real_environment_builder_forces_memory_off_for_all_claude_stages(self):
-        self.assert_memory_off(p)
-        with patch.dict(os.environ, {'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0'}):
-            self.assertEqual(p.claude_env({'runner': 'claude'}, None)['CLAUDE_CODE_DISABLE_AUTO_MEMORY'], '1')
-            self.assertEqual(os.environ['CLAUDE_CODE_DISABLE_AUTO_MEMORY'], '0')
-        env = {'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0'}
+    def test_real_environment_builder_forces_background_guards_for_all_claude_stages(self):
+        self.assert_background_guards(p)
+        for value in ('0', 'other'):
+            with patch.dict(os.environ, {'CLAUDE_CODE_DISABLE_AUTO_MEMORY': value,
+                                        'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': value}):
+                parent = dict(os.environ)
+                child = p.claude_env({'runner': 'claude'}, None)
+                self.assertEqual(child['CLAUDE_CODE_DISABLE_AUTO_MEMORY'], '1')
+                self.assertEqual(child['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'], '1')
+                self.assertEqual(dict(os.environ), parent, 'parent environment changed')
+        env = {'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '0'}
         self.assertIs(p.claude_env({'runner': 'codex'}, env), env)
+        self.assertEqual(env['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'], '0')
+        self.assertIsNone(p.claude_env({'runner': 'codex'}, None))
 
     def test_login_and_capability_probe_use_guarded_child_environments(self):
-        with patch.dict(os.environ, {'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0'}), \
+        with patch.dict(os.environ, {'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0',
+                                    'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '0'}), \
                 patch.object(p.shutil, 'which', return_value='fixture-claude'), \
                 patch.object(p.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{"loggedIn":true}', '')) as run:
+            parent = dict(os.environ)
             p.auth(p.configuration('implement', self.config, os.environ))
             self.assertEqual(run.call_args.kwargs['env']['CLAUDE_CODE_DISABLE_AUTO_MEMORY'], '1')
+            self.assertEqual(run.call_args.kwargs['env']['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'], '1')
+            self.assertEqual(dict(os.environ), parent, 'parent environment changed')
         with patch.object(p, '_claude_cli', return_value=('fixture-claude', ['fixture-claude', 1, 1], None)), \
                 patch.object(p.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '--session-id', '')) as run:
-            self.assertTrue(p.claude_takes_session_id(self.root / 'cli-cache.json', environ={
-                **os.environ, 'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0'})[0])
+            env = {**os.environ, 'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '0',
+                   'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '0'}
+            parent = env.copy()
+            self.assertTrue(p.claude_takes_session_id(self.root / 'cli-cache.json', environ=env)[0])
             self.assertEqual(run.call_args.kwargs['env']['CLAUDE_CODE_DISABLE_AUTO_MEMORY'], '1')
+            self.assertEqual(run.call_args.kwargs['env']['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'], '1')
+            self.assertEqual(env, parent, 'parent environment changed')
 
     def test_negative_control_removing_memory_switch_fails_the_same_assertion(self):
-        self.assert_memory_off(p)
+        self.assert_background_guards(p)
         control = without(p, "    result['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'\n", '')
         # Run the same assertion on one stage without subTest, so the expected
         # AssertionError is caught here rather than consumed by unittest.
@@ -249,6 +267,16 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(child.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'), '1', 'auto-memory guard missing')
         self.assertIsInstance(caught[0], AssertionError)
         self.assertIn('auto-memory guard missing', str(caught[0]))
+
+    def test_negative_control_removing_nonessential_traffic_switch_fails_the_same_assertion(self):
+        self.assert_background_guards(p)
+        control = without(p, "    result['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1'\n", '')
+        options = control.configuration('implement', self.config, os.environ)
+        child = control.claude_env(options, {'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '0'})
+        with caught_mutation() as caught:
+            self.assertEqual(child.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'), '1', 'nonessential-traffic guard missing')
+        self.assertIsInstance(caught[0], AssertionError)
+        self.assertIn('nonessential-traffic guard missing', str(caught[0]))
 
 
 if __name__ == '__main__': unittest.main()
