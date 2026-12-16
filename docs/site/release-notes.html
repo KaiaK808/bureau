@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="40da260aa918bd5d0c733750b9dac232fcc12b98f0c402131a4a4b89e581560c">
+<meta name="bureau-source-sha256" content="d32482dce188dfa9f0314e85fe30b8d8ed794dd806cc0b943dbb5b5a0b8aca9c">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -31,11 +31,12 @@ href="https://github.com/KaiaK808/bureau/pull/216">#216</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/217">#217</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/218">#218</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/220">#220</a>, <a
-href="https://github.com/KaiaK808/bureau/pull/222">#222</a> and <a
-href="https://github.com/KaiaK808/bureau/pull/223">#223</a> in
-first-parent merge order, through main <code>c709d72</code>. The <a
+href="https://github.com/KaiaK808/bureau/pull/222">#222</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/223">#223</a> and <a
+href="https://github.com/KaiaK808/bureau/pull/224">#224</a> in
+first-parent merge order, through main <code>910d852</code>. The <a
 href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3130---2026-12-18">changelog</a> collects all
-eleven unreleased fragments. The test-only merge #220 has no fragment
+thirteen unreleased fragments. The test-only merge #220 has no fragment
 and is covered below. This content accumulated on main alongside the
 v3.12 maintenance releases; it is not a linear range of changes made
 after the v3.12.3 publication.</p>
@@ -181,6 +182,13 @@ href="https://github.com/KaiaK808/bureau/pull/209">#209</a>, #216 and
 a subshell, keeping Bash from replacing a background specialist shell
 before its provider runs. Runtime behavior is unchanged; this test-only
 merge has no fragment or adopter resync.</p>
+<p><strong>CI shard weights and macOS capacity (#224).</strong> Bureau's
+own CI adds twelve missing Linux weight rows and a coverage check that
+rejects test entrypoints without a row and rows for deleted files.
+Refreshed macOS weights spread the full macOS matrix across ten shards;
+the focused macOS set may now use 60 to 120 runner-minutes, with a
+current estimate of about 107. No adopter action or asset resync is
+required.</p>
 <h3 id="documentation">Documentation</h3>
 <p><strong>Published v3.12.1, v3.12.2 and v3.12.3 records (#210, #217,
 #223).</strong> Archived release notes and the <a
@@ -326,7 +334,7 @@ ownership and remote refs, diagnose and start fresh sessions before
 dispatch. Returning to v3.12.3 removes these new GitHub/protected-path
 guards and cannot undo remote effects.</p>
 <h2 id="validation">Validation</h2>
-<p>The merged content baseline is main <code>c709d72</code>. Changes
+<p>The merged content baseline is main <code>910d852</code>. Changes
 follow first-parent merge order:</p>
 <table>
 <thead>
@@ -389,6 +397,12 @@ intermediate tree imports</td>
 <td><code>c709d72</code></td>
 <td>Forward merge of v3.12.3 maintenance line and publication
 record</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/224">#224</a></td>
+<td><code>910d852</code></td>
+<td>CI weight coverage and refreshed macOS weights, ten full-suite
+shards and focused budget</td>
 </tr>
 </tbody>
 </table>
@@ -471,7 +485,7 @@ verification</a> and the <a
 href="releases.html#pre-flight-the-published-text">published-text
 pre-flight</a>. This release preparation changes documentation only;
 templates, tests and scripts must remain identical to
-<code>c709d72</code>. The manual live injection sample remains a
+<code>910d852</code>. The manual live injection sample remains a
 separate checklist item.</p>
 <h2 id="known-limitations">Known limitations</h2>
 <ul>

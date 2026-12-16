@@ -4,7 +4,7 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-**Release preparation.** This source tree prepares **Bureau v3.13.0**, planned for **2026-12-18**, a minor release on v3.12.3 with source tag `v3.13.0` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.13.0 — The agent boundary covers GitHub and protected paths". The [release notes](release-notes.md) cover all ten PRs in first-parent merge order through main `c709d72`; the [changelog](../CHANGELOG.md#3130---2026-12-18) contains all eleven unreleased fragments. The fragmentless privacy-fixture test merge is covered in the notes. The maintenance-line fixes are already released and linked there as included content.
+**Release preparation.** This source tree prepares **Bureau v3.13.0**, planned for **2026-12-18**, a minor release on v3.12.3 with source tag `v3.13.0` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.13.0 — The agent boundary covers GitHub and protected paths". The [release notes](release-notes.md) cover all eleven PRs in first-parent merge order through main `910d852`; the [changelog](../CHANGELOG.md#3130---2026-12-18) contains all thirteen unreleased fragments. The fragmentless privacy-fixture test merge is covered in the notes. The maintenance-line fixes are already released and linked there as included content.
 
 The release denies agent GitHub CLI calls, snapshots known PRs before/after agent stages, validates boundary state and holds protected instruction, configuration and enforcement-runtime changes before staging/publication and automatic merge. Automatic merge requires trusted publication proof for the exact head, independent of charter enrollment. Agent Git neutralises `core.alternateRefsCommand`. A read-only recovery report, optional pinned history deadlines/session stores, process-state row tolerance, deterministic privacy testing and the historical publication records complete the release.
 
@@ -12,7 +12,7 @@ From v3.12.3, once published, pause/drain and preserve work, select the source a
 
 ### v3.13.0 validation record
 
-The merged content baseline is main `c709d72`. Individual fragments record checks at their own revisions with explicit limits; they do not qualify the combined release. The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
+The merged content baseline is main `910d852`. Individual fragments record checks at their own revisions with explicit limits; they do not qualify the combined release. The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
 
 | Release check | Result / reference |
 |---|---|

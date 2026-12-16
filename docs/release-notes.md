@@ -2,7 +2,7 @@
 
 **Release preparation · planned 2026-12-18 · source tag `v3.13.0` once published.** v3.13.0 is a minor release on [v3.12.3](release-notes-v3.12.3.md). Tagging and publication remain separate maintainer operations.
 
-The release includes [#210](https://github.com/KaiaK808/bureau/pull/210), [#211](https://github.com/KaiaK808/bureau/pull/211), [#212](https://github.com/KaiaK808/bureau/pull/212), [#213](https://github.com/KaiaK808/bureau/pull/213), [#216](https://github.com/KaiaK808/bureau/pull/216), [#217](https://github.com/KaiaK808/bureau/pull/217), [#218](https://github.com/KaiaK808/bureau/pull/218), [#220](https://github.com/KaiaK808/bureau/pull/220), [#222](https://github.com/KaiaK808/bureau/pull/222) and [#223](https://github.com/KaiaK808/bureau/pull/223) in first-parent merge order, through main `c709d72`. The [changelog](../CHANGELOG.md#3130---2026-12-18) collects all eleven unreleased fragments. The test-only merge #220 has no fragment and is covered below. This content accumulated on main alongside the v3.12 maintenance releases; it is not a linear range of changes made after the v3.12.3 publication.
+The release includes [#210](https://github.com/KaiaK808/bureau/pull/210), [#211](https://github.com/KaiaK808/bureau/pull/211), [#212](https://github.com/KaiaK808/bureau/pull/212), [#213](https://github.com/KaiaK808/bureau/pull/213), [#216](https://github.com/KaiaK808/bureau/pull/216), [#217](https://github.com/KaiaK808/bureau/pull/217), [#218](https://github.com/KaiaK808/bureau/pull/218), [#220](https://github.com/KaiaK808/bureau/pull/220), [#222](https://github.com/KaiaK808/bureau/pull/222), [#223](https://github.com/KaiaK808/bureau/pull/223) and [#224](https://github.com/KaiaK808/bureau/pull/224) in first-parent merge order, through main `910d852`. The [changelog](../CHANGELOG.md#3130---2026-12-18) collects all thirteen unreleased fragments. The test-only merge #220 has no fragment and is covered below. This content accumulated on main alongside the v3.12 maintenance releases; it is not a linear range of changes made after the v3.12.3 publication.
 
 ## What changed since v3.12.3
 
@@ -37,6 +37,8 @@ Every automatic merge independently requires a clean protected-path scan and a t
 ### Testing
 
 **Deterministic insight-comment privacy fixture (#220).** The test's `python3` shadow forwards through a subshell, keeping Bash from replacing a background specialist shell before its provider runs. Runtime behavior is unchanged; this test-only merge has no fragment or adopter resync.
+
+**CI shard weights and macOS capacity (#224).** Bureau's own CI adds twelve missing Linux weight rows and a coverage check that rejects test entrypoints without a row and rows for deleted files. Refreshed macOS weights spread the full macOS matrix across ten shards; the focused macOS set may now use 60 to 120 runner-minutes, with a current estimate of about 107. No adopter action or asset resync is required.
 
 ### Documentation
 
@@ -82,7 +84,7 @@ For rollback, pause dispatch, drain/stop drivers and follow the [restore procedu
 
 ## Validation
 
-The merged content baseline is main `c709d72`. Changes follow first-parent merge order:
+The merged content baseline is main `910d852`. Changes follow first-parent merge order:
 
 | PR | Merge commit | Change |
 |---|---|---|
@@ -96,6 +98,7 @@ The merged content baseline is main `c709d72`. Changes follow first-parent merge
 | [#220](https://github.com/KaiaK808/bureau/pull/220) | `73c0e50` | Deterministic privacy fixture; test only, no fragment |
 | [#222](https://github.com/KaiaK808/bureau/pull/222) | `a3cf96d` | Process-state row tolerance |
 | [#223](https://github.com/KaiaK808/bureau/pull/223) | `c709d72` | Forward merge of v3.12.3 maintenance line and publication record |
+| [#224](https://github.com/KaiaK808/bureau/pull/224) | `910d852` | CI weight coverage and refreshed macOS weights, ten full-suite shards and focused budget |
 
 The [fragments](../CHANGELOG.md#3130---2026-12-18) record focused offline checks at their own revisions, including Python 3.9/3.14 boundary regressions, negative controls, isolated local Git recovery fixtures, individual protected-path methods, alternate-reference probes on Git 2.50.1 and mocked process-listing tolerance/failure controls. At the protected-tree fragment's validation revision, the persisted-pin status test incorrectly required the optional `paths` and `history_limits` fields; commit `e84301e` in #213 corrected those expectations before merge. Suites on the combined release candidate remain TBD. Publication-record validation is historical and maintainer-supplied. Full suites, hosted cross-platform execution, authenticated network behavior, live providers, unwritable-storage durability, other Git versions and large-repository history cost are outside those focused records.
 
@@ -115,7 +118,7 @@ The release branch's own validation remains to be run by the maintainer. No comb
 | Publication date | TBD |
 | Manual live injection sample and adopter qualification | TBD |
 
-Before publication, record exact refs and results, run [release tree verification](releases.md#verify-the-tested-release-trees) and the [published-text pre-flight](releases.md#pre-flight-the-published-text). This release preparation changes documentation only; templates, tests and scripts must remain identical to `c709d72`. The manual live injection sample remains a separate checklist item.
+Before publication, record exact refs and results, run [release tree verification](releases.md#verify-the-tested-release-trees) and the [published-text pre-flight](releases.md#pre-flight-the-published-text). This release preparation changes documentation only; templates, tests and scripts must remain identical to `910d852`. The manual live injection sample remains a separate checklist item.
 
 ## Known limitations
 
