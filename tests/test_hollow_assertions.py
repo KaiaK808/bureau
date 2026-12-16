@@ -4,6 +4,7 @@ Python uses lexical AST bindings and local helper calls; shell uses local assign
 """
 import ast
 from dataclasses import dataclass
+import inspect
 import io
 import itertools
 from pathlib import Path
@@ -68,6 +69,52 @@ def call_name(node):
     return key(node.func) if isinstance(node, ast.Call) else ''
 
 
+def assertion_fails(call):
+    """Prove value assertions using literal data and standard unittest methods."""
+    name = call_name(call)
+    method = name.split('.')[-1]
+    literal_methods = (
+        'assertTrue', 'assertFalse', 'assertIsNone', 'assertIsNotNone',
+        'assertEqual', 'assertNotEqual', 'assertGreater', 'assertGreaterEqual',
+        'assertLess', 'assertLessEqual', 'assertIn', 'assertNotIn',
+        'assertListEqual', 'assertTupleEqual', 'assertSequenceEqual',
+        'assertDictEqual', 'assertSetEqual', 'assertCountEqual',
+        'assertAlmostEqual', 'assertNotAlmostEqual', 'assertIs', 'assertIsNot',
+    )
+    if not name.startswith(('self.', 'unittest.TestCase.')) or method not in literal_methods:
+        return False
+    arguments = call.args[1:] if name.startswith('unittest.TestCase.') else call.args
+    if any(kw.arg is None for kw in call.keywords):
+        return False
+    assertion = getattr(unittest.TestCase(), method)
+    try:
+        bound = inspect.signature(assertion).bind(*arguments, **{kw.arg: kw.value for kw in call.keywords})
+        values = {parameter: ast.literal_eval(value) for parameter, value in bound.arguments.items() if parameter != 'msg'}
+        # Only singleton literals prove identity; other literals can be interned.
+        if method in ('assertIs', 'assertIsNot') and any(value is not None and type(value) is not bool for value in values.values()):
+            return False
+        assertion(**values)
+    except AssertionError:
+        return True
+    except (ValueError, TypeError, SyntaxError, OverflowError):
+        # Unknown expressions and unsupported argument forms prove no failure.
+        return False
+    return False
+
+
+def exit_fails(call):
+    system_exit = call_name(call) == 'sys.exit'
+    if not call.args and not call.keywords:
+        return not system_exit
+    if len(call.args) != 1 or call.keywords:
+        return True
+    try:
+        status = ast.literal_eval(call.args[0])
+    except (ValueError, TypeError):
+        return True
+    return not (system_exit and status is None or isinstance(status, int) and status == 0)
+
+
 def fails(statements):
     """Recognize explicit failure, including common test failure helpers."""
     for statement in statements:
@@ -76,12 +123,13 @@ def fails(statements):
         if isinstance(statement, ast.Assert) and isinstance(statement.test, ast.Constant) and not statement.test.value:
             return True
         if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
-            name = call_name(statement.value)
-            if name in ('self.fail', 'pytest.fail', 'sys.exit', 'os._exit', 'unittest.TestCase.fail'):
+            call = statement.value
+            name = call_name(call)
+            if name in ('self.fail', 'pytest.fail', 'unittest.TestCase.fail'):
                 return True
-            method = name.split('.')[-1]
-            if (name.startswith(('self.', 'unittest.TestCase.')) and method.startswith('assert')
-                    and method in unittest.TestCase.__dict__):
+            if name in ('sys.exit', 'os._exit') and exit_fails(call):
+                return True
+            if assertion_fails(call):
                 return True
     return False
 
@@ -420,22 +468,52 @@ def shell_origin(text, bindings, cwd=UNKNOWN):
     return UNKNOWN
 
 
+def shell_control_parts(text):
+    """Keep raw word spans separate from unquoted shell control operators."""
+    quote = None
+    escaped = comment = False
+    start = index = 0
+    while index < len(text):
+        char = text[index]
+        if comment and char != '\n':
+            index += 1
+            continue
+        if escaped:
+            escaped = False
+        elif char == '\\' and quote != "'":
+            escaped = True
+        elif char == quote:
+            quote = None
+        elif char in ('"', "'") and quote is None:
+            quote = char
+        elif quote is None:
+            if char == '#' and (index == 0 or text[index - 1].isspace()):
+                comment = True
+            elif char in ';&|\n':
+                yield text[start:index], False, start
+                operator = text[index:index + 2] if text[index:index + 2] in ('&&', '||') else char
+                yield operator, True, index
+                index += len(operator)
+                start = index
+                comment = False
+                continue
+        index += 1
+    yield text[start:], False, start
+
+
 def shell_branches(text):
     """Collect commands and their control depth in the arms of a shell if body.
 
     Nested control structures cannot establish an unconditional failure. This bounded token pass handles the guard forms used by the tests, without evaluating shell code or treating quoted command arguments as keywords.
     """
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=';&|\n')
-    lexer.whitespace = ' \t\r'
-    lexer.whitespace_split = True
     commands = [[], []]
     branch = depth = 0
     connector = ''
     pending = []
-    tokens = (part for token in lexer
-              for part in (re.findall(r'&&|\|\||[;&|\n]', token) if re.fullmatch(r'[;&|\n]+', token) else [token]))
-    for token in itertools.chain(tokens, [';']):
-        if token not in (';', '\n', '&&', '||', '&', '|'):
+    tokens = ((token, control) for part, control, _ in shell_control_parts(text)
+              for token in ([part] if control else shell_tokens(part)))
+    for token, control in itertools.chain(tokens, [(';', True)]):
+        if not control:
             pending.append(token)
             continue
         words, pending = pending, []
@@ -484,7 +562,9 @@ def shell_swallowed_read(lines, index, bindings, cwd):
         if not any(shell_origin(target, bindings, cwd) == REPOSITORY for target in targets):
             continue
         variable = assignment[1]
-        for later in lines[index + 1:]:
+        end = assignment.start(2) + substitution.end()
+        same_line = (part for part, control, start in shell_control_parts(lines[index]) if not control and start >= end)
+        for later in itertools.chain(same_line, lines[index + 1:]):
             if re.match(r'\s*(?:export |local )?' + re.escape(variable) + r'=', later):
                 break
             if re.search(r'\$\{?' + re.escape(variable) + r'\b', later) and shell_assertion(later):
@@ -605,6 +685,43 @@ def scan_tree(root):
 
 
 class HollowAssertionTests(unittest.TestCase):
+    def test_passing_handler_calls_do_not_hide_swallowed_reads(self):
+        passing = ('self.assertTrue(True)', 'sys.exit(0)', 'sys.exit()', 'sys.exit(None)',
+                   'sys.exit(False)', 'os._exit(0)', 'os._exit(False)',
+                   'self.assertEqual(1, 1)', 'self.assertTrue(x)',
+                   'self.assertFalse(False)', 'self.assertIsNone(None)',
+                   'unittest.TestCase.assertEqual(self, 1, 1)', 'self.assertNotEqual(1, 2)',
+                   'self.assertIn(x, values)', 'self.assertTrue(expr=True)',
+                   'self.assertIsNotNone(1)', 'self.assertGreater(2, 1)',
+                   'self.assertIn(1, [1])', 'self.assertAlmostEqual(1, 1)',
+                   'self.assertEqual(*values)', 'self.assertEqual(**values)',
+                   'self.assertIs(1, 1)')
+        for call in passing:
+            with self.subTest(call=call):
+                source = "try:\n    (ROOT / 'a').read_text()\nexcept FileNotFoundError:\n    " + call
+                self.assertEqual(['swallowed-read'], [hit.shape for hit in scan_python(source)])
+        source = "if (ROOT / 'a').exists():\n    assert check()\nelse:\n    self.assertEqual(1, 1)"
+        self.assertEqual(['conditional-skip'], [hit.shape for hit in scan_python(source)])
+
+    def test_quoted_shell_operators_do_not_establish_failure(self):
+        for argument in ("';'", "'&&'", "'||'", "'|'", '";"', r'\;'):
+            with self.subTest(argument=argument):
+                source = ('if [ -f "$ROOT/a" ]; then\n    grep guard "$ROOT/a"\nelse\n'
+                          f"    printf '%s\\n' {argument} exit 1\nfi")
+                self.assertEqual(['conditional-skip'], [hit.shape for hit in scan_shell(source)])
+        source = ('if [ -f "$ROOT/a" ]; then\n    grep guard "$ROOT/a"\nelse\n'
+                  "    printf '%s\\n' prefix';' exit 1\nfi")
+        self.assertEqual(['conditional-skip'], [hit.shape for hit in scan_shell(source)])
+
+    def test_same_line_swallowed_read_assertions(self):
+        for suffix in ('; [[ "$text" != *danger* ]]', ' && [[ "$text" != *danger* ]]',
+                       '; assert_contains "${text}" guard', ' || check_text "$text"'):
+            with self.subTest(suffix=suffix):
+                source = 'text=$(cat "$ROOT/missing" 2>/dev/null || true)' + suffix
+                self.assertEqual(['swallowed-read'], [hit.shape for hit in scan_shell(source)])
+        source = 'text="$(cat "$ROOT/missing" || :)"; grep guard <<< "$text"'
+        self.assertEqual(['swallowed-read'], [hit.shape for hit in scan_shell(source)])
+
     def test_logging_is_not_explicit_failure(self):
         for logger in ('logging.error', 'logging.fatal', 'logger.error', 'logger.fail'):
             with self.subTest(logger=logger):
@@ -650,6 +767,7 @@ class HollowAssertionTests(unittest.TestCase):
                 self.assertEqual(1, len(scanner(source)))
 
     def test_directory_creation_does_not_prove_temporary_origin(self):
+        # os.mkdir(p) and p.mkdir(exist_ok=True) already passed at 778f020; retain them as provenance regressions.
         for creation in ('os.makedirs(p, exist_ok=True)', 'os.mkdir(p)', 'p.mkdir()', 'p.mkdir(exist_ok=True)'):
             with self.subTest(creation=creation):
                 source = f"p = ROOT / 'fixture'\n{creation}\nif (p / 'a').exists():\n    assert (p / 'a').read_text()"
@@ -667,10 +785,23 @@ class HollowAssertionTests(unittest.TestCase):
         self.assertEqual(scan_shell('ROOT=$(mktemp -d)\ntext=$(cat "$ROOT/a" || true)\nassert_contains "$text" guard'), [])
         self.assertEqual(scan_shell('X="$TMPDIR/fixture"\ntext=$(cat "$X/a" || true)\nassert_contains "$text" guard'), [])
         self.assertEqual(scan_shell('code=$(sed -n "1p" "$ROOT/a"); echo "$code" | grep guard || true'), [])
+        for assignment in ('text=$(cat "$ROOT/a" || true)', 'text="$(cat "$ROOT/a" || true)"'):
+            for suffix in ('; echo "$text"', '; text=fixture; [[ "$text" != *danger* ]]',
+                           ' && text=fixture; assert_contains "$text" guard'):
+                with self.subTest(assignment=assignment, suffix=suffix):
+                    self.assertEqual(scan_shell(assignment + suffix), [])
+        self.assertEqual(scan_shell('ROOT=$(mktemp -d)\ntext=$(cat "$ROOT/a" || true); [[ "$text" != *danger* ]]'), [])
 
     def test_explicit_failure_helpers_and_nested_shell_commands(self):
         for failure in ("self.fail('missing')", "pytest.fail('missing')", 'sys.exit(1)', 'assert False',
-                        "self.assertTrue(False, 'missing')", "unittest.TestCase.assertEqual(self, 1, 0)", 'raise'):
+                        'sys.exit(-1)', 'sys.exit(status)', "sys.exit('missing')", 'sys.exit(True)',
+                        'os._exit(1)', 'os._exit()', 'os._exit(None)',
+                        "self.assertTrue(False, 'missing')", 'self.assertFalse(True)',
+                        'self.assertIsNone(1)', 'self.assertIsNotNone(None)',
+                        'self.assertTrue(expr=False, msg=message)', 'self.assertEqual(first=1, second=0)',
+                        'self.assertNotEqual(1, 1)', 'self.assertGreater(0, 1)',
+                        'self.assertIn(1, [])', 'self.assertIs(None, False)', 'self.assertIsNot(None, None)',
+                        "unittest.TestCase.assertEqual(self, 1, 0)", 'raise'):
             with self.subTest(failure=failure):
                 self.assertEqual(scan_python("try:\n    (ROOT / 'a').read_text()\nexcept FileNotFoundError:\n    " + failure), [])
         source = 'if [ -f "$ROOT/a" ]; then\n    pass=$((pass + 1))\nelse\n    fail=$((fail + 1))\n    messages+=("missing")\n    exit 1\nfi'
