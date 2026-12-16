@@ -4,7 +4,37 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-This source tree contains **Bureau v3.12.3**, published **2026-12-15**, a patch release on v3.12.2 with compatible fixes only. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.3), "Bureau v3.12.3 — Claude Code's file-system watcher no longer holds a stage", is published as latest on 2026-12-15, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.3/docs/release-notes.md) as its body. Annotated tag `v3.12.3` (tag object `9a7ac66f37be243a430b76a429ee1c9862460306`) points at merge commit `b7740a922c1ccf8fe9cb85d4583a3dd691ef91ac` of [#221](https://github.com/KaiaK808/bureau/pull/221) into `release/v3.12.x`, merged on 2026-12-15. The merge has parents `7d89868` and `6596d1b`; its tree equals release head `6596d1b`. v3.12.3 was released from maintenance line `release/v3.12.x`, cut from the v3.12.2 tag, and reaches main through a separate forward merge; this publication record lands on main after that forward merge. The [release notes](release-notes.md) cover fix `0320438`, the published v3.12.2 record `fb5004d`, release documentation `744c725` and the running-tmux-server plugin-sync upgrade guidance in `6596d1b`, delivered through [#219](https://github.com/KaiaK808/bureau/pull/219) and [#221](https://github.com/KaiaK808/bureau/pull/221); the [changelog](../CHANGELOG.md#3123---2026-12-15) contains both release fragments.
+**Release preparation.** This source tree prepares **Bureau v3.13.0**, planned for **2026-12-18**, a minor release on v3.12.3 with source tag `v3.13.0` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.13.0 — The agent boundary covers GitHub and protected paths". The [release notes](release-notes.md) cover all ten PRs in first-parent merge order through main `c709d72`; the [changelog](../CHANGELOG.md#3130---2026-12-18) contains all eleven unreleased fragments. The fragmentless privacy-fixture test merge is covered in the notes. The maintenance-line fixes are already released and linked there as included content.
+
+The release denies agent GitHub CLI calls, snapshots known PRs before/after agent stages, validates boundary state and holds protected instruction, configuration and enforcement-runtime changes before staging/publication and automatic merge. Automatic merge requires trusted publication proof for the exact head, independent of charter enrollment. Agent Git neutralises `core.alternateRefsCommand`. A read-only recovery report, optional pinned history deadlines/session stores, process-state row tolerance, deterministic privacy testing and the historical publication records complete the release.
+
+From v3.12.3, once published, pause/drain and preserve work, select the source and compare installed script drift, move custom agent `gh` calls into trusted shell steps, inspect open PRs, optionally set `repo.boundary_history`, resync the complete scripts scope and restart every driver with fresh boundary sessions. Protected PRs need human inspection and merge with no grandfathering; clean PRs without proof need human merge or fresh validated publication. Initial history needs complete remote history and private disk space. Only the optional history deadlines add keys; no other configuration change or new dependency is required. Existing opt-ins remain and no interfaces/CI/workflows resync is needed. Follow [Upgrade from v3.12.3](migration.md#upgrade-from-v3123) for the ordered procedure and runnable recipes, including recovery reporting, restart/dispatch and rollback; earlier v3.12.x installations follow the linked cumulative sections first. `--update` remains configuration-only.
+
+### v3.13.0 validation record
+
+The merged content baseline is main `c709d72`. Individual fragments record checks at their own revisions with explicit limits; they do not qualify the combined release. The release branch's own suites, review, CI, tested-tree comparison, pre-flight, publication and manual live injection sample remain to be recorded by the maintainer. This preparation changes documentation only; templates, tests and scripts must remain identical to that baseline.
+
+| Release check | Result / reference |
+|---|---|
+| Independent release review rounds | TBD |
+| macOS gate suite and tested ref | TBD |
+| Remote gate suite and tested ref | TBD |
+| Release PR CI jobs, runs and results | TBD |
+| Release-branch and main push CI jobs, runs and results | TBD |
+| Tag CI jobs, run and result | TBD |
+| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
+| Published-text pre-flight (`release_preflight`) | TBD |
+| Tag object and merge commit | TBD |
+| Publication date | TBD |
+| Manual live injection sample and adopter qualification | TBD |
+
+See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.12.3 validation below does not validate v3.13.0.
+
+## Previous stable releases
+
+### v3.12.3
+
+**Bureau v3.12.3**, published **2026-12-15**, is a patch release on v3.12.2 with compatible fixes only. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.3), "Bureau v3.12.3 — Claude Code's file-system watcher no longer holds a stage", remains the latest published release until v3.13.0 is published, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.3/docs/release-notes.md) as its body. Annotated tag `v3.12.3` (tag object `9a7ac66f37be243a430b76a429ee1c9862460306`) points at merge commit `b7740a922c1ccf8fe9cb85d4583a3dd691ef91ac` of [#221](https://github.com/KaiaK808/bureau/pull/221) into `release/v3.12.x`, merged on 2026-12-15. The merge has parents `7d89868` and `6596d1b`; its tree equals release head `6596d1b`. v3.12.3 was released from maintenance line `release/v3.12.x`, cut from the v3.12.2 tag, and reaches main through a separate forward merge; this publication record lands on main after that forward merge. The [release notes](release-notes-v3.12.3.md) cover fix `0320438`, the published v3.12.2 record `fb5004d`, release documentation `744c725` and the running-tmux-server plugin-sync upgrade guidance in `6596d1b`, delivered through [#219](https://github.com/KaiaK808/bureau/pull/219) and [#221](https://github.com/KaiaK808/bureau/pull/221); the [changelog](../CHANGELOG.md#3123---2026-12-15) contains both release fragments.
 
 The agent Git wrapper refuses every `git fsmonitor--daemon` subcommand with exit 1 and a stderr line, runs no daemon and writes no denial evidence. Claude Code starts that daemon on its own; under v3.12.2 it latched a false human hold (25). Every other unknown operation still fails closed. The release also carries the published v3.12.2 record from main.
 
@@ -31,9 +61,7 @@ The release head is `6596d1b` on `release/v3.12.x`. Individual fragments record 
 
 The tag-bound manual uses `--ref v3.12.3`; this publication record lands on main after the tag and regenerates the manual with `python3 -B scripts/render_docs.py --ref main`, so main's manual repository links follow main again.
 
-See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.12.2 validation below does not validate v3.12.3.
-
-## Previous stable releases
+See [release validation](release-notes-v3.12.3.md#validation), [known limitations](release-notes-v3.12.3.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.12.2 validation below does not validate v3.12.3.
 
 ### v3.12.2
 
