@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="4c993151fe5d690da9450c9a9ba56178e4a642161c2e5b033c54ce5c9e2fc267">
+<meta name="bureau-source-sha256" content="40da260aa918bd5d0c733750b9dac232fcc12b98f0c402131a4a4b89e581560c">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -396,10 +396,12 @@ record</td>
 focused offline checks at their own revisions, including Python 3.9/3.14
 boundary regressions, negative controls, isolated local Git recovery
 fixtures, individual protected-path methods, alternate-reference probes
-on Git 2.50.1 and mocked process-listing tolerance/failure controls. The
-protected-tree fragment explicitly records a persisted-pin status method
-still failing its missing optional paths/history_limits cases; it does
-not claim that compatibility resolved. Publication-record validation is
+on Git 2.50.1 and mocked process-listing tolerance/failure controls. At
+the protected-tree fragment's validation revision, the persisted-pin
+status test incorrectly required the optional <code>paths</code> and
+<code>history_limits</code> fields; commit <code>e84301e</code> in #213
+corrected those expectations before merge. Suites on the combined
+release candidate remain TBD. Publication-record validation is
 historical and maintainer-supplied. Full suites, hosted cross-platform
 execution, authenticated network behavior, live providers,
 unwritable-storage durability, other Git versions and large-repository
