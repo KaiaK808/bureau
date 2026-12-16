@@ -1,0 +1,3 @@
+section: Fixed
+
+- Process-state inspection ignores malformed rows belonging to unrelated numeric groups, rejects malformed rows for checked groups, and retries an unreadable group field once with the same arguments and timeout. Errors for malformed rows retain their existing text and add a fixed row-shape label without process output; zombie handling is unchanged. **Upgrade:** Compare installed script drift and resync the complete scripts scope; no configuration change is required. Validation: mocked process-listing tests and both tolerance and fail-closed mutation controls; full suite, hosted macOS/Linux and live installation verification remain separate.

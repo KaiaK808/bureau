@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f6fbff1e28baba4173b0008f039e036b05be2188296088c275005341f4e22eb8">
+<meta name="bureau-source-sha256" content="fcd6171208ce292058b58b174ba1d77c11623975b47aeb28c6ed622d07b25f58">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -586,14 +586,22 @@ successful signal-0 probes and EPERM, allowing asynchronously killed
 members to exit before inspection. ESRCH within the deadline proves
 absence. Only when the deadline expires with a successful last probe
 does the check use bounded macOS/Linux <code>ps -axo pgid=,stat=</code>
-inspection: no visible non-zombie members means gone; a live member or
-unavailable, timed-out or malformed inspection remains uncertain. EPERM
-or another error at the deadline stays uncertain without consulting
-process listings. A failed termination signal still requires ESRCH to
-clear its uncertainty; exit-check inspection cannot override that
-failure. Outside gates also require the leader to be reaped. Before
-spawning, providers, conflict helpers, post-implement hooks, outside
-gates and dispatcher helpers fsync a record in
+inspection: no visible non-zombie members in the checked groups means
+gone; a live member or unavailable or timed-out inspection remains
+uncertain. Numeric group IDs outside the checked set are ignored
+regardless of their state fields. A malformed row for a checked group
+remains uncertain. An unreadable group field causes exactly one fresh
+listing with the same arguments and timeout; the fresh listing replaces
+the first and must contain no unreadable group field. Malformed-row
+errors append the first bad row shape as a fixed label
+(<code>missing state</code>, <code>unreadable state</code>,
+<code>unreadable group</code> or <code>extra fields</code>) without
+process output. EPERM or another error at the deadline stays uncertain
+without consulting process listings. A failed termination signal still
+requires ESRCH to clear its uncertainty; exit-check inspection cannot
+override that failure. Outside gates also require the leader to be
+reaped. Before spawning, providers, conflict helpers, post-implement
+hooks, outside gates and dispatcher helpers fsync a record in
 <code>&lt;git common dir&gt;/bureau/process-holds/</code>; a lock
 distinguishes an active call from unfinished work. Uncertainty leaves
 that record intact, retains leases and worktree registration without
