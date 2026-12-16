@@ -29,7 +29,7 @@ Every new guard test must ship a negative control that fails on the unchanged co
 Every pull request runs the complete Linux suite in four shards and the focused
 macOS manifest in two shards. Pushes to `main`, `release/**` branches and `v*`
 tags, the weekly Monday schedule and manual workflow dispatch run the complete
-macOS suite in seven shards. Check names distinguish `focused` and `full` runs;
+macOS suite in ten shards. Check names distinguish `focused` and `full` runs;
 every job uploads its timing records, including on failure.
 
 Add a new or changed test to [the macOS manifest](tests/macos-manifest.txt) when
@@ -47,8 +47,10 @@ and comments are ignored; unknown entries or an empty manifest fail before any
 test runs. Filtering happens before optional `BUREAU_TEST_SHARD=i/n` balancing.
 Refresh weights from complete successful timing artifacts and recalculate the
 workflow's estimate when changing the manifest. The 56-entry manifest currently
-estimates 89.98 macOS runner-minutes, including four minutes of setup across two
-jobs; hosted queue time is separate.
+estimates 106.83 macOS runner-minutes, including four minutes of setup across two
+jobs, within the 60 to 120 runner-minute budget; hosted queue time is separate.
+
+Every new `tests/test_*.sh` file must arrive with a row in `tests/shard-weights.tsv`; `tests/test_run_shards.sh` rejects missing rows and rows naming missing files, and `python3 -B tests/update_shard_weights.py path/to/test-timings.tsv` adds rows from successful timing records.
 
 `test_run_suite.sh` is deliberately outside the focused manifest although it exercises signals: the orchestrator refuses to run in hosted CI, so its macOS coverage comes from local full runs and the full macOS CI on `main`.
 

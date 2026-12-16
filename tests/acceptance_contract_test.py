@@ -487,7 +487,13 @@ T006 in prose.
             self.assertTrue(cell is None or cell > 0)
         files = sorted(path.name for path in (ROOT / 'tests').glob('test_*.sh'))
         files.append('test_unmeasured_future.sh')
-        for platform, total in (('Linux', 4), ('macOS', 7)):
+        workflow = (ROOT / '.github/workflows/test.yml').read_text()
+        def full_shards(os_name):
+            # The CI matrix is the source of truth for the full shard count.
+            totals = set(__import__('re').findall(r'"os": "' + os_name + r'", "mode": "full", "shard": \d+, "total": (\d+)', workflow))
+            self.assertEqual(len(totals), 1, (os_name, totals))
+            return int(totals.pop())
+        for platform, total in (('Linux', full_shards('ubuntu-latest')), ('macOS', full_shards('macos-latest'))):
             costs = {}
             for name in files:
                 linux, macos = weights.get(name, (None, None))
