@@ -130,7 +130,7 @@ directory. File names may have trailing `#` reason comments; blank/comment lines
 are ignored, unknown names and empty manifests fail. Selection precedes weighted
 sharding; `--list` shows the resulting files without running them. See
 [contributor CI coverage](../CONTRIBUTING.md#ci-coverage) for focused/full events
-and the rule for adding platform tests. Current weights estimate 89.98 macOS
+and the rule for adding platform tests. Current weights estimate 106.83 macOS
 runner-minutes, including four minutes of setup across two jobs.
 
 Set `BUREAU_TEST_TIMINGS=timings.tsv` to record monotonic elapsed seconds (including

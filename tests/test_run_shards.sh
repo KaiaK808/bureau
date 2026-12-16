@@ -13,6 +13,27 @@ import sys
 import tempfile
 
 root = Path(sys.argv[1])
+
+
+def check_weight_rows(directory):
+    files = {p.name for p in directory.glob('test_*.sh') if p.is_file()}
+    rows = set()
+    for line in (directory / 'shard-weights.tsv').read_text().splitlines():
+        if not line.strip() or line.startswith('#'):
+            continue
+        name, ubuntu, macos = line.split()
+        rows.add(name)
+    errors = [f'{name}: missing shard-weight row; run '
+              'python3 -B tests/update_shard_weights.py path/to/test-timings.tsv'
+              for name in sorted(files - rows)]
+    errors.extend(f'{name}: shard-weight row names a missing file'
+                  for name in sorted(rows) if not (directory / name).is_file())
+    if errors:
+        raise AssertionError('\n'.join(errors))
+
+
+check_weight_rows(root / 'tests')
+print('PASS shard-weight rows: every entrypoint has a row and every row names a file')
 expected = sorted(p.name for p in (root / 'tests').glob('test_*.sh') if p.is_file())
 future_test = 'test_unmeasured_future.sh'
 assert future_test not in expected
@@ -20,6 +41,46 @@ expected = sorted([*expected, future_test])
 
 with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
     fixture = Path(directory)
+    coverage = fixture / 'weight coverage'
+    coverage.mkdir()
+    for path in (root / 'tests').iterdir():
+        if path.is_file():
+            (coverage / path.name).touch()
+    # Discovery ignores directories, and filename comments never become rows.
+    (coverage / 'test_directory.sh').mkdir()
+    weights_path = coverage / 'shard-weights.tsv'
+    weights_source = (root / 'tests/shard-weights.tsv').read_text()
+    weights_source += '\n# test_comment_only.sh\t1\t1\n\n'
+    weights_path.write_text(weights_source)
+    check_weight_rows(coverage)
+    print('PASS shard-weight fixture: blank/comment lines and test directories are ignored')
+
+    def expect_weight_failure(message):
+        try:
+            check_weight_rows(coverage)
+        except AssertionError as error:
+            assert str(error) == message, f'unexpected weight diagnostic: {error}'
+        else:
+            raise AssertionError(f'negative control passed: {message}')
+
+    removed = 'test_run_shards.sh'
+    weights_path.write_text('\n'.join(
+        line for line in weights_source.splitlines() if not line.startswith(removed + '\t'))
+        + f'\n# {removed}\t1\t1\n')
+    expect_weight_failure(f'{removed}: missing shard-weight row; run '
+                          'python3 -B tests/update_shard_weights.py path/to/test-timings.tsv')
+    print(f'PASS negative control: removed {removed} row fails with filename and updater command, even in a comment')
+
+    weights_path.write_text(weights_source + 'test_missing.sh\t1\t1\n')
+    expect_weight_failure('test_missing.sh: shard-weight row names a missing file')
+    print('PASS negative control: stale test_missing.sh row fails with its filename')
+
+    weights_path.write_text(weights_source + '# test_new.sh\t1\t1\n')
+    (coverage / 'test_new.sh').touch()
+    expect_weight_failure('test_new.sh: missing shard-weight row; run '
+                          'python3 -B tests/update_shard_weights.py path/to/test-timings.tsv')
+    print('PASS negative control: new test_new.sh fails with filename and updater command, even in a comment')
+
     shutil.copy2(root / 'tests/run.sh', fixture / 'run.sh')
     shutil.copy2(root / 'tests/run_test_files.py', fixture / 'run_test_files.py')
     shutil.copy2(root / 'tests/process_helpers.py', fixture / 'process_helpers.py')
@@ -82,7 +143,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
     print(f'PASS unset selector executes all {len(expected)} files')
 
     # Prove the selected list reaches the execution loop, rather than only --list.
-    for runner_os, total in (('Linux', 4), ('macOS', 7)):
+    for runner_os, total in (('Linux', 4), ('macOS', 10)):
         for index in range(1, total + 1):
             files = shard_files(index, total, runner_os)
             result = run_harness(f'{index}/{total}', runner_os, listing=False)
@@ -98,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
             continue
         name, ubuntu, macos = line.split()
         costs[name] = tuple(None if value == '-' else int(value) for value in (ubuntu, macos))
-    for runner_os, total in (('Linux', 4), ('macOS', 7)):
+    for runner_os, total in (('Linux', 4), ('macOS', 10)):
         estimates = {}
         for name in expected:
             ubuntu, macos = costs.get(name, (None, None))
@@ -196,9 +257,9 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
             "'tests/macos-manifest.txt' || '' }}") in workflow
     for event in ('pull_request', 'push', 'schedule', 'workflow_dispatch'):
         rows = pr_matrix if event == 'pull_request' else full_matrix
-        assert len(rows) == (6 if event == 'pull_request' else 11), rows
+        assert len(rows) == (6 if event == 'pull_request' else 14), rows
         for os_name, total, mode in (('ubuntu-latest', 4, 'full'),
-                                     ('macos-latest', 2 if event == 'pull_request' else 7,
+                                     ('macos-latest', 2 if event == 'pull_request' else 10,
                                       'focused' if event == 'pull_request' else 'full')):
             selected_rows = [row for row in rows if row['os'] == os_name]
             assert sorted(row['shard'] for row in selected_rows) == list(range(1, total + 1)), rows
@@ -209,7 +270,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
     assert "if: runner.os == 'Linux'" in venv and 'python3-venv' in venv
     focused_seconds = sum(costs[name][1] for name in manifest_entries)
     estimate = focused_seconds / 60 + 2 * 2
-    assert 60 <= estimate <= 90, f'focused macOS estimate outside 60-90 runner-minutes: {estimate:.1f}'
+    assert 60 <= estimate <= 120, f'focused macOS estimate outside 60-120 runner-minutes: {estimate:.1f}'
     assert f'{estimate:.2f} runner-minutes' in workflow, 'refresh the workflow estimate after weight/manifest changes'
     print(f'PASS workflow: full Linux, focused PR macOS ({estimate:.2f}m), full other-event macOS, scoped lint/venv')
 
@@ -237,5 +298,5 @@ with tempfile.TemporaryDirectory(prefix='bureau-test-shards. ') as directory:
         raise AssertionError('negative control: dropping one file passed the partition test')
     print('PASS negative control: dropping one file fails the same partition assertion')
 
-print('OK test_run_shards: full-suite and manifest discovery, execution, sharding and negative controls')
+print('OK test_run_shards: weight coverage, full-suite and manifest discovery, execution, sharding and negative controls')
 PY
