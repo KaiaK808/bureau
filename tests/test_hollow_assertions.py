@@ -103,16 +103,24 @@ def assertion_fails(call):
 
 
 def exit_fails(call):
+    """Prove that sys.exit or os._exit ends the process with a nonzero status."""
     system_exit = call_name(call) == 'sys.exit'
-    if not call.args and not call.keywords:
+    if call.keywords or any(isinstance(argument, ast.Starred) for argument in call.args):
+        # Unpacked or keyword arguments hide the status, so they prove no failure.
+        return False
+    if not call.args:
         return not system_exit
-    if len(call.args) != 1 or call.keywords:
+    if len(call.args) != 1:
         return True
     try:
         status = ast.literal_eval(call.args[0])
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, SyntaxError):
+        # A computed status or message is how real handlers fail, so it counts as failure.
         return True
-    return not (system_exit and status is None or isinstance(status, int) and status == 0)
+    if isinstance(status, int):
+        # The process keeps only the low eight bits, so 256 exits with status 0.
+        return status & 0xFF != 0
+    return not (system_exit and status is None)
 
 
 def fails(statements):
@@ -688,6 +696,7 @@ class HollowAssertionTests(unittest.TestCase):
     def test_passing_handler_calls_do_not_hide_swallowed_reads(self):
         passing = ('self.assertTrue(True)', 'sys.exit(0)', 'sys.exit()', 'sys.exit(None)',
                    'sys.exit(False)', 'os._exit(0)', 'os._exit(False)',
+                   'sys.exit(*[0])', 'sys.exit(*[])', 'os._exit(*[0])', 'sys.exit(256)', 'os._exit(256)',
                    'self.assertEqual(1, 1)', 'self.assertTrue(x)',
                    'self.assertFalse(False)', 'self.assertIsNone(None)',
                    'unittest.TestCase.assertEqual(self, 1, 1)', 'self.assertNotEqual(1, 2)',
@@ -794,7 +803,7 @@ class HollowAssertionTests(unittest.TestCase):
 
     def test_explicit_failure_helpers_and_nested_shell_commands(self):
         for failure in ("self.fail('missing')", "pytest.fail('missing')", 'sys.exit(1)', 'assert False',
-                        'sys.exit(-1)', 'sys.exit(status)', "sys.exit('missing')", 'sys.exit(True)',
+                        'sys.exit(-1)', 'sys.exit(status)', "sys.exit('missing')", 'sys.exit(True)', 'sys.exit(257)',
                         'os._exit(1)', 'os._exit()', 'os._exit(None)',
                         "self.assertTrue(False, 'missing')", 'self.assertFalse(True)',
                         'self.assertIsNone(1)', 'self.assertIsNotNone(None)',
