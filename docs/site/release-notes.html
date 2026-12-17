@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="d32482dce188dfa9f0314e85fe30b8d8ed794dd806cc0b943dbb5b5a0b8aca9c">
+<meta name="bureau-source-sha256" content="028661a0b261f888793f2e26af81eef13e5749e0947ab8dbe090e7f35a9a62b3">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -32,11 +32,12 @@ href="https://github.com/KaiaK808/bureau/pull/217">#217</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/218">#218</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/220">#220</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/222">#222</a>, <a
-href="https://github.com/KaiaK808/bureau/pull/223">#223</a> and <a
-href="https://github.com/KaiaK808/bureau/pull/224">#224</a> in
-first-parent merge order, through main <code>910d852</code>. The <a
+href="https://github.com/KaiaK808/bureau/pull/223">#223</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/224">#224</a> and <a
+href="https://github.com/KaiaK808/bureau/pull/225">#225</a> in
+first-parent merge order, through main <code>abc26d6</code>. The <a
 href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3130---2026-12-18">changelog</a> collects all
-thirteen unreleased fragments. The test-only merge #220 has no fragment
+fourteen unreleased fragments. The test-only merge #220 has no fragment
 and is covered below. This content accumulated on main alongside the
 v3.12 maintenance releases; it is not a linear range of changes made
 after the v3.12.3 publication.</p>
@@ -170,6 +171,14 @@ Checked groups remain strict; an unreadable group field triggers one
 retry with the same arguments and timeout. Errors retain their existing
 text with a fixed row-shape label and no process output. Zombie handling
 is unchanged.</p>
+<p><strong>Disabled nonessential Claude traffic in background stages
+(#225).</strong> Every background Claude child Bureau launches gets
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> forced after
+environment filtering, preventing background plugin and marketplace sync
+from calling Git inside a stage and reaching the agent boundary. A
+parent value cannot relax the guard; Codex children and interactive
+Claude outside Bureau are unchanged. Live Claude behavior was not
+tested.</p>
 <p><strong>Included from the v3.12 maintenance line.</strong> The fixes
 already released in <a href="release-notes-v3.12.1.html">v3.12.1</a>, <a
 href="release-notes-v3.12.2.html">v3.12.2</a> and <a
@@ -287,9 +296,9 @@ worker reuse needs Git 2.38+ and the shared scheduler needs Node 18+.
 Existing authenticated provider/GitHub CLI requirements remain in the
 trusted shell. <code>agents.merge_mode</code> keeps its existing
 <code>auto</code> default and the unattended Claude advisor remains off
-unless explicitly enabled. The optional plugin-sync workaround from the
-previous upgrade remains opt-in; this release does not set it by
-default.</p>
+unless explicitly enabled. Bureau's Claude provider now forces
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> for its own
+background children; no new configuration key is added.</p>
 <p>Boundary failures reuse 18 (required remote/PR reads), 20 (fresh
 preparation), 24 (unavailable boundary or invalid configuration) and 25
 (human hold). Protected-path findings take precedence over a provider
@@ -311,6 +320,10 @@ boundary sessions before dispatch. Frozen validators, private checksums
 and history stores must use the same version. No interfaces, CI or
 workflows resync is required; <code>--update</code> alone changes
 configuration only.</p>
+<p>After the scripts resync, the optional manual
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> step from the <a
+href="migration.html#upgrade-from-v3122">v3.12.3 upgrade guide</a> is no
+longer needed, and leaving it set is harmless.</p>
 <p>Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the
 existing <a href="migration.html#upgrade-from-v3120">v3.12.1 upgrade</a>,
 <a href="migration.html#upgrade-from-v3121">v3.12.2 upgrade</a> and <a
@@ -334,7 +347,7 @@ ownership and remote refs, diagnose and start fresh sessions before
 dispatch. Returning to v3.12.3 removes these new GitHub/protected-path
 guards and cannot undo remote effects.</p>
 <h2 id="validation">Validation</h2>
-<p>The merged content baseline is main <code>910d852</code>. Changes
+<p>The merged content baseline is main <code>abc26d6</code>. Changes
 follow first-parent merge order:</p>
 <table>
 <thead>
@@ -403,6 +416,12 @@ record</td>
 <td><code>910d852</code></td>
 <td>CI weight coverage and refreshed macOS weights, ten full-suite
 shards and focused budget</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/225">#225</a></td>
+<td><code>abc26d6</code></td>
+<td>Forced nonessential-traffic guard for every background Claude
+child</td>
 </tr>
 </tbody>
 </table>
@@ -485,7 +504,7 @@ verification</a> and the <a
 href="releases.html#pre-flight-the-published-text">published-text
 pre-flight</a>. This release preparation changes documentation only;
 templates, tests and scripts must remain identical to
-<code>910d852</code>. The manual live injection sample remains a
+<code>abc26d6</code>. The manual live injection sample remains a
 separate checklist item.</p>
 <h2 id="known-limitations">Known limitations</h2>
 <ul>
@@ -509,10 +528,8 @@ policy boundaries.</li>
 disk space. Abnormal termination, live/reused owner PIDs, locked stores
 or removal failures can delay cleanup. Large-repository cost and
 durability on unwritable storage remain unqualified.</li>
-<li>Claude Code's background plugin sync may still reach the Git wrapper
-and hold a stage. The <a href="migration.html#upgrade-from-v3122">optional
-launch-environment and running-tmux-server workaround</a> remains
-available; this source does not enable it automatically.</li>
+<li>Live Claude behavior with the forced nonessential-traffic guard was
+not tested.</li>
 <li>Focused offline records and historical patch validation do not
 establish combined-release, live-provider, manual injection or adopter
 qualification. Existing askpass, redaction/scanner, merge-charter and

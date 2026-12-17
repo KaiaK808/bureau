@@ -160,7 +160,7 @@ Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.
    }
    ```
 
-   Values are exact integer seconds: `initial_fetch_seconds` defaults to 600, range 30 to 7200; `incremental_fetch_seconds` and `read_seconds` each default to 120, range 10 to 1800. Unknown keys, invalid types, nulls and out-of-range values refuse preparation with 24. Omitted settings use defaults. Review any configuration PR under the human protected-path procedure in step 4, then make the trusted launch configuration available before fresh preparation. Settings are pinned once from the initial trusted configuration alongside the remote hook policy; later candidate edits cannot change them mid-session. There is no other configuration change. Semgrep, Trivy, merge-charter enrollment, acceptance declarations and local log scan/export stay opt-in; test-wrapper stage routing stays dormant. `agents.merge_mode` remains `auto` by default, the unattended Claude advisor remains off unless opted in, and the previous optional plugin-sync workaround remains opt-in. The new boundary enforcement and automatic merge proof checks have no opt-out.
+   Values are exact integer seconds: `initial_fetch_seconds` defaults to 600, range 30 to 7200; `incremental_fetch_seconds` and `read_seconds` each default to 120, range 10 to 1800. Unknown keys, invalid types, nulls and out-of-range values refuse preparation with 24. Omitted settings use defaults. Review any configuration PR under the human protected-path procedure in step 4, then make the trusted launch configuration available before fresh preparation. Settings are pinned once from the initial trusted configuration alongside the remote hook policy; later candidate edits cannot change them mid-session. There is no other configuration change. Semgrep, Trivy, merge-charter enrollment, acceptance declarations and local log scan/export stay opt-in; test-wrapper stage routing stays dormant. `agents.merge_mode` remains `auto` by default and the unattended Claude advisor remains off unless opted in. Bureau now forces `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` for its background Claude children; no new configuration key is added. The new boundary enforcement and automatic merge proof checks have no opt-out.
 
 6. **Preview and apply the complete scripts scope as one set.** Request the scope in the assistant you use:
 
@@ -190,6 +190,8 @@ Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.
    ```
 
    Install the boundary, configuration, provider, review-policy, process, runtime, conflict, stage and upstream publication helpers with the rest of the scripts scope together. No interfaces, CI or workflows resync is needed from v3.12.3. `/bureau-init --update` remains configuration-only. Frozen validators, private checksums and session history stores must use the same version; do not resume pre-upgrade stage sessions or reuse their pins.
+
+   After the scripts resync, the optional manual `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` step from the [v3.12.3 upgrade guide](#upgrade-from-v3122) is no longer needed, and leaving it set is harmless.
 
 7. **Diagnose and reconcile killed-stage leftovers while writers stay stopped.** Diagnose the mode actually used; for any selected ticket with leftovers, set `ISSUE` to its identifier and run the new explicit report:
 

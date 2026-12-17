@@ -2,7 +2,7 @@
 
 **Release preparation · planned 2026-12-18 · source tag `v3.13.0` once published.** v3.13.0 is a minor release on [v3.12.3](release-notes-v3.12.3.md). Tagging and publication remain separate maintainer operations.
 
-The release includes [#210](https://github.com/KaiaK808/bureau/pull/210), [#211](https://github.com/KaiaK808/bureau/pull/211), [#212](https://github.com/KaiaK808/bureau/pull/212), [#213](https://github.com/KaiaK808/bureau/pull/213), [#216](https://github.com/KaiaK808/bureau/pull/216), [#217](https://github.com/KaiaK808/bureau/pull/217), [#218](https://github.com/KaiaK808/bureau/pull/218), [#220](https://github.com/KaiaK808/bureau/pull/220), [#222](https://github.com/KaiaK808/bureau/pull/222), [#223](https://github.com/KaiaK808/bureau/pull/223) and [#224](https://github.com/KaiaK808/bureau/pull/224) in first-parent merge order, through main `910d852`. The [changelog](../CHANGELOG.md#3130---2026-12-18) collects all thirteen unreleased fragments. The test-only merge #220 has no fragment and is covered below. This content accumulated on main alongside the v3.12 maintenance releases; it is not a linear range of changes made after the v3.12.3 publication.
+The release includes [#210](https://github.com/KaiaK808/bureau/pull/210), [#211](https://github.com/KaiaK808/bureau/pull/211), [#212](https://github.com/KaiaK808/bureau/pull/212), [#213](https://github.com/KaiaK808/bureau/pull/213), [#216](https://github.com/KaiaK808/bureau/pull/216), [#217](https://github.com/KaiaK808/bureau/pull/217), [#218](https://github.com/KaiaK808/bureau/pull/218), [#220](https://github.com/KaiaK808/bureau/pull/220), [#222](https://github.com/KaiaK808/bureau/pull/222), [#223](https://github.com/KaiaK808/bureau/pull/223), [#224](https://github.com/KaiaK808/bureau/pull/224) and [#225](https://github.com/KaiaK808/bureau/pull/225) in first-parent merge order, through main `abc26d6`. The [changelog](../CHANGELOG.md#3130---2026-12-18) collects all fourteen unreleased fragments. The test-only merge #220 has no fragment and is covered below. This content accumulated on main alongside the v3.12 maintenance releases; it is not a linear range of changes made after the v3.12.3 publication.
 
 ## What changed since v3.12.3
 
@@ -31,6 +31,8 @@ Every automatic merge independently requires a clean protected-path scan and a t
 **Intermediate protected-history trees (#213).** Required validation imports intermediate unpublished trees even when the final tip restores a trusted tree or an earlier provenance check imported only commits. Edit-then-restore remains a human hold. The merge harness resolves its source when sourced, and the reused-temp askpass fixture establishes its frozen validator through the real shell before checking refusal on the next pass.
 
 **Process-state row tolerance (#222).** Malformed rows for unrelated numeric process groups no longer invalidate inspection. Checked groups remain strict; an unreadable group field triggers one retry with the same arguments and timeout. Errors retain their existing text with a fixed row-shape label and no process output. Zombie handling is unchanged.
+
+**Disabled nonessential Claude traffic in background stages (#225).** Every background Claude child Bureau launches gets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` forced after environment filtering, preventing background plugin and marketplace sync from calling Git inside a stage and reaching the agent boundary. A parent value cannot relax the guard; Codex children and interactive Claude outside Bureau are unchanged. Live Claude behavior was not tested.
 
 **Included from the v3.12 maintenance line.** The fixes already released in [v3.12.1](release-notes-v3.12.1.md), [v3.12.2](release-notes-v3.12.2.md) and [v3.12.3](release-notes-v3.12.3.md) reached main through [#209](https://github.com/KaiaK808/bureau/pull/209), #216 and #223. They are included here as previously released fixes.
 
@@ -66,13 +68,15 @@ The complete scripts scope updates existing runtime helpers together; no new run
 | `core.alternateRefsCommand` in agent Git | Fixed trusted no-op; no operator Git configuration change. |
 | Existing optional features | Semgrep, Trivy, merge-charter enrollment, acceptance declarations and local log scan/export stay opt-in; test-wrapper stage routing stays dormant. |
 
-There is no other configuration change or new dependency. Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required; merge-only worker reuse needs Git 2.38+ and the shared scheduler needs Node 18+. Existing authenticated provider/GitHub CLI requirements remain in the trusted shell. `agents.merge_mode` keeps its existing `auto` default and the unattended Claude advisor remains off unless explicitly enabled. The optional plugin-sync workaround from the previous upgrade remains opt-in; this release does not set it by default.
+There is no other configuration change or new dependency. Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required; merge-only worker reuse needs Git 2.38+ and the shared scheduler needs Node 18+. Existing authenticated provider/GitHub CLI requirements remain in the trusted shell. `agents.merge_mode` keeps its existing `auto` default and the unattended Claude advisor remains off unless explicitly enabled. Bureau's Claude provider now forces `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` for its own background children; no new configuration key is added.
 
 Boundary failures reuse 18 (required remote/PR reads), 20 (fresh preparation), 24 (unavailable boundary or invalid configuration) and 25 (human hold). Protected-path findings take precedence over a provider timeout with 25; cancellation remains 130. Other command denials retain timeout 124 and cancellation 130 precedence. No numeric exit is added. See [exit codes](exit-codes.md).
 
 ## Upgrade an existing installation
 
 **From v3.12.3, once v3.13.0 is published.** Follow the single ordered [Upgrade from v3.12.3](migration.md#upgrade-from-v3123): pause/drain and preserve work, select the source and compare installed drift, move custom agent `gh` calls to trusted shell steps, inspect open PRs, optionally set history deadlines and check history/disk requirements, preview/apply the complete scripts scope with `/bureau-init --resync-scripts` (`$bureau-init --resync-scripts` in Codex), diagnose/reconcile leftovers, then restart all drivers with fresh boundary sessions before dispatch. Frozen validators, private checksums and history stores must use the same version. No interfaces, CI or workflows resync is required; `--update` alone changes configuration only.
+
+After the scripts resync, the optional manual `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` step from the [v3.12.3 upgrade guide](migration.md#upgrade-from-v3122) is no longer needed, and leaving it set is harmless.
 
 Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.1 upgrade](migration.md#upgrade-from-v3120), [v3.12.2 upgrade](migration.md#upgrade-from-v3121) and [v3.12.3 upgrade](migration.md#upgrade-from-v3122) sections as applicable, then this procedure.
 
@@ -84,7 +88,7 @@ For rollback, pause dispatch, drain/stop drivers and follow the [restore procedu
 
 ## Validation
 
-The merged content baseline is main `910d852`. Changes follow first-parent merge order:
+The merged content baseline is main `abc26d6`. Changes follow first-parent merge order:
 
 | PR | Merge commit | Change |
 |---|---|---|
@@ -99,6 +103,7 @@ The merged content baseline is main `910d852`. Changes follow first-parent merge
 | [#222](https://github.com/KaiaK808/bureau/pull/222) | `a3cf96d` | Process-state row tolerance |
 | [#223](https://github.com/KaiaK808/bureau/pull/223) | `c709d72` | Forward merge of v3.12.3 maintenance line and publication record |
 | [#224](https://github.com/KaiaK808/bureau/pull/224) | `910d852` | CI weight coverage and refreshed macOS weights, ten full-suite shards and focused budget |
+| [#225](https://github.com/KaiaK808/bureau/pull/225) | `abc26d6` | Forced nonessential-traffic guard for every background Claude child |
 
 The [fragments](../CHANGELOG.md#3130---2026-12-18) record focused offline checks at their own revisions, including Python 3.9/3.14 boundary regressions, negative controls, isolated local Git recovery fixtures, individual protected-path methods, alternate-reference probes on Git 2.50.1 and mocked process-listing tolerance/failure controls. At the protected-tree fragment's validation revision, the persisted-pin status test incorrectly required the optional `paths` and `history_limits` fields; commit `e84301e` in #213 corrected those expectations before merge. Suites on the combined release candidate remain TBD. Publication-record validation is historical and maintainer-supplied. Full suites, hosted cross-platform execution, authenticated network behavior, live providers, unwritable-storage durability, other Git versions and large-repository history cost are outside those focused records.
 
@@ -118,7 +123,7 @@ The release branch's own validation remains to be run by the maintainer. No comb
 | Publication date | TBD |
 | Manual live injection sample and adopter qualification | TBD |
 
-Before publication, record exact refs and results, run [release tree verification](releases.md#verify-the-tested-release-trees) and the [published-text pre-flight](releases.md#pre-flight-the-published-text). This release preparation changes documentation only; templates, tests and scripts must remain identical to `910d852`. The manual live injection sample remains a separate checklist item.
+Before publication, record exact refs and results, run [release tree verification](releases.md#verify-the-tested-release-trees) and the [published-text pre-flight](releases.md#pre-flight-the-published-text). This release preparation changes documentation only; templates, tests and scripts must remain identical to `abc26d6`. The manual live injection sample remains a separate checklist item.
 
 ## Known limitations
 
@@ -126,5 +131,5 @@ Before publication, record exact refs and results, run [release tree verificatio
 - PR/ref snapshots detect some persistent effects after completion and cannot undo a merge or other remote write. Transient changes between snapshots, other refs and other clones may escape detection; a bypass base push indistinguishable from an independent advance still returns 20.
 - Protected-path enforcement prevents subsequent Bureau publication/automatic merge, not local writes. Held checkouts need human reconciliation; no protected-path exemption exists. Unimported source templates, `SPEC.md` and CI workflows retain their separate policy boundaries.
 - Initial history fetches need complete remote history and private disk space. Abnormal termination, live/reused owner PIDs, locked stores or removal failures can delay cleanup. Large-repository cost and durability on unwritable storage remain unqualified.
-- Claude Code's background plugin sync may still reach the Git wrapper and hold a stage. The [optional launch-environment and running-tmux-server workaround](migration.md#upgrade-from-v3122) remains available; this source does not enable it automatically.
+- Live Claude behavior with the forced nonessential-traffic guard was not tested.
 - Focused offline records and historical patch validation do not establish combined-release, live-provider, manual injection or adopter qualification. Existing askpass, redaction/scanner, merge-charter and acceptance-contract limits continue; no merge gate is relaxed.

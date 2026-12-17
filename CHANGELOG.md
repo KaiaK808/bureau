@@ -12,6 +12,8 @@ Pending changes are recorded in [changes/unreleased/](changes/unreleased/).
 
 ### Changed
 
+- Force `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` after environment filtering for every background Claude child, preventing background plugin and marketplace sync from calling Git inside a stage and reaching the agent boundary. Parent values cannot relax the guard; Codex children and interactive Claude outside Bureau are unchanged. **Upgrade:** Compare installed script drift, resync the scripts scope with `/bureau-init --resync-scripts` (`$bureau-init --resync-scripts` in Codex) and restart drivers; no configuration change. After the resync, the optional manual `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` step from the v3.12.3 upgrade guide is no longer needed, and leaving it set is harmless. Validation: `python3 -B tests/claude_profile_test.py -v` passed 13 tests, including the in-memory line-removal negative control; `python3 -B scripts/render_docs.py`, `python3 -B scripts/changelog.py check` and `git diff --check` passed. The provider adapter's exact child-environment assertions were updated for the guard, and the remote full suite later passed on the pull request head. Live Claude behavior was not tested.
+
 - Refresh the macOS shard weights from measured hosted CI timings, run the full macOS suite in ten shards instead of seven so each shard stays under one hour, and allow the focused pull request macOS set 60 to 120 runner-minutes, since the current weights estimate about 107. **Upgrade:** no adopting-repository action or asset resync is required; this changes only Bureau's own CI.
 
 ### Fixed

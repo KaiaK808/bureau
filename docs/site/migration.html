@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="7a242a283c56e25951c168a8f75f7a6288d52d832c3defdfeacab8d456741203">
+<meta name="bureau-source-sha256" content="237dc74c6c9e13aa5d99622b3b9ee619a8697b0db5c1f33c484df7f466bd381c">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -427,10 +427,12 @@ policy; later candidate edits cannot change them mid-session. There is
 no other configuration change. Semgrep, Trivy, merge-charter enrollment,
 acceptance declarations and local log scan/export stay opt-in;
 test-wrapper stage routing stays dormant. <code>agents.merge_mode</code>
-remains <code>auto</code> by default, the unattended Claude advisor
-remains off unless opted in, and the previous optional plugin-sync
-workaround remains opt-in. The new boundary enforcement and automatic
-merge proof checks have no opt-out.</p></li>
+remains <code>auto</code> by default and the unattended Claude advisor
+remains off unless opted in. Bureau now forces
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> for its
+background Claude children; no new configuration key is added. The new
+boundary enforcement and automatic merge proof checks have no
+opt-out.</p></li>
 <li><p><strong>Preview and apply the complete scripts scope as one
 set.</strong> Request the scope in the assistant you use:</p>
 <pre class="text"><code>/bureau-init --resync-scripts</code></pre>
@@ -457,7 +459,11 @@ the rest of the scripts scope together. No interfaces, CI or workflows
 resync is needed from v3.12.3. <code>/bureau-init --update</code>
 remains configuration-only. Frozen validators, private checksums and
 session history stores must use the same version; do not resume
-pre-upgrade stage sessions or reuse their pins.</p></li>
+pre-upgrade stage sessions or reuse their pins.</p>
+<p>After the scripts resync, the optional manual
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> step from the <a
+href="#upgrade-from-v3122">v3.12.3 upgrade guide</a> is no longer
+needed, and leaving it set is harmless.</p></li>
 <li><p><strong>Diagnose and reconcile killed-stage leftovers while
 writers stay stopped.</strong> Diagnose the mode actually used; for any
 selected ticket with leftovers, set <code>ISSUE</code> to its identifier
