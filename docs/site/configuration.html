@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="be55544afc8dd2bf15ff7eda41345078cdac94ee45a315148479c7964f8551cf">
+<meta name="bureau-source-sha256" content="8f623354c5a6d514529ab8107fa0b7df262c0f04ce91c991afadc99ad43915d2">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1958,9 +1958,12 @@ advisor off.</p>
 <p>All background Claude stages force
 <code>CLAUDE_CODE_DISABLE_AUTO_MEMORY=1</code> in the child environment,
 including review/verifier and optional helper calls, with Headroom or
-clean environment filtering too. A parent value of <code>0</code> cannot
-override it; interactive Claude outside Bureau keeps its own settings.
-Doctor reports names under <code>claude_profiles</code> from user-scope
+clean environment filtering too. Bureau also forces
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> after
+environment filtering to stop background plugin and marketplace sync,
+which calls Git. A parent value of <code>0</code> cannot override either
+guard; interactive Claude outside Bureau keeps its own settings. Doctor
+reports names under <code>claude_profiles</code> from user-scope
 <code>mcpServers</code> in the selected global <code>.claude.json</code>
 (or nonempty legacy <code>.config.json</code>) and enabled
 <code>enabledPlugins</code> in the profile's <code>settings.json</code>,
