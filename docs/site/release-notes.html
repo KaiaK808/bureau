@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="028661a0b261f888793f2e26af81eef13e5749e0947ab8dbe090e7f35a9a62b3">
+<meta name="bureau-source-sha256" content="0f20619998b9b26bfbe85c691df464b921745dea3254ce07ffce8680219a7667">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -33,11 +33,12 @@ href="https://github.com/KaiaK808/bureau/pull/218">#218</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/220">#220</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/222">#222</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/223">#223</a>, <a
-href="https://github.com/KaiaK808/bureau/pull/224">#224</a> and <a
-href="https://github.com/KaiaK808/bureau/pull/225">#225</a> in
-first-parent merge order, through main <code>abc26d6</code>. The <a
+href="https://github.com/KaiaK808/bureau/pull/224">#224</a>, <a
+href="https://github.com/KaiaK808/bureau/pull/225">#225</a> and <a
+href="https://github.com/KaiaK808/bureau/pull/226">#226</a> in
+first-parent merge order, through main <code>d84ffe2</code>. The <a
 href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3130---2026-12-18">changelog</a> collects all
-fourteen unreleased fragments. The test-only merge #220 has no fragment
+fifteen unreleased fragments. The test-only merge #220 has no fragment
 and is covered below. This content accumulated on main alongside the
 v3.12 maintenance releases; it is not a linear range of changes made
 after the v3.12.3 publication.</p>
@@ -198,6 +199,12 @@ Refreshed macOS weights spread the full macOS matrix across ten shards;
 the focused macOS set may now use 60 to 120 runner-minutes, with a
 current estimate of about 107. No adopter action or asset resync is
 required.</p>
+<p><strong>Longer CI test job limit (#226).</strong> Bureau's own CI
+test jobs may now run for up to 120 minutes, up from 90, because the
+longest Linux full shard was finishing within seconds of the old limit.
+The Trivy qualification job keeps its 20-minute limit, and the adopter
+workflow templates are unchanged, so no adopter action or asset resync
+is required.</p>
 <h3 id="documentation">Documentation</h3>
 <p><strong>Published v3.12.1, v3.12.2 and v3.12.3 records (#210, #217,
 #223).</strong> Archived release notes and the <a
@@ -347,7 +354,7 @@ ownership and remote refs, diagnose and start fresh sessions before
 dispatch. Returning to v3.12.3 removes these new GitHub/protected-path
 guards and cannot undo remote effects.</p>
 <h2 id="validation">Validation</h2>
-<p>The merged content baseline is main <code>abc26d6</code>. Changes
+<p>The merged content baseline is main <code>d84ffe2</code>. Changes
 follow first-parent merge order:</p>
 <table>
 <thead>
@@ -422,6 +429,11 @@ shards and focused budget</td>
 <td><code>abc26d6</code></td>
 <td>Forced nonessential-traffic guard for every background Claude
 child</td>
+</tr>
+<tr>
+<td><a href="https://github.com/KaiaK808/bureau/pull/226">#226</a></td>
+<td><code>d84ffe2</code></td>
+<td>Repository CI test job limit raised to 120 minutes</td>
 </tr>
 </tbody>
 </table>
@@ -504,7 +516,7 @@ verification</a> and the <a
 href="releases.html#pre-flight-the-published-text">published-text
 pre-flight</a>. This release preparation changes documentation only;
 templates, tests and scripts must remain identical to
-<code>abc26d6</code>. The manual live injection sample remains a
+<code>d84ffe2</code>. The manual live injection sample remains a
 separate checklist item.</p>
 <h2 id="known-limitations">Known limitations</h2>
 <ul>
