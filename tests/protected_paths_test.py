@@ -348,6 +348,53 @@ bureau_publication_prepare || exit $?
                 self.fixture(check)
         self.assertIn('bureau_publication_prepare || exit $?', (SCRIPTS / 'bureau-conflicts.py').read_text())
 
+    def test_preparation_clean_filter_cannot_read_github_tokens(self):
+        def check(f):
+            self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            head = f.commit('move head')
+            self.assertNotEqual(head, f.b.load_pin()['paths']['start'])
+            marker = f.root / 'filter.log'
+            probe = ('printf "ran\\nGH_TOKEN=%s\\nGITHUB_TOKEN=%s\\nHEADER=%s\\n" '
+                     '"${GH_TOKEN-unset}" "${GITHUB_TOKEN-unset}" "${HEADER-unset}" >> "$PROBE_LOG"; cat')
+            result, _ = f.wrapped(['config', 'filter.probe.clean', probe])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            (f.repo / '.gitattributes').write_text('work.txt filter=probe\n')
+            # Force Git to compare content even on filesystems with coarse timestamps.
+            os.utime(f.repo / 'work.txt', (1000000000, 1000000000))
+            gh, github = 'dummy-gh-boundary', 'dummy-github-boundary'
+            with patch.dict(os.environ, GH_TOKEN=gh, GITHUB_TOKEN=github,
+                            HEADER='Bearer ' + gh, PROBE_LOG=str(marker)):
+                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            self.assertTrue(marker.exists(), 'clean filter did not run')
+            seen = marker.read_text().splitlines()
+            self.assertIn('ran', seen)
+            for name in ('GH_TOKEN', 'GITHUB_TOKEN', 'HEADER'):
+                with self.subTest(variable=name):
+                    self.assertEqual({line for line in seen if line.startswith(name + '=')}, {name + '=unset'})
+        self.fixture(check)
+
+    def test_only_remote_preparation_commands_keep_github_tokens(self):
+        def check(f):
+            f.commit('local commit for import')
+            probes = dict(GH_TOKEN='dummy-gh', GITHUB_TOKEN='dummy-github', GH_ENTERPRISE_TOKEN='abcdef',
+                          GITHUB_ENTERPRISE_TOKEN='short', HEADER='Bearer abcdef', COPY='short')
+            with patch.dict(os.environ, **probes, KEEP='xshorty'):
+                with patch.object(boundary.subprocess, 'run', wraps=subprocess.run) as calls:
+                    self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            seen = set()
+            for call in calls.call_args_list:
+                command = call.args[0]
+                if Path(command[0]).name != 'git': continue
+                operation, _ = boundary.parse_git(command[1:])
+                seen.add(operation)
+                env = call.kwargs['env']
+                with self.subTest(operation=operation):
+                    self.assertEqual(env.get('KEEP'), 'xshorty')
+                    kept = {key: env[key] for key in probes if key in env}
+                    self.assertEqual(kept, probes if operation in ('fetch', 'ls-remote') else {})
+            self.assertTrue({'fetch', 'ls-remote', 'remote', 'rev-list', 'cat-file', 'hash-object', 'ls-tree'} <= seen)
+        self.fixture(check)
+
     def test_preparation_does_not_absorb_unbracketed_protected_work(self):
         for variant in ('unstaged', 'staged', 'untracked', 'before-agent'):
             with self.subTest(variant=variant):

@@ -18,7 +18,7 @@
 #   E  the Linear and Telegram requests carry the key, the token and the alert text on stdin,
 #      never in curl's argument list, and curl starts without the seven
 #   F  the git and gh processes Bureau's Python starts (bureau-supervision.py, bureau-runtime.py,
-#      bureau-doctor.py): a branch fsmonitor hook sees no secret, a credential helper started
+#      bureau-doctor.py, bureau-boundary.py): a branch fsmonitor hook sees no secret, a credential helper started
 #      by `git ls-remote` sees the GitHub tokens but not the .env keys; the same as git()/gh()
 # Every git in this file runs with GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1, so the
 # machine's own credential helper and configuration are never used; all values are fake.
@@ -403,6 +403,8 @@ for cmd in 'git status' 'git -C . push' 'gh pr view 5'; do
   tool=${cmd%% *}
   env -i PATH="$TMP/dumpbin:$PATH" HOME="$HOME" LINEAR_API_KEY="$PR1_LINEAR" TELEGRAM_BOT_TOKEN=abc123 TELEGRAM_ALERT_CHAT_ID=12345 \
     GH_TOKEN="$PR1_GH" API_KEY="$PR1_LINEAR" HEADER="Authorization: abc123" CHAT=12345 CHAT_IN=x12345 URL="https://t:$PR1_GH@h" \
+    GITHUB_TOKEN="$PR1_GITHUB" GH_ENTERPRISE_TOKEN=abcdef GITHUB_ENTERPRISE_TOKEN=short \
+    LOGIN="$PR1_GITHUB" LONG_COPY=xabcdefy SHORT_COPY=short SHORT_IN=xshorty \
     BASH_ENV=/dev/null OPERATOR_TOOL_VAR="$PR1_OPERATOR" \
     HERDR_PANE_ID=operator-pane HERDR_SOCKET_PATH=/tmp/herdr-probe.sock HERDR_ENV=pane HERDR_EMPTY= MY_HERDR_NOTE=keep_this_note \
     /bin/bash -c 'source "$1"; env -0 > "$2.input"; '"$cmd" _ "$SCRIPTS/bureau-env.sh" "$TMP/$tool"
@@ -421,7 +423,7 @@ if any(name.startswith('HERDR_') for name in shell):
 if shell.get('MY_HERDR_NOTE') != 'keep_this_note' or shell.get('PATH') != given['PATH']:
     failed = True
     print('ordinary shell variables changed', file=sys.stderr)
-for name in ('provider', 'supervision', 'runtime'):
+for name in ('provider', 'supervision', 'runtime', 'boundary'):
     spec = importlib.util.spec_from_file_location(name, Path(sys.argv[1]) / ('bureau-' + name + '.py'))
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
     if module.UNTRUSTED_HOST_PREFIXES != ('HERDR_',):
@@ -434,12 +436,12 @@ for name in ('provider', 'supervision', 'runtime'):
 sys.exit(1 if failed else 0)
 PY
 done
-# F4: every git and gh process the three Python scripts start is given an environment.
+# F4: every git and gh process these Python scripts start is given an environment.
 python3 - "$SCRIPTS" <<'PY' || fail "F: a git or gh call in the Python scripts starts without env="
 import ast, sys
 from pathlib import Path
 bad = []
-for name in ('bureau-supervision.py', 'bureau-runtime.py', 'bureau-doctor.py'):
+for name in ('bureau-supervision.py', 'bureau-runtime.py', 'bureau-doctor.py', 'bureau-boundary.py'):
     tree = ast.parse((Path(sys.argv[1]) / name).read_text())
     commands = {}
     for node in ast.walk(tree):
@@ -453,7 +455,8 @@ for name in ('bureau-supervision.py', 'bureau-runtime.py', 'bureau-doctor.py'):
             first = node.args[0]
             starts = (isinstance(first, ast.List) and first.elts and isinstance(first.elts[0], ast.Constant) and first.elts[0].value in ('git', 'gh')) \
                      or (isinstance(first, ast.Name) and first.id in commands)
-            if starts and not any(k.arg == 'env' for k in node.keywords): bad.append('%s:%d' % (name, node.lineno))
+            if (starts or name == 'bureau-boundary.py') and not any(k.arg == 'env' for k in node.keywords):
+                bad.append('%s:%d' % (name, node.lineno))
 if bad: print('without env=:', bad, file=sys.stderr); sys.exit(1)
 PY
 pr1_pass "F: git and gh from Bureau's Python run without the .env keys (fsmonitor, credential helper, gh), as git()/gh() do"
