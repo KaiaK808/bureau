@@ -446,8 +446,46 @@ bureau_publication_prepare || exit $?
                             self.assertEqual(result.stdout.splitlines(), expected)
                 self.fixture(check)
 
-    def test_preparation_accepts_equivalent_local_configuration(self):
-        for override in ('core.sparseCheckout=false', 'core.bare=0', 'CORE.ignoreCASE=TRUE',
+    def use_linked_worktree(self, f):
+        linked = f.root / 'linked tree'
+        f.git('checkout', '-q', 'main')
+        f.git('worktree', 'add', '-q', str(linked), 'ticket')
+        f.repo = linked
+        f.b = boundary.Boundary(linked, f.state)
+
+    def test_preparation_accepts_shared_path_configuration(self):
+        for variant in ('ordinary', 'sparse', 'linked', 'unprotected-override'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    os.environ.pop('GIT_CONFIG_GLOBAL', None)
+                    if variant == 'sparse':
+                        f.git('sparse-checkout', 'init', '--cone')
+                        self.assertEqual(f.git('config', '--bool', 'core.sparseCheckout'), 'true')
+                    elif variant == 'linked':
+                        self.use_linked_worktree(f)
+                    elif variant == 'unprotected-override':
+                        os.environ['GIT_CONFIG_PARAMETERS'] = "'user.name=Override'"
+                    (f.repo / 'AGENTS.md').write_text('Local policy.\n')
+                    f.git('add', 'AGENTS.md')
+                    before = f.b.local_paths([])
+                    self.assertIn('work:AGENTS.md', before)
+                    self.assertIn('index:AGENTS.md:0', before)
+                    self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    pin = f.b.load_pin()
+                    self.assertEqual(pin['paths']['baseline'], before)
+                    if variant == 'unprotected-override':
+                        self.assertIn('user.name\nOverride', pin['transport_config'].split('\0'))
+                self.fixture(check)
+
+    def assert_protected_config_refused(self, f, **settings):
+        with patch.dict(os.environ, settings), self.assertRaises(boundary.BoundaryError) as error:
+            f.b.begin('ticket', 'main', '', f.snapshot, 'preparation')
+        self.assertEqual(error.exception.code, 24)
+        self.assertEqual(str(error.exception), 'Protected path configuration differs from the publication configuration')
+        self.assertFalse(f.snapshot.exists())
+
+    def test_preparation_refuses_equivalent_local_configuration(self):
+        for override in ('core.sparseCheckout=false', 'core.bare=0', 'core.bare=false', 'CORE.ignoreCASE=TRUE',
                          'core.sparseCheckoutCone=off', 'core.precomposeUnicode=no',
                          'core.excludesFile=~/.config/git/ignore', 'core.worktree=..'):
             with self.subTest(override=override):
@@ -456,27 +494,16 @@ bureau_publication_prepare || exit $?
                     f.git('config', 'core.ignoreCase', 'true')
                     f.git('config', 'core.precomposeUnicode', 'false')
                     os.environ.pop('XDG_CONFIG_HOME', None)
-                    (f.repo / 'AGENTS.md').write_text('Local policy.\n')
-                    f.git('add', 'AGENTS.md')
-                    before = f.b.local_paths([])
-                    self.assertIn('work:AGENTS.md', before)
-                    self.assertIn('index:AGENTS.md:0', before)
-                    with patch.dict(os.environ, GIT_CONFIG_PARAMETERS="'" + override + "'"):
-                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
-                    self.assertEqual(f.b.load_pin()['paths']['baseline'], before)
+                    self.assert_protected_config_refused(f, GIT_CONFIG_PARAMETERS="'" + override + "'")
                 self.fixture(check)
 
-    def test_preparation_accepts_equivalent_path_spellings(self):
+    def test_preparation_refuses_equivalent_path_spellings(self):
         for variant in ('missing-excludes', 'missing-excludes-case', 'excludes-case',
                         'worktree-case', 'linked-worktree-case'):
             with self.subTest(variant=variant):
                 def check(f):
                     if variant == 'linked-worktree-case':
-                        linked = f.root / 'linked tree'
-                        f.git('checkout', '-q', 'main')
-                        f.git('worktree', 'add', '-q', str(linked), 'ticket')
-                        f.repo = linked
-                        f.b = boundary.Boundary(linked, f.state)
+                        self.use_linked_worktree(f)
                     alias = f.repo.with_name(f.repo.name.swapcase())
                     if variant.endswith('-case') and (not alias.exists() or not alias.samefile(f.repo)):
                         self.skipTest('Case-sensitive fixture volume has no case aliases')
@@ -492,12 +519,40 @@ bureau_publication_prepare || exit $?
                         f.git('config', 'core.excludesFile', './.gitignore.local')
                         name = '.gitignore.local' if variant == 'missing-excludes' else '.GITIGNORE.LOCAL'
                         override = 'core.excludesFile=' + name
-                    (f.repo / 'AGENTS.md').write_text('Local policy.\n')
-                    before = f.b.local_paths([])
-                    self.assertIn('work:AGENTS.md', before)
-                    with patch.dict(os.environ, GIT_CONFIG_PARAMETERS="'" + override + "'"):
-                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
-                    self.assertEqual(f.b.load_pin()['paths']['baseline'], before)
+                    self.assert_protected_config_refused(f, GIT_CONFIG_PARAMETERS="'" + override + "'")
+                self.fixture(check)
+
+    def test_preparation_refuses_excludes_aliases(self):
+        for variant, local, override in (('hard-links', 'one.ignore', 'two.ignore'),
+                                         ('nfc-nfd', '\u00e0 ignorer', 'a\u0300 ignorer'),
+                                         ('empty', '', '.')):
+            with self.subTest(variant=variant):
+                def check(f):
+                    if local:
+                        (f.repo / local).touch()
+                    if variant == 'hard-links':
+                        os.link(f.repo / local, f.repo / override)
+                    f.git('config', 'core.excludesFile', local)
+                    self.assert_protected_config_refused(f, GIT_CONFIG_PARAMETERS="'core.excludesFile=" + override + "'")
+                self.fixture(check)
+
+    def test_preparation_refuses_changed_origin_or_duplicate_setting(self):
+        for variant in ('origin', 'duplicate'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    config = f.root / '.gitconfig'
+                    f.git('config', '--file', str(config), 'core.bare', 'false')
+                    if variant == 'origin':
+                        other = f.root / 'other-config'
+                        shutil.copyfile(config, other)
+                        f.env['GIT_CONFIG_GLOBAL'] = str(other)
+                        origin = f.git('config', '--global', '--show-origin', '--get', 'core.bare')
+                        if not origin.startswith('file:' + str(other)):
+                            self.skipTest('This Git does not honor GIT_CONFIG_GLOBAL')
+                        self.assert_protected_config_refused(f, GIT_CONFIG_GLOBAL=str(other))
+                    else:
+                        os.environ.pop('GIT_CONFIG_GLOBAL', None)
+                        self.assert_protected_config_refused(f, GIT_CONFIG_PARAMETERS="'include.path=" + str(config) + "'")
                 self.fixture(check)
 
     def test_preparation_refuses_split_local_configuration(self):

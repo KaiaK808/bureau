@@ -980,7 +980,7 @@ class Boundary:
         require(result.returncode == 0, 24)
         return result.stdout
 
-    def check_local_config(self, pin_env, transport_config):
+    def check_local_config(self, pin_env):
         # A filtered repository locator could put HEAD or the hooks directory
         # in a different repository from the one used for destination discovery.
         local = process_env()
@@ -988,78 +988,28 @@ class Boundary:
                     'GIT_INDEX_FILE', 'HOME', 'XDG_CONFIG_HOME'):
             if local.get(key) != pin_env.get(key):
                 raise BoundaryError(24, 'Local Git discovery differs from the publication configuration')
-        # local_read drops Git overrides. Only differing last entries need a
-        # typed read, and only fixed config queries may retain token copies.
-        def entries(config):
-            return {row.partition('\n')[0]: row for row in config.split('\0') if row}
+        # Compare every occurrence, including shadowed settings. Two paths
+        # that name the same file now can diverge before the next inventory.
+        protected = {'core.ignorecase', 'core.precomposeunicode', 'core.sparsecheckout',
+                     'core.sparsecheckoutcone', 'core.bare', 'core.excludesfile', 'core.worktree'}
 
-        def pinned(*args):
-            return self.run('config', *args, env=pin_env)
+        def protected_rows(config):
+            # --null --show-origin emits origin NUL key [LF value] NUL.
+            fields = config.split('\0')
+            if fields.pop() or len(fields) % 2:
+                raise BoundaryError(24, 'Invalid Git configuration listing')
+            for i in range(0, len(fields), 2):
+                origin, entry = fields[i:i + 2]
+                key, separator, value = entry.partition('\n')
+                # No protected key has a case-sensitive subsection.
+                if key.count('.') == 1 and key.lower() in protected:
+                    # Preserve the distinction between a bare key and an empty value.
+                    yield origin, key.lower(), separator + value
 
-        def inventory(*args):
-            return os.fsdecode(self.local_read('config', *args))
-
-        def case_insensitive(directory, info):
-            parent = Path(os.path.realpath(directory))
-            try:
-                # For a numeric directory, probe the nearest name that has
-                # case on the same volume. A symlink is not a case alias.
-                while parent.name:
-                    above = parent.parent.stat()
-                    if above.st_dev != info.st_dev: return False
-                    flipped = parent.name.swapcase()
-                    if flipped != parent.name:
-                        return os.path.samestat(info, parent.with_name(flipped).lstat())
-                    parent, info = parent.parent, above
-            except OSError:
-                pass
-            return False
-
-        def path_identity(path):
-            try:
-                info = os.stat(path)
-            except FileNotFoundError:
-                # Stat the original parent before resolving it. Git cannot
-                # traverse missing/../ignore even when ignore exists.
-                directory, name = os.path.split(path)
-                try: info = os.stat(directory)
-                except OSError: return path
-                if case_insensitive(directory, info): name = name.casefold()
-                return info.st_dev, info.st_ino, name
-            except OSError:
-                return path
-            return info.st_dev, info.st_ino
-
-        def effective(key, settings, read):
-            if key == 'core.excludesfile':
-                if key in settings:
-                    # Keep the key and NUL around the path to preserve whitespace.
-                    rows = read('--null', '--type=path', '--get-regexp', r'^core\.excludesfile$')
-                    path = entries(rows)[key].partition('\n')[2]
-                else:
-                    root = local.get('XDG_CONFIG_HOME')
-                    if not root and not local.get('HOME'): return None
-                    path = Path(root or Path(local['HOME']) / '.config') / 'git/ignore'
-                return path_identity(os.path.join(self.repo, path))
-            if key == 'core.worktree':
-                if key not in settings: return path_identity(self.repo)
-                # Git takes this path literally, relative to the Git directory.
-                gitdir = self.repo / '.git'
-                if gitdir.is_file():
-                    target = gitdir.read_bytes().rstrip(b'\r\n')
-                    require(target.startswith(b'gitdir: '), 24)
-                    gitdir = self.repo / os.fsdecode(target[8:])
-                return path_identity(gitdir / settings[key].partition('\n')[2])
-            # All five flags default to false in a working checkout. init may
-            # have recorded true after probing the filesystem.
-            return read('--type=bool', '--default=false', '--get', key).strip()
-
-        left, right = entries(inventory('--null', '--list')), entries(transport_config)
-        for key in ('core.ignorecase', 'core.precomposeunicode', 'core.sparsecheckout',
-                    'core.sparsecheckoutcone', 'core.bare', 'core.excludesfile', 'core.worktree'):
-            if left.get(key) == right.get(key): continue
-            if effective(key, left, inventory) != effective(key, right, pinned):
-                raise BoundaryError(24, 'Protected path configuration differs from the publication configuration')
+        pinned = self.run('config', '--null', '--show-origin', '--list', env=pin_env)
+        inventory = os.fsdecode(self.local_read('config', '--null', '--show-origin', '--list'))
+        if sorted(protected_rows(pinned)) != sorted(protected_rows(inventory)):
+            raise BoundaryError(24, 'Protected path configuration differs from the publication configuration')
 
     def local_paths(self, imports):
         policy = protected_policy()
@@ -1523,7 +1473,7 @@ class Boundary:
         common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
         pin['operator_hooks'] = str(common / 'hooks')
         pin['transport_config'] = self.run('config', '--null', '--list', env=pin_env)
-        self.check_local_config(pin_env, pin['transport_config'])
+        self.check_local_config(pin_env)
         pin['askpass_env'] = self.capture_askpass(pin_env)
         try:
             pin['tips'] = self.tips(pin)
