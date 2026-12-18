@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="415348c97e1b98b6b7c563d9fc8a47dfe98cd0cd47c52fce6b9d41384a0ad184">
+<meta name="bureau-source-sha256" content="7e364abc66134128abe6e136973fc13bb4e2947ed56b9e889cacde7443376d3e">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -514,20 +514,26 @@ href="https://github.com/KaiaK808/bureau/pull/227">#227</a> on
 <td>Release-branch and main push CI jobs, runs and results</td>
 <td>Release-branch push <a
 href="https://github.com/KaiaK808/bureau/actions/runs/50143867115">run
-50143867115</a> on <code>04c8064</code> succeeded on attempt 1. For main
+50143867115</a> on <code>04c8064</code> succeeded on attempt 1. Main
 push test <a
 href="https://github.com/KaiaK808/bureau/actions/runs/50301720769">run
-50301720769</a> on merge commit <code>90eb18f</code>, the result and any
-reruns remain TBD. The Pages <a
+50301720769</a> on merge commit <code>90eb18f</code> succeeded on
+attempt 1 with all 15 jobs passing, without reruns. The Pages <a
 href="https://github.com/KaiaK808/bureau/actions/runs/50301720817">run
 50301720817</a> on <code>90eb18f</code> succeeded.</td>
 </tr>
 <tr>
 <td>Tag CI jobs, run and result</td>
-<td>For tag push test <a
+<td>Tag push test <a
 href="https://github.com/KaiaK808/bureau/actions/runs/50301761761">run
-50301761761</a> on <code>v3.13.0</code> (peeled <code>90eb18f</code>),
-the result and any reruns remain TBD.</td>
+50301761761</a> on <code>v3.13.0</code> (peeled <code>90eb18f</code>)
+failed on attempt 1 in one job, macOS full shard 1 of 10, where
+<code>test_supervisor_waits_for_inherited_lane_without_spending_crash_budget</code>
+in <code>test_dispatcher.sh</code> timed out waiting 120 seconds for the
+second fixture ticket to start; that shard took 2713 seconds for 50
+tests, and the same tree passed every other run listed here. The failed
+job was rerun once as attempt 2, which succeeded with all 15 jobs
+passing.</td>
 </tr>
 <tr>
 <td>Final candidate/tag tested-tree comparison
