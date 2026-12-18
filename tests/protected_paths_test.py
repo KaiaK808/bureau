@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -348,27 +349,107 @@ bureau_publication_prepare || exit $?
                 self.fixture(check)
         self.assertIn('bureau_publication_prepare || exit $?', (SCRIPTS / 'bureau-conflicts.py').read_text())
 
+    def test_wrapper_screens_token_bearing_config_parameters(self):
+        def check(f):
+            f.env.update(GH_TOKEN='dummy-only-header',
+                         GIT_CONFIG_PARAMETERS="'core.sshCommand=false' "
+                                               "'http.extraHeader=Authorization: Bearer dummy-only-header'")
+            # Only the remote command retains the combined parameter string.
+            for operation, args, expected in (('ls-remote', ['origin'], 25), ('status', [], 0)):
+                with self.subTest(operation=operation):
+                    result, events = f.wrapped([operation, *args], operation)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    if expected:
+                        self.assertEqual(json.loads(events.read_text())['operation'], operation)
+                    else:
+                        self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
+    def test_preparation_pins_token_bearing_http_header(self):
+        def check(f):
+            header = 'Authorization: Bearer dummy-only-header'
+            with patch.dict(os.environ, GH_TOKEN='dummy-only-header',
+                            GIT_CONFIG_PARAMETERS="'http.extraHeader=" + header + "'"):
+                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            pin = f.b.load_pin()
+            with self.subTest(source='pin'):
+                self.assertIn('http.extraheader\n' + header, pin['transport_config'].split('\0'))
+            for history in (False, True):
+                with self.subTest(source='history' if history else 'publication'):
+                    with f.b.transport_context(pin, history=history) as (command, env):
+                        self.assertNotIn('GIT_CONFIG_PARAMETERS', env)
+                        result = subprocess.run([*command, 'config', '--get-all', 'http.extraHeader'],
+                                                cwd=f.repo, env=env, capture_output=True, text=True, timeout=10)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.splitlines(), [header])
+        self.fixture(check)
+
+    def test_wrapper_allows_remote_config_env_header(self):
+        def check(f):
+            f.env.update(GH_TOKEN='dummy-only-header', HEADER='Bearer dummy-only-header')
+            result, events = f.wrapped(['--config-env=http.extraHeader=HEADER', 'ls-remote', 'origin'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f.base + '\trefs/heads/main', result.stdout.splitlines())
+            self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
+    def test_wrapper_executes_with_screened_environment(self):
+        def check(f):
+            tokens = dict(GH_TOKEN='dummy-only-header', GITHUB_TOKEN='dummy-github',
+                          GH_ENTERPRISE_TOKEN='dummy-enterprise', GITHUB_ENTERPRISE_TOKEN='short')
+            copies = dict(HEADER='Bearer dummy-only-header', COPY='short',
+                          GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.extraHeader',
+                          GIT_CONFIG_VALUE_0='Bearer dummy-only-header')
+            probes = dict(**tokens, **copies, LINEAR_API_KEY='dummy-linear', HERDR_PANE_ID='dummy-pane')
+            # Capture only the fixed probes. Delegate discovery and the screen to Git.
+            fake = f.root / 'git'
+            fake.write_text('#!' + sys.executable + '\n'
+                            'import json, os, pathlib, sys\n'
+                            'args = sys.argv[1:]\n'
+                            'if args != ["--exec-path"]:\n'
+                            '    name = "screen" if args[0] == "config" else "execution"\n'
+                            '    seen = {k: os.environ[k] for k in ' + repr(list(probes)) + ' if k in os.environ}\n'
+                            '    pathlib.Path(name).write_text(json.dumps(seen))\n'
+                            '    if name == "execution": sys.exit(0)\n'
+                            'os.execv(' + repr(f.real) + ', ["git", *args])\n')
+            fake.chmod(0o700)
+            f.env.update(probes, PATH=str(f.root) + os.pathsep + f.env['PATH'])
+            for operation, args in (('status', []), ('ls-remote', ['origin'])):
+                with self.subTest(operation=operation):
+                    result, events = f.wrapped([operation, *args], operation)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(events.read_text(), '')
+                    screen = f.repo / 'screen'
+                    execution = f.repo / 'execution'
+                    self.assertEqual(json.loads(screen.read_text()), copies if operation == 'ls-remote' else {})
+                    self.assertEqual(json.loads(execution.read_text()), {**tokens, **copies} if operation == 'ls-remote' else {})
+                    screen.unlink()
+                    execution.unlink()
+        self.fixture(check)
+
     def test_preparation_clean_filter_cannot_read_github_tokens(self):
         def check(f):
             self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
             head = f.commit('move head')
             self.assertNotEqual(head, f.b.load_pin()['paths']['start'])
             marker = f.root / 'filter.log'
-            probe = ('printf "ran\\nGH_TOKEN=%s\\nGITHUB_TOKEN=%s\\nHEADER=%s\\n" '
-                     '"${GH_TOKEN-unset}" "${GITHUB_TOKEN-unset}" "${HEADER-unset}" >> "$PROBE_LOG"; cat')
+            probes = dict(GH_TOKEN='dummy-gh-boundary', GITHUB_TOKEN='dummy-github-boundary',
+                          GH_ENTERPRISE_TOKEN='dummy-enterprise', GITHUB_ENTERPRISE_TOKEN='short',
+                          HEADER='Bearer dummy-gh-boundary', GIT_CONFIG_COUNT='1',
+                          GIT_CONFIG_KEY_0='http.extraHeader', GIT_CONFIG_VALUE_0='Bearer dummy-gh-boundary')
+            probe = ('{ echo ran; ' + ''.join('echo "' + key + '=${' + key + '-unset}"; ' for key in probes)
+                     + '} >> "$PROBE_LOG"; cat')
             result, _ = f.wrapped(['config', 'filter.probe.clean', probe])
             self.assertEqual(result.returncode, 0, result.stderr)
             (f.repo / '.gitattributes').write_text('work.txt filter=probe\n')
             # Force Git to compare content even on filesystems with coarse timestamps.
             os.utime(f.repo / 'work.txt', (1000000000, 1000000000))
-            gh, github = 'dummy-gh-boundary', 'dummy-github-boundary'
-            with patch.dict(os.environ, GH_TOKEN=gh, GITHUB_TOKEN=github,
-                            HEADER='Bearer ' + gh, PROBE_LOG=str(marker)):
+            with patch.dict(os.environ, **probes, PROBE_LOG=str(marker)):
                 self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
             self.assertTrue(marker.exists(), 'clean filter did not run')
             seen = marker.read_text().splitlines()
             self.assertIn('ran', seen)
-            for name in ('GH_TOKEN', 'GITHUB_TOKEN', 'HEADER'):
+            for name in probes:
                 with self.subTest(variable=name):
                     self.assertEqual({line for line in seen if line.startswith(name + '=')}, {name + '=unset'})
         self.fixture(check)
@@ -378,7 +459,9 @@ bureau_publication_prepare || exit $?
             f.commit('local commit for import')
             probes = dict(GH_TOKEN='dummy-gh', GITHUB_TOKEN='dummy-github', GH_ENTERPRISE_TOKEN='abcdef',
                           GITHUB_ENTERPRISE_TOKEN='short', HEADER='Bearer abcdef', COPY='short')
-            with patch.dict(os.environ, **probes, KEEP='xshorty'):
+            counted = dict(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.extraHeader',
+                           GIT_CONFIG_VALUE_0='Bearer dummy-gh')
+            with patch.dict(os.environ, **probes, **counted, KEEP='xshorty'):
                 with patch.object(boundary.subprocess, 'run', wraps=subprocess.run) as calls:
                     self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
             seen = set()
@@ -391,8 +474,13 @@ bureau_publication_prepare || exit $?
                 with self.subTest(operation=operation):
                     self.assertEqual(env.get('KEEP'), 'xshorty')
                     kept = {key: env[key] for key in probes if key in env}
-                    self.assertEqual(kept, probes if operation in ('fetch', 'ls-remote') else {})
-            self.assertTrue({'fetch', 'ls-remote', 'remote', 'rev-list', 'cat-file', 'hash-object', 'ls-tree'} <= seen)
+                    if operation == 'config':
+                        self.assertEqual(kept, {'HEADER':'Bearer abcdef', 'COPY':'short'})
+                        self.assertEqual({key: env[key] for key in counted}, counted)
+                    else:
+                        self.assertEqual(kept, probes if operation in ('fetch', 'ls-remote') else {})
+                        self.assertTrue(counted.keys().isdisjoint(env))
+            self.assertTrue({'config', 'fetch', 'ls-remote', 'remote', 'rev-list', 'cat-file', 'hash-object', 'ls-tree'} <= seen)
         self.fixture(check)
 
     def test_preparation_does_not_absorb_unbracketed_protected_work(self):

@@ -31,6 +31,9 @@ HISTORY_LIMITS = {'initial_fetch_seconds': (INITIAL_FETCH_SECONDS, 30, 7200),
 # Boundary outcomes only, not arbitrary process exits. bool is never an int here.
 BLOCKED_CODES = frozenset((0, 18, 19, 20, 24, 25))
 UNTRUSTED_HOST_PREFIXES = ('HERDR_',)
+DOTENV_NAMES = ('LINEAR_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_ALERT_CHAT_ID')
+GITHUB_TOKEN_NAMES = ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
+COUNTED_CONFIG = re.compile(r'GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_[0-9]+)')
 
 
 def protected_policy():
@@ -122,12 +125,25 @@ def parse_git(args):
     return 'help', []
 
 
+def without_names(environ, names):
+    return {key: value for key, value in environ.items()
+            if key not in names and key not in ('BASH_ENV', 'ENV')
+            and not key.startswith(UNTRUSTED_HOST_PREFIXES)}
+
+
+def config_env(environ=None):
+    # These fixed git config reads run no filters, hooks, drivers or helpers.
+    # Keep copies such as http.extraHeader so we inspect and pin remote auth
+    # intact. Other local Git commands can run branch code and must strip copies.
+    return without_names(os.environ if environ is None else environ, DOTENV_NAMES + GITHUB_TOKEN_NAMES)
+
+
 def process_env(command=(), environ=None):
     # Default to local Git, including Boundary.run's "remote get-url". Only
     # the agent shim, pinned transports and gh can select a remote command.
     # Match bureau-runtime.py without depending on another installed script.
     environ = os.environ if environ is None else environ
-    names = ['LINEAR_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_ALERT_CHAT_ID']
+    names = DOTENV_NAMES
     operation, args = parse_git(command[1:])
     remote = operation in ('push', 'fetch', 'pull', 'ls-remote', 'clone', 'fetch-pack', 'remote-http', 'remote-https')
     if operation in ('remote', 'submodule', 'submodule--helper'):
@@ -141,14 +157,17 @@ def process_env(command=(), environ=None):
         else:
             remote = sub in ('add', 'clone', 'update')
     if not remote and not (command and os.path.basename(command[0]) == 'gh'):
-        names += ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']
+        names += GITHUB_TOKEN_NAMES
     values = [environ.get(name, '') for name in names]
     long_secrets = [value for value in values if len(value) >= 6]
     short_secrets = {value for value in values if 0 < len(value) < 6}
-    return {key: value for key, value in environ.items()
-            if key not in names and key not in ('BASH_ENV', 'ENV')
-            and not key.startswith(UNTRUSTED_HOST_PREFIXES) and value not in short_secrets
-            and not any(secret in value for secret in long_secrets)}
+    filtered = {key: value for key, value in without_names(environ, names).items()
+                if value not in short_secrets and not any(secret in value for secret in long_secrets)}
+    # Git rejects a count with a missing key or value. Drop the whole set
+    # if filtering removed any member, including the count itself.
+    if any(COUNTED_CONFIG.fullmatch(key) for key in environ.keys() - filtered.keys()):
+        filtered = {key: value for key, value in filtered.items() if not COUNTED_CONFIG.fullmatch(key)}
+    return filtered
 
 
 def atomic(path, value):
@@ -185,9 +204,10 @@ def long_option(arg, *names):
     return option.startswith('--') and len(option) > 2 and any(name.startswith(option) for name in names)
 
 
-def remote_read_helper(command, deny):
+def remote_read_helper(command, deny, env=None):
     """Relay only the remote-helper read protocol, including upload-pack streams."""
-    child = subprocess.Popen(command, env=process_env(command), stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+    if env is None: env = process_env(command)
+    child = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
     incoming = os.fdopen(os.dup(sys.stdin.fileno()), 'rb', buffering=0)
     def response(single=False):
         while True:
@@ -268,10 +288,12 @@ def git_wrapper(real, events, identity, args):
         return 1
     if operation not in COMMANDS | INTERNAL_COMMANDS: return deny()
     globals_ = args[:len(args) - len(rest) - 1] if args else []
-    # Inspect effective configuration, including -c/--config-env, without
-    # forwarding its values into another process's arguments.
+    # The settings added below do not change the operation. Screen exactly
+    # its surviving config inputs (including --config-env), minus token names.
+    command = [real, *args]
+    env = process_env(command)
     config = subprocess.run([real, *globals_, 'config', '--null', '--list'],
-                            env=process_env(), capture_output=True, text=True, timeout=25)
+                            env=config_env(env), capture_output=True, text=True, timeout=25)
     if config.returncode: return deny()
     rows = [row.partition('\n') for row in config.stdout.split('\0') if row]
     for key, _, value in rows:
@@ -321,8 +343,8 @@ def git_wrapper(real, events, identity, args):
         if key.lower().startswith('hook.') and key.lower().endswith(('.command', '.event')):
             settings += ['-c', key.rsplit('.', 1)[0] + '.enabled=false']
     command = [real, *globals_, *settings, *args[len(globals_):]]
-    if operation in ('remote-http', 'remote-https'): return remote_read_helper(command, deny)
-    os.execve(real, command, process_env(command))
+    if operation in ('remote-http', 'remote-https'): return remote_read_helper(command, deny, env)
+    os.execve(real, command, env)
 
 
 def gh_wrapper(events, identity, args):
@@ -412,9 +434,9 @@ class Boundary:
         self.git = shutil.which('git')
         if not self.git: raise BoundaryError(24, 'Git boundary unavailable')
 
-    def run(self, *args, code=24):
+    def run(self, *args, code=24, env=None):
         try:
-            p = subprocess.run([self.git, '-C', str(self.repo), *args], env=process_env(),
+            p = subprocess.run([self.git, '-C', str(self.repo), *args], env=process_env() if env is None else env,
                                capture_output=True, text=True, timeout=25)
         except (OSError, subprocess.SubprocessError, ValueError, UnicodeError) as exc:
             raise BoundaryError(code, 'Boundary Git operation unavailable') from exc
@@ -613,7 +635,7 @@ class Boundary:
                       ('--name-only', '--get-regexp', r'^include(if)?\.')):
             result = subprocess.run([self.git, '-C', str(self.repo), 'config',
                                      '--no-includes', '--show-scope', '--null', *query],
-                                    env=process_env(), capture_output=True, text=True, timeout=25)
+                                    env=config_env(), capture_output=True, text=True, timeout=25)
             if result.returncode not in (0, 1): raise BoundaryError(24, 'core.askPass: trusted configuration unavailable')
             if result.returncode == 0:
                 records = result.stdout.split('\0')
@@ -1415,7 +1437,7 @@ class Boundary:
         pin['hooks_mode'] = 'on' if hooks is True else 'operator' if hooks == 'operator' else 'off'
         common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
         pin['operator_hooks'] = str(common / 'hooks')
-        pin['transport_config'] = self.run('config', '--null', '--list')
+        pin['transport_config'] = self.run('config', '--null', '--list', env=config_env())
         pin['askpass_env'] = self.capture_askpass()
         try:
             pin['tips'] = self.tips(pin)

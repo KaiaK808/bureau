@@ -404,6 +404,7 @@ for cmd in 'git status' 'git -C . push' 'gh pr view 5'; do
   env -i PATH="$TMP/dumpbin:$PATH" HOME="$HOME" LINEAR_API_KEY="$PR1_LINEAR" TELEGRAM_BOT_TOKEN=abc123 TELEGRAM_ALERT_CHAT_ID=12345 \
     GH_TOKEN="$PR1_GH" API_KEY="$PR1_LINEAR" HEADER="Authorization: abc123" CHAT=12345 CHAT_IN=x12345 URL="https://t:$PR1_GH@h" \
     GITHUB_TOKEN="$PR1_GITHUB" GH_ENTERPRISE_TOKEN=abcdef GITHUB_ENTERPRISE_TOKEN=short \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fileMode GIT_CONFIG_VALUE_0=true \
     LOGIN="$PR1_GITHUB" LONG_COPY=xabcdefy SHORT_COPY=short SHORT_IN=xshorty \
     BASH_ENV=/dev/null OPERATOR_TOOL_VAR="$PR1_OPERATOR" \
     HERDR_PANE_ID=operator-pane HERDR_SOCKET_PATH=/tmp/herdr-probe.sock HERDR_ENV=pane HERDR_EMPTY= MY_HERDR_NOTE=keep_this_note \
@@ -433,6 +434,24 @@ for name in ('provider', 'supervision', 'runtime', 'boundary'):
     if shell != python:
         failed = True
         print(name, 'shell only:', sorted(set(shell) - set(python)), 'python only:', sorted(set(python) - set(shell)), file=sys.stderr)
+    if name == 'boundary' and sys.argv[4:] == ['git', 'status']:
+        stripped = {'LINEAR_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_ALERT_CHAT_ID', 'BASH_ENV', 'ENV',
+                    'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'}
+        if module.config_env(given) != {k:v for k,v in given.items() if k not in stripped and not k.startswith('HERDR_')}:
+            failed = True
+            print('boundary configuration read did not filter by name only', file=sys.stderr)
+        # A filtered member invalidates the entire counted set, including
+        # other pairs. Ordinary counted entries still take part in parity above.
+        entries = dict(GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='core.fileMode', GIT_CONFIG_VALUE_0='true',
+                       GIT_CONFIG_KEY_1='http.extraHeader', GIT_CONFIG_VALUE_1='Bearer dummy-header')
+        for field in ('GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1'):
+            source = dict(entries, GH_TOKEN=entries[field], GIT_CONFIG_VALUE_NOTE='keep')
+            if module.process_env(['git', 'status'], source) != {'GIT_CONFIG_VALUE_NOTE':'keep'}:
+                failed = True
+                print('boundary partial counted configuration after filtering', field, file=sys.stderr)
+            if module.process_env(['git', 'ls-remote'], source) != source:
+                failed = True
+                print('boundary lost remote counted configuration for', field, file=sys.stderr)
 sys.exit(1 if failed else 0)
 PY
 done
