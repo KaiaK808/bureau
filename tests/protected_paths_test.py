@@ -419,18 +419,63 @@ bureau_publication_prepare || exit $?
                                       f.tip('ticket')), (str(publication.resolve()), head, f.base))
                 self.fixture(check)
 
+    def test_preparation_pins_only_execution_config_headers(self):
+        header = 'Authorization: Bearer dummy-only-header'
+        for source, expected in (('GIT_CONFIG', []), ('GIT_CONFIG_GLOBAL', [header])):
+            with self.subTest(source=source):
+                def check(f):
+                    config = f.root / 'headers'
+                    f.git('config', '--file', str(config), 'http.extraHeader', header)
+                    with patch.dict(os.environ, {source: str(config), 'GH_TOKEN': 'dummy-only-header'}):
+                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    pin = f.b.load_pin()
+                    for history in (False, True):
+                        with self.subTest(history=history), f.b.transport_context(pin, history=history) as (command, env):
+                            result = subprocess.run([*command, 'config', '--get-all', 'http.extraHeader'],
+                                                    cwd=f.repo, env=env, capture_output=True, text=True, timeout=10)
+                            self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
+                            self.assertEqual(result.stdout.splitlines(), expected)
+                self.fixture(check)
+
+    def test_preparation_accepts_equivalent_local_configuration(self):
+        for override in ('core.sparseCheckout=false', 'core.bare=0', 'CORE.ignoreCASE=TRUE',
+                         'core.sparseCheckoutCone=off', 'core.precomposeUnicode=no',
+                         'core.excludesFile=~/.config/git/ignore', 'core.worktree=..'):
+            with self.subTest(override=override):
+                def check(f):
+                    # Make the filesystem-dependent init settings deterministic.
+                    f.git('config', 'core.ignoreCase', 'true')
+                    f.git('config', 'core.precomposeUnicode', 'false')
+                    os.environ.pop('XDG_CONFIG_HOME', None)
+                    (f.repo / 'AGENTS.md').write_text('Local policy.\n')
+                    f.git('add', 'AGENTS.md')
+                    before = f.b.local_paths([])
+                    self.assertIn('work:AGENTS.md', before)
+                    self.assertIn('index:AGENTS.md:0', before)
+                    with patch.dict(os.environ, GIT_CONFIG_PARAMETERS="'" + override + "'"):
+                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    self.assertEqual(f.b.load_pin()['paths']['baseline'], before)
+                self.fixture(check)
+
     def test_preparation_refuses_split_local_configuration(self):
-        for variant in ('common-dir', 'excludes'):
+        for variant in ('common-dir', 'excludes', 'missing-parent', 'sparse', 'worktree'):
             with self.subTest(variant=variant):
                 def check(f):
                     if variant == 'common-dir':
                         common = f.root / 'dummy-only-header.git'
                         shutil.copytree(f.repo / '.git', common)
                         settings = dict(GIT_COMMON_DIR=str(common))
+                    elif variant == 'sparse':
+                        settings = dict(GIT_CONFIG_PARAMETERS="'core.sparseCheckout=true'")
+                    elif variant == 'worktree':
+                        settings = dict(GIT_CONFIG_PARAMETERS="'core.worktree=.'")
                     else:
                         ignore = f.root / 'ignore'
                         ignore.write_text('AGENTS.md\n')
                         (f.repo / 'AGENTS.md').write_text('Local policy.\n')
+                        if variant == 'missing-parent':
+                            f.git('config', 'core.excludesFile', str(ignore))
+                            ignore = f.root / 'missing/../ignore'
                         settings = dict(GIT_CONFIG_PARAMETERS="'core.excludesFile=" + str(ignore) + "' "
                                         "'http.extraHeader=Authorization: Bearer dummy-only-header'")
                     with patch.dict(os.environ, GH_TOKEN='dummy-only-header', **settings):

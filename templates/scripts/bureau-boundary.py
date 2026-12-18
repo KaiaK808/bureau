@@ -988,19 +988,49 @@ class Boundary:
                     'GIT_INDEX_FILE', 'HOME', 'XDG_CONFIG_HOME'):
             if local.get(key) != pin_env.get(key):
                 raise BoundaryError(24, 'Local Git discovery differs from the publication configuration')
-        # local_read deliberately drops Git overrides. Compare the settings
-        # that affect the protected file list without giving ls-files any copies.
-        def inventory_settings(config):
-            keys = {'core.excludesfile', 'core.ignorecase', 'core.precomposeunicode',
-                    'core.sparsecheckout', 'core.sparsecheckoutcone', 'core.worktree', 'core.bare'}
-            settings = {}
-            for row in config.split('\0'):
-                key = row.partition('\n')[0]
-                if key in keys: settings[key] = row
-            return settings
-        inventory = os.fsdecode(self.local_read('config', '--null', '--list'))
-        if inventory_settings(inventory) != inventory_settings(transport_config):
-            raise BoundaryError(24, 'Protected path configuration differs from the publication configuration')
+        # local_read drops Git overrides. Only differing last entries need a
+        # typed read, and only fixed config queries may retain token copies.
+        def entries(config):
+            return {row.partition('\n')[0]: row for row in config.split('\0') if row}
+
+        def pinned(*args):
+            return self.run('config', *args, env=pin_env)
+
+        def inventory(*args):
+            return os.fsdecode(self.local_read('config', *args))
+
+        def effective(key, settings, read):
+            if key == 'core.excludesfile':
+                if key in settings:
+                    # Keep the key and NUL around the path to preserve whitespace.
+                    rows = read('--null', '--type=path', '--get-regexp', r'^core\.excludesfile$')
+                    path = entries(rows)[key].partition('\n')[2]
+                else:
+                    root = local.get('XDG_CONFIG_HOME')
+                    if not root and not local.get('HOME'): return None
+                    path = Path(root or Path(local['HOME']) / '.config') / 'git/ignore'
+                path = os.path.join(self.repo, path)
+                # Git cannot open missing/../ignore even when ignore exists.
+                return os.path.realpath(path) if os.path.exists(path) else path
+            if key == 'core.worktree':
+                if key not in settings: return self.repo
+                # Git takes this path literally, relative to the Git directory.
+                gitdir = self.repo / '.git'
+                if gitdir.is_file():
+                    target = gitdir.read_bytes().rstrip(b'\r\n')
+                    require(target.startswith(b'gitdir: '), 24)
+                    gitdir = self.repo / os.fsdecode(target[8:])
+                return (gitdir / settings[key].partition('\n')[2]).resolve()
+            # All five flags default to false in a working checkout. init may
+            # have recorded true after probing the filesystem.
+            return read('--type=bool', '--default=false', '--get', key).strip()
+
+        left, right = entries(inventory('--null', '--list')), entries(transport_config)
+        for key in ('core.ignorecase', 'core.precomposeunicode', 'core.sparsecheckout',
+                    'core.sparsecheckoutcone', 'core.bare', 'core.excludesfile', 'core.worktree'):
+            if left.get(key) == right.get(key): continue
+            if effective(key, left, inventory) != effective(key, right, pinned):
+                raise BoundaryError(24, 'Protected path configuration differs from the publication configuration')
 
     def local_paths(self, imports):
         policy = protected_policy()
