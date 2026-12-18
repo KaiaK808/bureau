@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="7e364abc66134128abe6e136973fc13bb4e2947ed56b9e889cacde7443376d3e">
+<meta name="bureau-source-sha256" content="7c597f4a4981c1d62b1381e27c52df698d8478b97b5ed2f8599ccb8f3998e91b">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -527,13 +527,16 @@ href="https://github.com/KaiaK808/bureau/actions/runs/50301720817">run
 <td>Tag push test <a
 href="https://github.com/KaiaK808/bureau/actions/runs/50301761761">run
 50301761761</a> on <code>v3.13.0</code> (peeled <code>90eb18f</code>)
-failed on attempt 1 in one job, macOS full shard 1 of 10, where
+failed on attempt 1 in one job,
+<code>macos-latest (full, shard 1/10)</code>, where
 <code>test_supervisor_waits_for_inherited_lane_without_spending_crash_budget</code>
-in <code>test_dispatcher.sh</code> timed out waiting 120 seconds for the
+in <code>test_dispatcher.sh</code> failed with an
+<code>AssertionError</code> timeout in the <code>wait_for</code> call of
+<code>inherited_lane_supervisor</code>, which waits 120 seconds for the
 second fixture ticket to start; that shard took 2713 seconds for 50
-tests, and the same tree passed every other run listed here. The failed
-job was rerun once as attempt 2, which succeeded with all 15 jobs
-passing.</td>
+tests, and the same tree passed every other run listed here. Only the
+failed job was rerun, once, as attempt 2, which succeeded with all 15
+jobs passing.</td>
 </tr>
 <tr>
 <td>Final candidate/tag tested-tree comparison
