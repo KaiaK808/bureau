@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="bureau-source-sha256" content="8af96376c2595c868e0fd03e839836d019836a846cfdfb97d3e1a3b8105ab0f3">
+<title>release-notes-v3.12.3 · Bureau</title>
+<link rel="stylesheet" href="assets/colors_and_type.css">
+<link rel="stylesheet" href="assets/docs.css">
+<style>pre{overflow:auto}img{max-width:100%;height:auto}table{display:block;overflow:auto}.bhb-main{min-width:0}code{overflow-wrap:anywhere}</style>
+</head>
+<body>
+<header class="bhb-topbar"><a class="wordmark" href="index.html">BUREAU <span class="accent">/</span> FIELD MANUAL</a><div class="meta"><a href="https://github.com/KaiaK808/bureau">SOURCE</a></div></header>
+<div class="bhb-shell">
+<aside class="bhb-sidebar"><div class="group-label">App and background workflows</div><nav>
+<a href="index.html">Quickstart</a><a href="configuration.html">Configuration</a><a href="provider-runtime.html">Providers</a><a href="stage-protocol.html">Stage protocol</a><a href="operator-cheatsheet.html">Operator guide</a><a href="exit-codes.html">Exit codes</a><a href="recipes.html">Recipes</a><a href="troubleshooting.html">Troubleshooting</a><a href="migration.html">Upgrade and rollback</a><a href="releases.html">Releases</a><a href="codex-acceptance.html">Acceptance record</a><a href="token-efficiency.html">Optional efficiency settings</a>
+</nav></aside>
+<main class="bhb-main"><h1
+id="bureau-v3123--claude-codes-file-system-watcher-no-longer-holds-a-stage">Bureau
+v3.12.3 — Claude Code's file-system watcher no longer holds a stage</h1>
+<p><strong>Published release · 2026-12-15 · source tag
+<code>v3.12.3</code>.</strong> The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.3">GitHub
+Release</a>, "Bureau v3.12.3 — Claude Code's file-system watcher no
+longer holds a stage", is published as latest on 2026-12-15, with <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.3/docs/release-notes.md"><code>docs/release-notes.md</code>
+at the tag</a> as its body. Annotated tag <code>v3.12.3</code> (tag
+object <code>9a7ac66f37be243a430b76a429ee1c9862460306</code>) points at
+merge commit <code>b7740a922c1ccf8fe9cb85d4583a3dd691ef91ac</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/221">#221</a> into
+<code>release/v3.12.x</code>, merged on 2026-12-15. The merge has
+parents <code>7d89868</code> and <code>6596d1b</code>; its tree equals
+release head <code>6596d1b</code>. v3.12.3 is a patch release on <a
+href="release-notes-v3.12.2.html">v3.12.2</a>, with compatible fixes
+only.</p>
+<p>Release content delivered through <a
+href="https://github.com/KaiaK808/bureau/pull/219">#219</a> and <a
+href="https://github.com/KaiaK808/bureau/pull/221">#221</a> on the
+maintenance line since v3.12.2 is <a
+href="https://github.com/KaiaK808/bureau/commit/03204385d1a273aee15fff1e5f8ad2e5fd122725">0320438</a>,
+then <a
+href="https://github.com/KaiaK808/bureau/commit/fb5004d70c39dd4e16e31036790d42f97f136b2d">fb5004d</a>,
+release documentation <a
+href="https://github.com/KaiaK808/bureau/commit/744c725">744c725</a> and
+the running-tmux-server plugin-sync upgrade guidance in <a
+href="https://github.com/KaiaK808/bureau/commit/6596d1b">6596d1b</a>.
+The <a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3123---2026-12-15">changelog</a> collects
+both release fragments. See the <a
+href="https://github.com/KaiaK808/bureau/compare/v3.12.2...v3.12.3">v3.12.2
+comparison</a>.</p>
+<h2 id="what-changed-since-v3122">What changed since v3.12.2</h2>
+<h3 id="fixed">Fixed</h3>
+<p><strong>Claude Code's file-system watcher no longer triggers a human
+hold (0320438).</strong> Claude Code starts
+<code>git fsmonitor--daemon</code> on its own. Under v3.12.2, that call
+reached the agent Git wrapper, which classified it as unsupported, wrote
+denial evidence and latched a false human hold (25). The wrapper now
+refuses every subcommand of <code>git fsmonitor--daemon</code> with exit
+1 and the stderr line
+<code>Bureau refuses the Git file-system watcher daemon.</code> It runs
+no daemon and writes no denial evidence for that refusal. Every other
+unknown operation still fails closed with denial evidence and exit 25.
+Agent publication remains denied; see <a
+href="configuration.html#agent-git-publication-boundary">boundary behavior
+and limits</a>.</p>
+<p>The regression method replays Claude Code's hardened call shape for
+<code>run</code>, <code>start</code> and <code>stop</code>, checks that
+no daemon runs and that the stage does not hold, and keeps an unknown
+command on the deny path. Against the unchanged wrapper it fails with
+exit 25. The combined gate suites are recorded below; live-provider
+qualification remains unverified for this patch.</p>
+<h3 id="documentation">Documentation</h3>
+<p><strong>Published v3.12.2 record (fb5004d).</strong> The unchanged <a
+href="release-notes-v3.12.2.html">archived notes</a> and <a
+href="releases.html#v3122-validation-record">historical validation
+record</a> preserve the published tag and maintenance-line merge, GitHub
+Release and source-tag footer, independent fix and release reviews
+including the declined release-title finding, both full gate suites
+without reruns, release CI including the release-branch push on the
+merge commit, tested-tree comparisons and generic published-text
+pre-flight with the private-terms list not recreated. That record
+refreshed install and upgrade markers and regenerated the manual for
+<code>main</code> after the tag. Tag CI passed on the first attempt; no
+manual live injection sample ran and adopter qualification remained
+pending, with no v3.12.2 resync yet and the maintained adopter planning
+one resync after its current change merges. These historical results do
+not validate v3.12.3; the record itself requires only a source checkout
+update, with no adopting-repository resync or compatibility change.</p>
+<h2 id="new-files">New files</h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Installation and purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>docs/release-notes-v3.12.2.md</code></td>
+<td>Unchanged archive of the previous release notes.</td>
+</tr>
+</tbody>
+</table>
+<p>No new runtime file is introduced. The manual also retains the <a
+href="release-notes-v3.12.1.html">v3.12.1 archive</a>, the <a
+href="release-notes-v3.12.0.html">v3.12.0 archive</a> and earlier release
+notes.</p>
+<h2 id="configuration-and-exit-code-changes">Configuration and exit-code
+changes</h2>
+<p>No configuration key, default, protocol value or dependency changes
+in v3.12.3. Configuration schema versions 1 and 2, the v3 exit
+vocabulary, Spec Kit 1.2.2 and the current-workspace prepare/finish
+protocol remain. Human hold 25 keeps its existing meaning. Existing
+optional features remain opt-in, and <code>agents.merge_mode</code>
+keeps its existing <code>auto</code> default.</p>
+<p>Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required;
+merge-only worker reuse still needs Git 2.38+, and the shared scheduler
+needs Node 18+. Existing authenticated provider/GitHub CLI requirements
+remain.</p>
+<h2 id="upgrade-an-existing-installation">Upgrade an existing
+installation</h2>
+<p><strong>From v3.12.2.</strong> Follow the single ordered <a
+href="migration.html#upgrade-from-v3122">Upgrade from v3.12.2</a>:
+pause/drain and preserve work, select the source and compare installed
+script drift first, preview/apply the complete scripts scope with
+<code>/bureau-init --resync-scripts</code>
+(<code>$bureau-init --resync-scripts</code> in Codex), diagnose, then
+restart drivers with fresh stage sessions before dispatch. No
+configuration change or interfaces, CI or workflows resync is needed;
+<code>--update</code> alone changes configuration only. A repository
+that held a Claude stage under v3.12.2 resolves that hold as usual
+before retrying the stage.</p>
+<p><strong>Optional plugin-sync workaround.</strong> Set
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> in the
+environment that starts the Claude stage, and on an already running tmux
+server with <code>tmux set-environment -g</code>, to stop the background
+plugin sync described under <a href="#known-limitations">Known
+limitations</a>. This is a separate optional upgrade step; v3.12.3 does
+not set it by default.</p>
+<p><strong>From v3.12.1 or earlier.</strong> Follow the <a
+href="migration.html#upgrade-from-v3121">v3.12.2 upgrade</a> and its
+cumulative prerequisites first, then this patch procedure. The v3.12.2
+publication record itself needs only the <a
+href="migration.html#select-the-source-release">source checkout
+update</a>.</p>
+<h2 id="compatibility-and-rollback">Compatibility and rollback</h2>
+<p>The watcher daemon is refused with exit 1 and no denial evidence;
+other unknown operations still fail closed with exit 25. Existing
+transport restrictions, publication boundaries and merge gates remain.
+Source updates alone do not update installed scripts or running
+drivers.</p>
+<p>For rollback, pause dispatch, drain/stop drivers and follow the <a
+href="migration.html#restore-the-pre-upgrade-installation">restore
+procedure</a> to select the recorded previous source commit and restore
+the complete previous assets and installer records. Preserve subsequent
+work and shared holds/evidence, reconcile ownership and remote refs,
+diagnose and restart fresh stages before dispatch. No configuration
+reversal or dependency downgrade is required for this patch. Returning
+to v3.12.2 restores the watcher false-hold defect; rollback cannot undo
+comments, merges or other remote effects.</p>
+<h2 id="validation">Validation</h2>
+<p>The release head is <code>6596d1b</code> on
+<code>release/v3.12.x</code>. Changes follow maintenance-line commit
+order:</p>
+<table>
+<thead>
+<tr>
+<th>Commit</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0320438</code></td>
+<td>Refuse the file-system watcher daemon without running it or latching
+a hold</td>
+</tr>
+<tr>
+<td><code>fb5004d</code></td>
+<td>v3.12.2 publication record carried from main's <a
+href="https://github.com/KaiaK808/bureau/pull/217">publication-record
+PR</a></td>
+</tr>
+<tr>
+<td><code>744c725</code></td>
+<td>v3.12.3 release documentation</td>
+</tr>
+<tr>
+<td><code>6596d1b</code></td>
+<td>Add the plugin-sync switch on a running tmux server to the upgrade
+guide and notes</td>
+</tr>
+</tbody>
+</table>
+<p>The <a href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3123---2026-12-15">fragments</a> record
+checks at their individual revisions. The watcher-fix fragment records
+the focused daemon-refusal, background-Git-environment and
+transport-override/helper regression methods, an unchanged-source
+negative control, the internal-reference shell check, changelog
+validation, manual rendering for <code>main</code> and
+<code>git diff --check</code>. It explicitly leaves the full suite,
+unsupported-fsmonitor platforms and live provider sessions unverified.
+The publication record's release and CI facts are historical
+maintainer-supplied results; its own checks were changelog validation,
+manual rendering for <code>main</code> and
+<code>git diff --check</code>, with shell test drivers not run under its
+documentation-only execution limit.</p>
+<p>The maintainer-supplied fix and release reviews, both gate suites,
+release CI, final candidate/tag tree comparisons and published-text
+pre-flight are recorded below. <code>744c725</code> is tree-identical to
+tested head <code>0320438</code> under <code>templates/</code>,
+<code>tests/</code> and <code>scripts/</code>, and final release head
+<code>6596d1b</code> changes documentation only on top; both suites
+therefore cover the released tree, as the tested-tree comparison below
+confirms. No manual live injection sample was run for v3.12.3, and no
+adopting repository has resynced to v3.12.3 yet; the maintained adopter
+has the resync steps and plans one resync after its current change
+merges.</p>
+<table>
+<thead>
+<tr>
+<th>Release check</th>
+<th>Result / reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Independent fix review rounds</td>
+<td>One round on <code>0320438</code>: no P1 or P2 findings and one P3
+(the rendered manual still linked the v3.12.2 tag), resolved by the
+release step, which rendered the manual with <code>--ref v3.12.3</code>.
+Narrowness, state handling, tests and the cherry-pick were confirmed
+with file-and-line evidence.</td>
+</tr>
+<tr>
+<td>Independent release review rounds</td>
+<td>Two rounds. Round 1 on <code>744c725</code> found one P2 (the
+plugin-sync switch was not set for a tmux server that is already
+running), fixed in <code>6596d1b</code>. Round 2 on <code>6596d1b</code>
+returned APPROVE with no findings and file-and-line evidence.</td>
+</tr>
+<tr>
+<td>macOS gate suite and tested ref</td>
+<td>Full suite through the shared Mac slot on <code>0320438</code>, two
+shards with 106 passed and 0 failed each (212 passed), no reruns, from
+2026-12-15 04:13 to 07:04 CET.</td>
+</tr>
+<tr>
+<td>Remote gate suite and tested ref</td>
+<td>Full suite on the remote suite host on exact SHA
+<code>744c725</code>, two shards with 106 passed and 0 failed each (212
+passed), no reruns, from 2026-12-15 08:55 to 12:26 CET.</td>
+</tr>
+<tr>
+<td>Release PR CI jobs, runs and results</td>
+<td>Fix <a href="https://github.com/KaiaK808/bureau/pull/219">#219</a>:
+<a
+href="https://github.com/KaiaK808/bureau/actions/runs/49485036971">run
+49485036971</a> succeeded on attempt 2. The first attempt had one failed
+job, hosted macOS focused shard 2, on a timing assertion in
+<code>test_silence_watchdog_fix1.sh</code>; that test passed a direct
+serial rerun on <code>0320438</code> (14 tests), and the one rerun of
+the failed job passed. Release <a
+href="https://github.com/KaiaK808/bureau/pull/221">#221</a>:
+pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/49529255577">run
+49529255577</a> succeeded, all jobs including full macOS, no
+reruns.</td>
+</tr>
+<tr>
+<td>Release-branch push CI jobs, runs and results</td>
+<td>Release-branch push <a
+href="https://github.com/KaiaK808/bureau/actions/runs/49529243949">run
+49529243949</a> succeeded, all jobs including full macOS, no reruns.
+After the merges, release-branch push on <code>7d89868</code>: <a
+href="https://github.com/KaiaK808/bureau/actions/runs/49557821461">run
+49557821461</a> was cancelled by the next push. Release-branch push on
+<code>b7740a9</code>: <a
+href="https://github.com/KaiaK808/bureau/actions/runs/49557939118">run
+49557939118</a> succeeded.</td>
+</tr>
+<tr>
+<td>Tag CI jobs, run and result</td>
+<td>Tag <code>v3.12.3</code> (peeled <code>b7740a9</code>): <a
+href="https://github.com/KaiaK808/bureau/actions/runs/49558005247">run
+49558005247</a> succeeded on the first attempt, all jobs including full
+macOS.</td>
+</tr>
+<tr>
+<td>Final candidate/tag tested-tree comparison
+(<code>release_verify</code>)</td>
+<td><code>scripts/release_verify.py</code> passed for
+<code>0320438</code> and for <code>744c725</code> against
+<code>6596d1b</code>, merge commit <code>b7740a9</code> and tag
+<code>v3.12.3</code>: <code>templates/</code>, <code>tests/</code> and
+<code>scripts/</code> are tree-identical.</td>
+</tr>
+<tr>
+<td>Published-text pre-flight (<code>release_preflight</code>)</td>
+<td><code>scripts/release_preflight.py</code> with generic rules: 0 hits
+on <code>6596d1b</code> and 0 on tag <code>v3.12.3</code> (633 text
+files). The private-terms list was not used for this release.</td>
+</tr>
+<tr>
+<td>Tag object and merge commit</td>
+<td>Annotated tag <code>v3.12.3</code>, tag object
+<code>9a7ac66f37be243a430b76a429ee1c9862460306</code>, on merge commit
+<code>b7740a922c1ccf8fe9cb85d4583a3dd691ef91ac</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/221">#221</a> into
+<code>release/v3.12.x</code>, merged 2026-12-15. Parents:
+<code>7d89868</code> and <code>6596d1b</code>; the merge tree equals
+release head <code>6596d1b</code>. The watcher fix <a
+href="https://github.com/KaiaK808/bureau/pull/219">#219</a>, head
+<code>0320438</code>, merged into <code>release/v3.12.x</code> first as
+<code>7d89868</code>, with parents <code>c9750d1</code> and
+<code>0320438</code>.</td>
+</tr>
+<tr>
+<td>Publication date</td>
+<td><a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.3">GitHub
+Release</a>, "Bureau v3.12.3 — Claude Code's file-system watcher no
+longer holds a stage", published 2026-12-15 and marked latest, with <a
+href="https://github.com/KaiaK808/bureau/blob/v3.12.3/docs/release-notes.md"><code>docs/release-notes.md</code>
+at the tag</a> as its body.</td>
+</tr>
+<tr>
+<td>Manual live injection sample and adopter qualification</td>
+<td>Manual live injection sample: not run. Adopter qualification: none;
+no adopting repository has resynced to v3.12.3 yet. The maintained
+adopter has the resync steps and plans one resync after its current
+change merges.</td>
+</tr>
+</tbody>
+</table>
+<p>The tag-bound manual uses <code>--ref v3.12.3</code>; this
+publication record lands on main after the tag and regenerates the
+manual with <code>python3 -B scripts/render_docs.py --ref main</code>,
+so main's manual repository links follow main again.</p>
+<p>See <a href="releases.html#verify-the-tested-release-trees">release
+tree verification</a> and the <a
+href="releases.html#pre-flight-the-published-text">published-text
+pre-flight</a> for the procedures. The manual live injection sample
+remains a separate release-checklist item.</p>
+<h2 id="known-limitations">Known limitations</h2>
+<ul>
+<li>In headless runs, Claude Code's background plugin sync also calls
+Git (<code>ls-remote</code>, <code>clone</code>, <code>fetch</code> in
+its own plugin directory) about two minutes after start. Those calls
+still reach the wrapper and can hold the stage. Setting
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> in the
+environment that starts the Claude stage stops that sync. Bureau's own
+Claude provider is planned to set it in the next minor release; no date
+is promised.</li>
+<li>The recorded combined gate suites and focused checks do not
+establish full-stage live provider behavior, manual injection or adopter
+qualification.</li>
+<li>Unsupported-fsmonitor platforms and live provider sessions remain
+unverified for this fix.</li>
+<li>Existing human holds require their usual resolution before retrying
+a fresh stage; scripts resync does not clear holds.</li>
+<li>The <a href="release-notes-v3.12.0.html#known-limitations">v3.12.0
+boundary limitations</a> continue to apply, including the need for
+server-side protected-base controls.</li>
+</ul></main>
+</div>
+</body>
+</html>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="a783109e75fb9ae2fd3a801299ec8c74501184f618b415393e136ce28dfb9db3">
+<meta name="bureau-source-sha256" content="23915fb063751ff4216e62ebdf8a93ff06f63c8f20d96c398275bb69a20e88bd">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -24,12 +24,122 @@ update and an adopting-repository resync are separate steps, so a
 release must document both the changes and the required operator
 actions.</p>
 <h2 id="current-release-status">Current release status</h2>
-<p>This source tree contains <strong>Bureau v3.12.3</strong>, published
-<strong>2026-12-15</strong>, a patch release on v3.12.2 with compatible
-fixes only. The <a
+<p><strong>Release preparation.</strong> This source tree prepares
+<strong>Bureau v3.13.0</strong>, planned for
+<strong>2026-12-18</strong>, a minor release on v3.12.3 with source tag
+<code>v3.13.0</code> once published. Tagging and publication remain
+separate maintainer operations. The title is "Bureau v3.13.0 — The agent
+boundary covers GitHub and protected paths". The <a
+href="release-notes.html">release notes</a> cover all thirteen PRs in
+first-parent merge order through main <code>d84ffe2</code>; the <a
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3130---2026-12-18">changelog</a> contains all
+fifteen unreleased fragments. The fragmentless privacy-fixture test
+merge is covered in the notes. The maintenance-line fixes are already
+released and linked there as included content.</p>
+<p>The release denies agent GitHub CLI calls, snapshots known PRs
+before/after agent stages, validates boundary state and holds protected
+instruction, configuration and enforcement-runtime changes before
+staging/publication and automatic merge. Automatic merge requires
+trusted publication proof for the exact head, independent of charter
+enrollment. Agent Git neutralises
+<code>core.alternateRefsCommand</code>. A read-only recovery report,
+optional pinned history deadlines/session stores, process-state row
+tolerance, deterministic privacy testing and the historical publication
+records complete the release.</p>
+<p>From v3.12.3, once published, pause/drain and preserve work, select
+the source and compare installed script drift, move custom agent
+<code>gh</code> calls into trusted shell steps, inspect open PRs,
+optionally set <code>repo.boundary_history</code>, resync the complete
+scripts scope and restart every driver with fresh boundary sessions.
+Protected PRs need human inspection and merge with no grandfathering;
+clean PRs without proof need human merge or fresh validated publication.
+Initial history needs complete remote history and private disk space.
+Only the optional history deadlines add keys; no other configuration
+change or new dependency is required. Existing opt-ins remain and no
+interfaces/CI/workflows resync is needed. Follow <a
+href="migration.html#upgrade-from-v3123">Upgrade from v3.12.3</a> for the
+ordered procedure and runnable recipes, including recovery reporting,
+restart/dispatch and rollback; earlier v3.12.x installations follow the
+linked cumulative sections first. <code>--update</code> remains
+configuration-only.</p>
+<h3 id="v3130-validation-record">v3.13.0 validation record</h3>
+<p>The merged content baseline is main <code>d84ffe2</code>. Individual
+fragments record checks at their own revisions with explicit limits;
+they do not qualify the combined release. The release branch's own
+suites, review, CI, tested-tree comparison, pre-flight, publication and
+manual live injection sample remain to be recorded by the maintainer.
+This preparation changes documentation only; templates, tests and
+scripts must remain identical to that baseline.</p>
+<table>
+<thead>
+<tr>
+<th>Release check</th>
+<th>Result / reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Independent release review rounds</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>macOS gate suite and tested ref</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Remote gate suite and tested ref</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Release PR CI jobs, runs and results</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Release-branch and main push CI jobs, runs and results</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Tag CI jobs, run and result</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Final candidate/tag tested-tree comparison
+(<code>release_verify</code>)</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Published-text pre-flight (<code>release_preflight</code>)</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Tag object and merge commit</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Publication date</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Manual live injection sample and adopter qualification</td>
+<td>TBD</td>
+</tr>
+</tbody>
+</table>
+<p>See <a href="release-notes.html#validation">release validation</a>, <a
+href="release-notes.html#known-limitations">known limitations</a>, <a
+href="#verify-the-tested-release-trees">release tree verification</a>
+and <a href="#pre-flight-the-published-text">published-text
+pre-flight</a>. Historical v3.12.3 validation below does not validate
+v3.13.0.</p>
+<h2 id="previous-stable-releases">Previous stable releases</h2>
+<h3 id="v3123">v3.12.3</h3>
+<p><strong>Bureau v3.12.3</strong>, published
+<strong>2026-12-15</strong>, is a patch release on v3.12.2 with
+compatible fixes only. The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.3">GitHub
 Release</a>, "Bureau v3.12.3 — Claude Code's file-system watcher no
-longer holds a stage", is published as latest on 2026-12-15, with <a
+longer holds a stage", remains the latest published release until
+v3.13.0 is published, with <a
 href="https://github.com/KaiaK808/bureau/blob/v3.12.3/docs/release-notes.md"><code>docs/release-notes.md</code>
 at the tag</a> as its body. Annotated tag <code>v3.12.3</code> (tag
 object <code>9a7ac66f37be243a430b76a429ee1c9862460306</code>) points at
@@ -40,12 +150,12 @@ parents <code>7d89868</code> and <code>6596d1b</code>; its tree equals
 release head <code>6596d1b</code>. v3.12.3 was released from maintenance
 line <code>release/v3.12.x</code>, cut from the v3.12.2 tag, and reaches
 main through a separate forward merge; this publication record lands on
-main after that forward merge. The <a href="release-notes.html">release
-notes</a> cover fix <code>0320438</code>, the published v3.12.2 record
-<code>fb5004d</code>, release documentation <code>744c725</code> and the
-running-tmux-server plugin-sync upgrade guidance in
-<code>6596d1b</code>, delivered through <a
-href="https://github.com/KaiaK808/bureau/pull/219">#219</a> and <a
+main after that forward merge. The <a
+href="release-notes-v3.12.3.html">release notes</a> cover fix
+<code>0320438</code>, the published v3.12.2 record <code>fb5004d</code>,
+release documentation <code>744c725</code> and the running-tmux-server
+plugin-sync upgrade guidance in <code>6596d1b</code>, delivered through
+<a href="https://github.com/KaiaK808/bureau/pull/219">#219</a> and <a
 href="https://github.com/KaiaK808/bureau/pull/221">#221</a>; the <a
 href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3123---2026-12-15">changelog</a> contains both
 release fragments.</p>
@@ -203,13 +313,13 @@ change merges.</td>
 publication record lands on main after the tag and regenerates the
 manual with <code>python3 -B scripts/render_docs.py --ref main</code>,
 so main's manual repository links follow main again.</p>
-<p>See <a href="release-notes.html#validation">release validation</a>, <a
-href="release-notes.html#known-limitations">known limitations</a>, <a
-href="#verify-the-tested-release-trees">release tree verification</a>
+<p>See <a href="release-notes-v3.12.3.html#validation">release
+validation</a>, <a
+href="release-notes-v3.12.3.html#known-limitations">known limitations</a>,
+<a href="#verify-the-tested-release-trees">release tree verification</a>
 and <a href="#pre-flight-the-published-text">published-text
 pre-flight</a>. Historical v3.12.2 validation below does not validate
 v3.12.3.</p>
-<h2 id="previous-stable-releases">Previous stable releases</h2>
 <h3 id="v3122">v3.12.2</h3>
 <p><strong>Bureau v3.12.2</strong>, published
 <strong>2026-12-14</strong>, is a patch release on v3.12.1 with
