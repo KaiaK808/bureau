@@ -384,6 +384,62 @@ bureau_publication_prepare || exit $?
                         self.assertEqual(result.stdout.splitlines(), [header])
         self.fixture(check)
 
+    def test_preparation_publishes_to_pinned_pushurl(self):
+        for variant in ('parameters', 'counted', 'pushurl-only', 'config-file'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    publication = f.root / 'publication.git'
+                    f.git('init', '-q', '--bare', str(publication))
+                    f.git('push', '-q', str(publication), 'main', 'ticket')
+                    header = 'Authorization: Bearer dummy-only-header'
+                    settings = dict(GH_TOKEN='dummy-only-header',
+                                    GIT_CONFIG_PARAMETERS="'remote.origin.pushurl=" + str(publication) + "'")
+                    if variant == 'parameters':
+                        settings['GIT_CONFIG_PARAMETERS'] += " 'http.extraHeader=" + header + "'"
+                    elif variant == 'counted':
+                        settings = dict(GH_TOKEN='dummy-only-header', GIT_CONFIG_COUNT='2',
+                                        GIT_CONFIG_KEY_0='remote.origin.pushurl', GIT_CONFIG_VALUE_0=str(publication),
+                                        GIT_CONFIG_KEY_1='http.extraHeader', GIT_CONFIG_VALUE_1=header)
+                    elif variant == 'config-file':
+                        override = f.root / 'config-only'
+                        f.git('config', '--file', str(override), 'remote.origin.pushurl', str(f.origin))
+                        settings['GIT_CONFIG'] = str(override)
+                    with patch.dict(os.environ, settings):
+                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    pin = f.b.load_pin()
+                    rows = pin['transport_config'].split('\0')
+                    self.assertIn('remote.origin.pushurl\n' + str(publication), rows)
+                    if variant in ('parameters', 'counted'):
+                        self.assertIn('http.extraheader\n' + header, rows)
+                    # Publish after the overrides have gone away. Check both bare
+                    # repositories directly, without consulting the named remote.
+                    head = f.commit('publish to pushurl')
+                    self.assertEqual(f.b.publish('ticket', 'main', '', head, None), 0)
+                    self.assertEqual((pin['destination'], f.git('--git-dir=' + str(publication), 'rev-parse', 'ticket'),
+                                      f.tip('ticket')), (str(publication.resolve()), head, f.base))
+                self.fixture(check)
+
+    def test_preparation_refuses_split_local_configuration(self):
+        for variant in ('common-dir', 'excludes'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    if variant == 'common-dir':
+                        common = f.root / 'dummy-only-header.git'
+                        shutil.copytree(f.repo / '.git', common)
+                        settings = dict(GIT_COMMON_DIR=str(common))
+                    else:
+                        ignore = f.root / 'ignore'
+                        ignore.write_text('AGENTS.md\n')
+                        (f.repo / 'AGENTS.md').write_text('Local policy.\n')
+                        settings = dict(GIT_CONFIG_PARAMETERS="'core.excludesFile=" + str(ignore) + "' "
+                                        "'http.extraHeader=Authorization: Bearer dummy-only-header'")
+                    with patch.dict(os.environ, GH_TOKEN='dummy-only-header', **settings):
+                        with self.assertRaises(boundary.BoundaryError) as error:
+                            f.b.begin('ticket', 'main', '', f.snapshot, 'preparation')
+                    self.assertEqual(error.exception.code, 24)
+                    self.assertFalse(f.snapshot.exists())
+                self.fixture(check)
+
     def test_wrapper_allows_remote_config_env_header(self):
         def check(f):
             f.env.update(GH_TOKEN='dummy-only-header', HEADER='Bearer dummy-only-header')
@@ -414,15 +470,17 @@ bureau_publication_prepare || exit $?
                             'os.execv(' + repr(f.real) + ', ["git", *args])\n')
             fake.chmod(0o700)
             f.env.update(probes, PATH=str(f.root) + os.pathsep + f.env['PATH'])
-            for operation, args in (('status', []), ('ls-remote', ['origin'])):
+            for operation, args in (('status', []), ('ls-remote', ['origin']),
+                                    ('remote-http', ['origin', 'http://example.invalid/repo']),
+                                    ('remote-https', ['origin', 'https://example.invalid/repo'])):
                 with self.subTest(operation=operation):
-                    result, events = f.wrapped([operation, *args], operation)
+                    result, events = f.wrapped([operation, *args], operation, input='')
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(events.read_text(), '')
                     screen = f.repo / 'screen'
                     execution = f.repo / 'execution'
-                    self.assertEqual(json.loads(screen.read_text()), copies if operation == 'ls-remote' else {})
-                    self.assertEqual(json.loads(execution.read_text()), {**tokens, **copies} if operation == 'ls-remote' else {})
+                    self.assertEqual(json.loads(screen.read_text()), copies if operation != 'status' else {})
+                    self.assertEqual(json.loads(execution.read_text()), {**tokens, **copies} if operation != 'status' else {})
                     screen.unlink()
                     execution.unlink()
         self.fixture(check)
@@ -468,13 +526,14 @@ bureau_publication_prepare || exit $?
             for call in calls.call_args_list:
                 command = call.args[0]
                 if Path(command[0]).name != 'git': continue
-                operation, _ = boundary.parse_git(command[1:])
+                operation, args = boundary.parse_git(command[1:])
                 seen.add(operation)
                 env = call.kwargs['env']
                 with self.subTest(operation=operation):
                     self.assertEqual(env.get('KEEP'), 'xshorty')
                     kept = {key: env[key] for key in probes if key in env}
-                    if operation == 'config':
+                    if ((operation == 'config' and '--no-replace-objects' not in command) or
+                            (operation == 'remote' and args == ['get-url', '--push', '--all', 'origin'])):
                         self.assertEqual(kept, {'HEADER':'Bearer abcdef', 'COPY':'short'})
                         self.assertEqual({key: env[key] for key in counted}, counted)
                     else:

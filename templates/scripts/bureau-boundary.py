@@ -132,15 +132,16 @@ def without_names(environ, names):
 
 
 def config_env(environ=None):
-    # These fixed git config reads run no filters, hooks, drivers or helpers.
-    # Keep copies such as http.extraHeader so we inspect and pin remote auth
-    # intact. Other local Git commands can run branch code and must strip copies.
+    # Only for the wrapper screen, askpass inspection, transport config and
+    # fixed remote get-url below. These reads can keep copies in configuration.
+    # With include.path, insteadOf and pushurl active, GIT_TRACE2_EVENT showed
+    # no child process for remote get-url --push --all origin.
     return without_names(os.environ if environ is None else environ, DOTENV_NAMES + GITHUB_TOKEN_NAMES)
 
 
 def process_env(command=(), environ=None):
-    # Default to local Git, including Boundary.run's "remote get-url". Only
-    # the agent shim, pinned transports and gh can select a remote command.
+    # Default to local Git. Only the agent shim, pinned transports and gh
+    # can select a remote command.
     # Match bureau-runtime.py without depending on another installed script.
     environ = os.environ if environ is None else environ
     names = DOTENV_NAMES
@@ -288,8 +289,8 @@ def git_wrapper(real, events, identity, args):
         return 1
     if operation not in COMMANDS | INTERNAL_COMMANDS: return deny()
     globals_ = args[:len(args) - len(rest) - 1] if args else []
-    # The settings added below do not change the operation. Screen exactly
-    # its surviving config inputs (including --config-env), minus token names.
+    # Screen the command's filtered environment, minus token names. Only
+    # git config honors GIT_CONFIG, so its listing can differ from other commands.
     command = [real, *args]
     env = process_env(command)
     config = subprocess.run([real, *globals_, 'config', '--null', '--list'],
@@ -624,7 +625,7 @@ class Boundary:
             raise BoundaryError(24, name + ': helper path is unavailable') from exc
         return str(resolved)
 
-    def capture_askpass(self):
+    def capture_askpass(self, env):
         captured = {}
         roots = self.askpass_roots()
         helpers = {key: os.environ[key] for key in ('GIT_ASKPASS', 'SSH_ASKPASS') if key in os.environ}
@@ -635,7 +636,7 @@ class Boundary:
                       ('--name-only', '--get-regexp', r'^include(if)?\.')):
             result = subprocess.run([self.git, '-C', str(self.repo), 'config',
                                      '--no-includes', '--show-scope', '--null', *query],
-                                    env=config_env(), capture_output=True, text=True, timeout=25)
+                                    env=env, capture_output=True, text=True, timeout=25)
             if result.returncode not in (0, 1): raise BoundaryError(24, 'core.askPass: trusted configuration unavailable')
             if result.returncode == 0:
                 records = result.stdout.split('\0')
@@ -978,6 +979,28 @@ class Boundary:
                                 env=env, capture_output=True, timeout=25)
         require(result.returncode == 0, 24)
         return result.stdout
+
+    def check_local_config(self, pin_env, transport_config):
+        # A filtered repository locator could put HEAD or the hooks directory
+        # in a different repository from the one used for destination discovery.
+        local = process_env()
+        for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY',
+                    'GIT_INDEX_FILE', 'HOME', 'XDG_CONFIG_HOME'):
+            if local.get(key) != pin_env.get(key):
+                raise BoundaryError(24, 'Local Git discovery differs from the publication configuration')
+        # local_read deliberately drops Git overrides. Compare the settings
+        # that affect the protected file list without giving ls-files any copies.
+        def inventory_settings(config):
+            keys = {'core.excludesfile', 'core.ignorecase', 'core.precomposeunicode',
+                    'core.sparsecheckout', 'core.sparsecheckoutcone', 'core.worktree', 'core.bare'}
+            settings = {}
+            for row in config.split('\0'):
+                key = row.partition('\n')[0]
+                if key in keys: settings[key] = row
+            return settings
+        inventory = os.fsdecode(self.local_read('config', '--null', '--list'))
+        if inventory_settings(inventory) != inventory_settings(transport_config):
+            raise BoundaryError(24, 'Protected path configuration differs from the publication configuration')
 
     def local_paths(self, imports):
         policy = protected_policy()
@@ -1413,9 +1436,12 @@ class Boundary:
                 pin['tips'] = self.tips(pin)
                 atomic(self.state, pin)
             return pin
-        # get-url expands the trusted initial push destination once. Subsequent transport uses this literal
-        # destination, with URL rewriting and pushurl config disabled below.
-        destination = self.run('remote', 'get-url', '--push', '--all', 'origin')
+        # Only git config honors GIT_CONFIG. Use normal discovery for all three
+        # reads so the literal destination includes the rewrites and pushurl
+        # that the private transport removes from its copy of the configuration.
+        pin_env = config_env()
+        pin_env.pop('GIT_CONFIG', None)
+        destination = self.run('remote', 'get-url', '--push', '--all', 'origin', env=pin_env)
         if not destination or '\n' in destination or destination.startswith('-'):
             raise BoundaryError(24, 'Canonical remote destination unavailable')
         if '://' not in destination and ':' not in destination:
@@ -1437,8 +1463,9 @@ class Boundary:
         pin['hooks_mode'] = 'on' if hooks is True else 'operator' if hooks == 'operator' else 'off'
         common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
         pin['operator_hooks'] = str(common / 'hooks')
-        pin['transport_config'] = self.run('config', '--null', '--list', env=config_env())
-        pin['askpass_env'] = self.capture_askpass()
+        pin['transport_config'] = self.run('config', '--null', '--list', env=pin_env)
+        self.check_local_config(pin_env, pin['transport_config'])
+        pin['askpass_env'] = self.capture_askpass(pin_env)
         try:
             pin['tips'] = self.tips(pin)
         except BoundaryError as exc:
