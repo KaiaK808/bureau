@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="0f20619998b9b26bfbe85c691df464b921745dea3254ce07ffce8680219a7667">
+<meta name="bureau-source-sha256" content="7c597f4a4981c1d62b1381e27c52df698d8478b97b5ed2f8599ccb8f3998e91b">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -18,10 +18,19 @@
 <main class="bhb-main"><h1
 id="bureau-v3130--the-agent-boundary-covers-github-and-protected-paths">Bureau
 v3.13.0 — The agent boundary covers GitHub and protected paths</h1>
-<p><strong>Release preparation · planned 2026-12-18 · source tag
-<code>v3.13.0</code> once published.</strong> v3.13.0 is a minor release
-on <a href="release-notes-v3.12.3.html">v3.12.3</a>. Tagging and
-publication remain separate maintainer operations.</p>
+<p><strong>Published release · 2026-12-18 · source tag
+<code>v3.13.0</code>.</strong> The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.13.0">GitHub
+Release</a>, "Bureau v3.13.0 — The agent boundary covers GitHub and
+protected paths", was published on 2026-12-18 and marked latest.
+Annotated tag <code>v3.13.0</code> (tag object
+<code>5889e6a2942323f3d447c59712a948f5eca341e8</code>) points at merge
+commit <code>90eb18fcc0e341507723a5c16f935e26a7151c8a</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/227">#227</a>, merged on
+2026-12-18. The merge has parents <code>d84ffe2</code> and
+<code>04c8064</code>. Its tree equals the tree of release head
+<code>04c8064</code>. v3.13.0 is a minor release on <a
+href="release-notes-v3.12.3.html">v3.12.3</a>.</p>
 <p>The release includes <a
 href="https://github.com/KaiaK808/bureau/pull/210">#210</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/211">#211</a>, <a
@@ -37,10 +46,10 @@ href="https://github.com/KaiaK808/bureau/pull/224">#224</a>, <a
 href="https://github.com/KaiaK808/bureau/pull/225">#225</a> and <a
 href="https://github.com/KaiaK808/bureau/pull/226">#226</a> in
 first-parent merge order, through main <code>d84ffe2</code>. The <a
-href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3130---2026-12-18">changelog</a> collects all
-fifteen unreleased fragments. The test-only merge #220 has no fragment
-and is covered below. This content accumulated on main alongside the
-v3.12 maintenance releases; it is not a linear range of changes made
+href="https://github.com/KaiaK808/bureau/blob/main/CHANGELOG.md#3130---2026-12-18">changelog</a> includes all
+fifteen release fragments and a separate entry for the test-only merge
+#220, which had no fragment. This content accumulated on main alongside
+the v3.12 maintenance releases; it is not a linear range of changes made
 after the v3.12.3 publication.</p>
 <h2 id="what-changed-since-v3123">What changed since v3.12.3</h2>
 <h3 id="security">Security</h3>
@@ -314,13 +323,13 @@ timeout 124 and cancellation 130 precedence. No numeric exit is added.
 See <a href="exit-codes.html">exit codes</a>.</p>
 <h2 id="upgrade-an-existing-installation">Upgrade an existing
 installation</h2>
-<p><strong>From v3.12.3, once v3.13.0 is published.</strong> Follow the
-single ordered <a href="migration.html#upgrade-from-v3123">Upgrade from
-v3.12.3</a>: pause/drain and preserve work, select the source and
-compare installed drift, move custom agent <code>gh</code> calls to
-trusted shell steps, inspect open PRs, optionally set history deadlines
-and check history/disk requirements, preview/apply the complete scripts
-scope with <code>/bureau-init --resync-scripts</code>
+<p><strong>From v3.12.3.</strong> Follow the single ordered <a
+href="migration.html#upgrade-from-v3123">Upgrade from v3.12.3</a>:
+pause/drain and preserve work, select the source and compare installed
+drift, move custom agent <code>gh</code> calls to trusted shell steps,
+inspect open PRs, optionally set history deadlines and check
+history/disk requirements, preview/apply the complete scripts scope with
+<code>/bureau-init --resync-scripts</code>
 (<code>$bureau-init --resync-scripts</code> in Codex),
 diagnose/reconcile leftovers, then restart all drivers with fresh
 boundary sessions before dispatch. Frozen validators, private checksums
@@ -445,16 +454,14 @@ on Git 2.50.1 and mocked process-listing tolerance/failure controls. At
 the protected-tree fragment's validation revision, the persisted-pin
 status test incorrectly required the optional <code>paths</code> and
 <code>history_limits</code> fields; commit <code>e84301e</code> in #213
-corrected those expectations before merge. Suites on the combined
-release candidate remain TBD. Publication-record validation is
-historical and maintainer-supplied. Full suites, hosted cross-platform
-execution, authenticated network behavior, live providers,
-unwritable-storage durability, other Git versions and large-repository
-history cost are outside those focused records.</p>
-<p>The release branch's own validation remains to be run by the
-maintainer. No combined gate suite, release CI, live endpoint, manual
-live injection sample or adopting-installation validation is claimed
-here:</p>
+corrected those expectations before merge. The earlier publication
+records describe validation of the v3.12 patches. Full suites, hosted
+cross-platform execution, authenticated network behavior, live
+providers, unwritable-storage durability, other Git versions and
+large-repository history cost are outside those focused records.</p>
+<p>The maintainer supplied the independent review, gate suite results,
+CI records and final tree comparisons below. Both gate suites ran on
+release head <code>04c8064</code>.</p>
 <table>
 <thead>
 <tr>
@@ -465,59 +472,123 @@ here:</p>
 <tbody>
 <tr>
 <td>Independent release review rounds</td>
-<td>TBD</td>
+<td>Four rounds by an independent Codex reviewer. Round 1 on
+<code>0638218</code> (2026-12-16) returned REQUEST_CHANGES with two P2
+findings. The note about the persisted-pin status test was obsolete and
+the changelog omitted #220. Commit <code>476746b</code> fixed both.
+Round 2 on <code>476746b</code> (2026-12-16) returned APPROVE with
+file-and-line evidence. Round 3 on <code>265e654</code> (2026-12-17),
+after #225 was included, returned APPROVE with no findings and
+file-and-line evidence. Round 4 on release head <code>04c8064</code>
+(2026-12-17), after #226 was included, returned APPROVE with no findings
+and file-and-line evidence. An approval without evidence does not count
+as a check.</td>
 </tr>
 <tr>
 <td>macOS gate suite and tested ref</td>
-<td>TBD</td>
+<td>The full macOS suite ran through the shared suite slot on release
+head <code>04c8064</code> on 2026-12-17. Each of the two shards reported
+107 passed and 0 failed (214 passed in total). There were no
+reruns.</td>
 </tr>
 <tr>
 <td>Remote gate suite and tested ref</td>
-<td>TBD</td>
+<td>The remote Linux suite host ran the full suite on exact SHA
+<code>04c8064</code> on 2026-12-17. The two shards reported 106 passed
+and 1 failed, and 105 passed and 2 failed. All three failures were known
+timeouts under parallel load. Each passed a direct serial rerun on the
+same checkout (<code>test_inline_merge_result</code> in 603 s,
+<code>test_insight_comment_privacy</code> in 606 s and
+<code>test_judged_stage_results</code> in 681 s). The suite counts as
+green after those reruns.</td>
 </tr>
 <tr>
 <td>Release PR CI jobs, runs and results</td>
-<td>TBD</td>
+<td>Pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50143880397">run
+50143880397</a> for <a
+href="https://github.com/KaiaK808/bureau/pull/227">#227</a> on
+<code>04c8064</code> succeeded on attempt 1.</td>
 </tr>
 <tr>
 <td>Release-branch and main push CI jobs, runs and results</td>
-<td>TBD</td>
+<td>Release-branch push <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50143867115">run
+50143867115</a> on <code>04c8064</code> succeeded on attempt 1. Main
+push test <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50301720769">run
+50301720769</a> on merge commit <code>90eb18f</code> succeeded on
+attempt 1 with all 15 jobs passing, without reruns. The Pages <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50301720817">run
+50301720817</a> on <code>90eb18f</code> succeeded.</td>
 </tr>
 <tr>
 <td>Tag CI jobs, run and result</td>
-<td>TBD</td>
+<td>Tag push test <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50301761761">run
+50301761761</a> on <code>v3.13.0</code> (peeled <code>90eb18f</code>)
+failed on attempt 1 in one job,
+<code>macos-latest (full, shard 1/10)</code>, where
+<code>test_supervisor_waits_for_inherited_lane_without_spending_crash_budget</code>
+in <code>test_dispatcher.sh</code> failed with an
+<code>AssertionError</code> timeout in the <code>wait_for</code> call of
+<code>inherited_lane_supervisor</code>, which waits 120 seconds for the
+second fixture ticket to start; that shard took 2713 seconds for 50
+tests, and the same tree passed every other run listed here. Only the
+failed job was rerun, once, as attempt 2, which succeeded with all 15
+jobs passing.</td>
 </tr>
 <tr>
 <td>Final candidate/tag tested-tree comparison
 (<code>release_verify</code>)</td>
-<td>TBD</td>
+<td><code>scripts/release_verify.py 04c8064</code> passed against
+release head <code>04c8064</code>, merge commit <code>90eb18f</code> and
+tag <code>v3.13.0</code>. The <code>templates/</code>,
+<code>tests/</code> and <code>scripts/</code> trees are identical to
+those at tested head <code>04c8064</code>.</td>
 </tr>
 <tr>
 <td>Published-text pre-flight (<code>release_preflight</code>)</td>
-<td>TBD</td>
+<td><code>scripts/release_preflight.py</code> with generic rules: 0 hits
+on <code>04c8064</code> and 0 on tag <code>v3.13.0</code> (642 text
+files). The private-terms list was not used for this release.</td>
 </tr>
 <tr>
 <td>Tag object and merge commit</td>
-<td>TBD</td>
+<td>Annotated tag <code>v3.13.0</code> (tag object
+<code>5889e6a2942323f3d447c59712a948f5eca341e8</code>) points at merge
+commit <code>90eb18fcc0e341507723a5c16f935e26a7151c8a</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/227">#227</a>, merged on
+2026-12-18. The merge has parents <code>d84ffe2</code> and
+<code>04c8064</code>. Its tree equals the tree of release head
+<code>04c8064</code>.</td>
 </tr>
 <tr>
 <td>Publication date</td>
-<td>TBD</td>
+<td>The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.13.0">GitHub
+Release</a>, "Bureau v3.13.0 — The agent boundary covers GitHub and
+protected paths", was published on 2026-12-18 and marked latest.</td>
 </tr>
 <tr>
 <td>Manual live injection sample and adopter qualification</td>
-<td>TBD</td>
+<td>The manual live injection sample was not run. Adopter qualification
+remains pending. No adopting repository has resynced to v3.13.0. The
+maintained adopter has the resync steps from v3.12.3 and will resync
+after its maintainer gives the go-ahead. It will qualify the resync on
+its next Claude QA stage. A second adopting repository will stay on an
+earlier release until its next change.</td>
 </tr>
 </tbody>
 </table>
-<p>Before publication, record exact refs and results, run <a
-href="releases.html#verify-the-tested-release-trees">release tree
-verification</a> and the <a
+<p>This publication record follows the tag on main. The manual was
+regenerated with <code>python3 -B scripts/render_docs.py</code>, which
+defaults to <code>--ref main</code> for repository links.</p>
+<p>See <a href="releases.html#verify-the-tested-release-trees">release
+tree verification</a> and the <a
 href="releases.html#pre-flight-the-published-text">published-text
-pre-flight</a>. This release preparation changes documentation only;
-templates, tests and scripts must remain identical to
-<code>d84ffe2</code>. The manual live injection sample remains a
-separate checklist item.</p>
+pre-flight</a> for the procedures. The manual live injection sample
+remains a separate release-checklist item.</p>
 <h2 id="known-limitations">Known limitations</h2>
 <ul>
 <li>Command mediation, normal-login isolation and publication holds
@@ -542,10 +613,10 @@ or removal failures can delay cleanup. Large-repository cost and
 durability on unwritable storage remain unqualified.</li>
 <li>Live Claude behavior with the forced nonessential-traffic guard was
 not tested.</li>
-<li>Focused offline records and historical patch validation do not
-establish combined-release, live-provider, manual injection or adopter
-qualification. Existing askpass, redaction/scanner, merge-charter and
-acceptance-contract limits continue; no merge gate is relaxed.</li>
+<li>The combined gate suites and focused offline checks do not establish
+live-provider, manual injection or adopter qualification. Existing
+askpass, redaction/scanner, merge-charter and acceptance-contract limits
+continue; no merge gate is relaxed.</li>
 </ul></main>
 </div>
 </body>
