@@ -1,87 +1,138 @@
-# Bureau v3.12.3 — Claude Code's file-system watcher no longer holds a stage
+# Bureau v3.13.0 — The agent boundary covers GitHub and protected paths
 
-**Published release · 2026-12-15 · source tag `v3.12.3`.** The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.3), "Bureau v3.12.3 — Claude Code's file-system watcher no longer holds a stage", is published as latest on 2026-12-15, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.3/docs/release-notes.md) as its body. Annotated tag `v3.12.3` (tag object `9a7ac66f37be243a430b76a429ee1c9862460306`) points at merge commit `b7740a922c1ccf8fe9cb85d4583a3dd691ef91ac` of [#221](https://github.com/KaiaK808/bureau/pull/221) into `release/v3.12.x`, merged on 2026-12-15. The merge has parents `7d89868` and `6596d1b`; its tree equals release head `6596d1b`. v3.12.3 is a patch release on [v3.12.2](release-notes-v3.12.2.md), with compatible fixes only.
+**Release preparation · planned 2026-12-18 · source tag `v3.13.0` once published.** v3.13.0 is a minor release on [v3.12.3](release-notes-v3.12.3.md). Tagging and publication remain separate maintainer operations.
 
-Release content delivered through [#219](https://github.com/KaiaK808/bureau/pull/219) and [#221](https://github.com/KaiaK808/bureau/pull/221) on the maintenance line since v3.12.2 is [0320438](https://github.com/KaiaK808/bureau/commit/03204385d1a273aee15fff1e5f8ad2e5fd122725), then [fb5004d](https://github.com/KaiaK808/bureau/commit/fb5004d70c39dd4e16e31036790d42f97f136b2d), release documentation [744c725](https://github.com/KaiaK808/bureau/commit/744c725) and the running-tmux-server plugin-sync upgrade guidance in [6596d1b](https://github.com/KaiaK808/bureau/commit/6596d1b). The [changelog](../CHANGELOG.md#3123---2026-12-15) collects both release fragments. See the [v3.12.2 comparison](https://github.com/KaiaK808/bureau/compare/v3.12.2...v3.12.3).
+The release includes [#210](https://github.com/KaiaK808/bureau/pull/210), [#211](https://github.com/KaiaK808/bureau/pull/211), [#212](https://github.com/KaiaK808/bureau/pull/212), [#213](https://github.com/KaiaK808/bureau/pull/213), [#216](https://github.com/KaiaK808/bureau/pull/216), [#217](https://github.com/KaiaK808/bureau/pull/217), [#218](https://github.com/KaiaK808/bureau/pull/218), [#220](https://github.com/KaiaK808/bureau/pull/220), [#222](https://github.com/KaiaK808/bureau/pull/222), [#223](https://github.com/KaiaK808/bureau/pull/223), [#224](https://github.com/KaiaK808/bureau/pull/224), [#225](https://github.com/KaiaK808/bureau/pull/225) and [#226](https://github.com/KaiaK808/bureau/pull/226) in first-parent merge order, through main `d84ffe2`. The [changelog](../CHANGELOG.md#3130---2026-12-18) collects all fifteen unreleased fragments. The test-only merge #220 has no fragment and is covered below. This content accumulated on main alongside the v3.12 maintenance releases; it is not a linear range of changes made after the v3.12.3 publication.
 
-## What changed since v3.12.2
+## What changed since v3.12.3
+
+### Security
+
+**Agent GitHub CLI boundary and trusted PR snapshots (#212).** Every unattended Claude and Codex child receives a wrapper denying every `gh` invocation, including reads, authentication, aliases, extensions and API calls. After either environment filter and provider login setup, a fresh empty `GH_CONFIG_DIR` and disabled prompts isolate the normal stored CLI login; existing token filtering remains. A mediated call records a boundary event and holds with 25 even if the agent ignores its command failure. Trusted shell reads supply agent context. Before and after each agent stage, shell snapshots bind the known PR number, state, head SHA, head branch, target and merge commit. Unexpected merges or changed PR state, head or target hold before further routing, with PR checks preceding base-advance classification. The merge stage keeps trusted shell authority and independent gates; its agent conflict resolver receives the same child boundary. No operator logout or credential migration is required.
+
+**Protected paths held before staging, publication and automatic merge (#213).** The boundary freezes trusted instruction imports, prompts, lessons, configuration and enforcement runtime before agent work. It checks every unpublished commit, including an edit later restored, the final tree, index, worktree and stageable untracked content before staging and again before publication or confirmation. Protection includes instruction symlinks and exact in-repository imports, all installed runtime paths at any depth, committed caches, root `.env`, Spec Kit helpers and the constitution, with case-insensitive matching. Ordinary untracked helper bytecode and `.env` keep their staging exclusions. Trusted merge/rebase layers must match an operation side or Bureau's clean three-way merge using pinned base attributes; custom merge drivers or ambiguous dirty protected layers hold. Pending records precede launch, frozen validators and private checksums survive editable-checkout changes, and bounded outward reports retain full local evidence. Holds preserve the checkout and commits, publish nothing and keep held spec work out of Triage, including failure, timeout and EXIT preservation paths.
+
+Every automatic merge independently requires a clean protected-path scan and a trusted publication record bound to the exact head, ticket ref, base and destination, in both gate evaluations and regardless of charter enrollment. There is no grandfathering or protected-path authorization in this version. Open PRs with protected changes require human inspection and merge; clean PRs without proof require a human merge or fresh validated publication. Source `templates/scripts/`, `SPEC.md` and CI workflows are outside this rule unless another protected rule or trusted import applies. CI policy retains its charter and write-scope rules. See [protected publication validation](configuration.md#protected-publication-validation).
+
+**Neutralised alternate-reference command (#218).** Agent Git fixes `core.alternateRefsCommand` to a trusted shell no-op after caller settings, preventing alternate-reference enumeration from executing a configured program supplied through `-c`, `--config-env` or repository configuration. `core.alternateRefsPrefixes` keeps its filtering behavior, and Claude Code's accepted background Git calls remain accepted without attempt events.
+
+### Added
+
+**Read-only recovery report after a killed stage (#211).** `python3 -B scripts/bureau-runtime.py recovery-report --repo "$PWD" --ticket "$ISSUE"` inventories the selected ticket's leftovers in hold, lease, merge commit, worktree order. Existing unregistered-worktree, local-commit and stale ownership/release refusals point to it without changing their exits or adding a start gate. The report continues past malformed or deeply nested records, unsafe paths and per-record/workspace failures, bounds regular-file reads to 1 MiB, escapes controls and quotes commands. It respects current ownership and clean review checkpoints, disables Git hooks, fsmonitor, global/system configuration, optional locks and lazy fetching, and skips status for split-index checkouts to avoid refreshing shared indexes. Repository-local status filters remain operator-controlled. A printed report returns 0 even with leftovers; usage/repository errors return nonzero. It never signals processes or clears ownership and prints no command that moves, removes or resets a folder. Save partial work, including untracked and ignored files, and stop all writers before following its guidance. See [recovery guidance](troubleshooting.md#sigkill-left-a-process-hold-at-restart).
+
+**Optional pinned history deadlines and session stores (#213).** `repo.boundary_history.initial_fetch_seconds` defaults to 600 (range 30 to 7200); `incremental_fetch_seconds` and `read_seconds` each default to 120 (range 10 to 1800). Integer seconds are pinned from the initial trusted configuration; unknown keys, invalid types and out-of-range values refuse preparation. Session-owned private history stores retain only validated remote tips for incremental negotiation, with independent objects and raw hash-checked local imports kept separate from remote provenance. Every call recreates the empty graft file and refuses commondir redirects. Stores are removed on holds and after the last session publication, including EXIT preservation and upstream ports; preparation nonblockingly prunes dead-owner stores older than 24 hours. Removal failures are reported without changing state, and live or reused owner PIDs delay pruning. Small state, checksum and event records remain. The first fetch requires complete remote history and private disk space; large-repository cost is unmeasured.
 
 ### Fixed
 
-**Claude Code's file-system watcher no longer triggers a human hold (0320438).** Claude Code starts `git fsmonitor--daemon` on its own. Under v3.12.2, that call reached the agent Git wrapper, which classified it as unsupported, wrote denial evidence and latched a false human hold (25). The wrapper now refuses every subcommand of `git fsmonitor--daemon` with exit 1 and the stderr line `Bureau refuses the Git file-system watcher daemon.` It runs no daemon and writes no denial evidence for that refusal. Every other unknown operation still fails closed with denial evidence and exit 25. Agent publication remains denied; see [boundary behavior and limits](configuration.md#agent-git-publication-boundary).
+**Boundary state validation (#212).** Exact field types, latch codes, required fields, ref maps, PR records and denial events are validated before use. Malformed, partial, unknown, duplicate-key, undecodable or unreadable state cannot authorize publication or expose its contents. Invalid establishment latches 24, unusable remote-read state latches 18, and a recognizable existing human hold stays 25 in both state and outcome. Invalidation atomically replaces unusable state with the failure latch; status without a pin returns 24. Unwritable storage still cannot establish durability.
 
-The regression method replays Claude Code's hardened call shape for `run`, `start` and `stop`, checks that no daemon runs and that the stage does not hold, and keeps an unknown command on the deny path. Against the unchanged wrapper it fails with exit 25. The combined gate suites are recorded below; live-provider qualification remains unverified for this patch.
+**PR discovery and legacy snapshots (#212).** Resolve the ticket branch once for PR lookup and the Git snapshot. Full symbolic `refs/heads/` fallback keeps protected-base exclusions and resists same-named tag collisions; detached or non-branch symbolic HEAD provides no fallback. Invalid PR head/base refs and JSON decoder exceptions latch 18 rather than escaping with arbitrary failures. The original writer's exact begin/completed snapshot shapes are accepted only for pins without a PR, normalizing missing PR fields to null. Controls and surrogates in saved refs are refused before Git; invalid denied target refs become null so denial events still reach the journal.
+
+**Intermediate protected-history trees (#213).** Required validation imports intermediate unpublished trees even when the final tip restores a trusted tree or an earlier provenance check imported only commits. Edit-then-restore remains a human hold. The merge harness resolves its source when sourced, and the reused-temp askpass fixture establishes its frozen validator through the real shell before checking refusal on the next pass.
+
+**Process-state row tolerance (#222).** Malformed rows for unrelated numeric process groups no longer invalidate inspection. Checked groups remain strict; an unreadable group field triggers one retry with the same arguments and timeout. Errors retain their existing text with a fixed row-shape label and no process output. Zombie handling is unchanged.
+
+**Disabled nonessential Claude traffic in background stages (#225).** Every background Claude child Bureau launches gets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` forced after environment filtering, preventing background plugin and marketplace sync from calling Git inside a stage and reaching the agent boundary. A parent value cannot relax the guard; Codex children and interactive Claude outside Bureau are unchanged. Live Claude behavior was not tested.
+
+**Included from the v3.12 maintenance line.** The fixes already released in [v3.12.1](release-notes-v3.12.1.md), [v3.12.2](release-notes-v3.12.2.md) and [v3.12.3](release-notes-v3.12.3.md) reached main through [#209](https://github.com/KaiaK808/bureau/pull/209), #216 and #223. They are included here as previously released fixes.
+
+### Testing
+
+**Deterministic insight-comment privacy fixture (#220).** The test's `python3` shadow forwards through a subshell, keeping Bash from replacing a background specialist shell before its provider runs. Runtime behavior is unchanged; this test-only merge has no fragment or adopter resync.
+
+**CI shard weights and macOS capacity (#224).** Bureau's own CI adds twelve missing Linux weight rows and a coverage check that rejects test entrypoints without a row and rows for deleted files. Refreshed macOS weights spread the full macOS matrix across ten shards; the focused macOS set may now use 60 to 120 runner-minutes, with a current estimate of about 107. No adopter action or asset resync is required.
+
+**Longer CI test job limit (#226).** Bureau's own CI test jobs may now run for up to 120 minutes, up from 90, because the longest Linux full shard was finishing within seconds of the old limit. The Trivy qualification job keeps its 20-minute limit, and the adopter workflow templates are unchanged, so no adopter action or asset resync is required.
 
 ### Documentation
 
-**Published v3.12.2 record (fb5004d).** The unchanged [archived notes](release-notes-v3.12.2.md) and [historical validation record](releases.md#v3122-validation-record) preserve the published tag and maintenance-line merge, GitHub Release and source-tag footer, independent fix and release reviews including the declined release-title finding, both full gate suites without reruns, release CI including the release-branch push on the merge commit, tested-tree comparisons and generic published-text pre-flight with the private-terms list not recreated. That record refreshed install and upgrade markers and regenerated the manual for `main` after the tag. Tag CI passed on the first attempt; no manual live injection sample ran and adopter qualification remained pending, with no v3.12.2 resync yet and the maintained adopter planning one resync after its current change merges. These historical results do not validate v3.12.3; the record itself requires only a source checkout update, with no adopting-repository resync or compatibility change.
+**Published v3.12.1, v3.12.2 and v3.12.3 records (#210, #217, #223).** Archived release notes and the [historical validation records](releases.md#previous-stable-releases) preserve published tags/merges, release bodies and source-tag footers, independent reviews, gate suites, CI reruns and cancellations, tested-tree comparisons and pre-flight limits. The v3.12.1 record's private-terms list was recreated with limits; v3.12.2 did not recreate it and v3.12.3 did not use it. These records refreshed install/upgrade markers and rendered the manual for main after publication. They require only a source checkout update, with no separate adopter resync or compatibility change, and do not validate v3.13.0. Their recorded lack of manual live injection and pending adopter qualification remain historical facts.
 
-## New files
+## New files and state
 
-| File | Installation and purpose |
+| File or state | Installation and purpose |
 |---|---|
-| `docs/release-notes-v3.12.2.md` | Unchanged archive of the previous release notes. |
+| `docs/release-notes-v3.12.3.md` | Unchanged archive of the previous release notes. |
+| `<git common dir>/bureau/agent-boundaries/` | Extended private session state, frozen validators, checksums, events and own-object history stores; keep inspection records when reconciling holds. |
+| `<git common dir>/bureau/publications/` | Trusted exact-head publication proof required by automatic merge; resync does not fabricate records. |
 
-No new runtime file is introduced. The manual also retains the [v3.12.1 archive](release-notes-v3.12.1.md), the [v3.12.0 archive](release-notes-v3.12.0.md) and earlier release notes.
+The complete scripts scope updates existing runtime helpers together; no new runtime executable is introduced. Test fixtures remain source-repository assets.
 
 ## Configuration and exit-code changes
 
-No configuration key, default, protocol value or dependency changes in v3.12.3. Configuration schema versions 1 and 2, the v3 exit vocabulary, Spec Kit 1.2.2 and the current-workspace prepare/finish protocol remain. Human hold 25 keeps its existing meaning. Existing optional features remain opt-in, and `agents.merge_mode` keeps its existing `auto` default.
+| Behavior or key | Default and operator action |
+|---|---|
+| Agent GitHub CLI and PR snapshots | Mandatory for both providers; no agent-side `gh` exemption. Move custom calls to trusted shell steps. |
+| Protected paths and exact-head publication proof | Mandatory before publication and automatic merge, independent of charter enrollment; old PRs receive no exemption. |
+| `repo.boundary_history.initial_fetch_seconds` | Optional integer override; default 600, range 30 to 7200 seconds. |
+| `repo.boundary_history.incremental_fetch_seconds` | Optional integer override; default 120, range 10 to 1800 seconds. |
+| `repo.boundary_history.read_seconds` | Optional integer override; default 120, range 10 to 1800 seconds. |
+| `core.alternateRefsCommand` in agent Git | Fixed trusted no-op; no operator Git configuration change. |
+| Existing optional features | Semgrep, Trivy, merge-charter enrollment, acceptance declarations and local log scan/export stay opt-in; test-wrapper stage routing stays dormant. |
 
-Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required; merge-only worker reuse still needs Git 2.38+, and the shared scheduler needs Node 18+. Existing authenticated provider/GitHub CLI requirements remain.
+There is no other configuration change or new dependency. Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required; merge-only worker reuse needs Git 2.38+ and the shared scheduler needs Node 18+. Existing authenticated provider/GitHub CLI requirements remain in the trusted shell. `agents.merge_mode` keeps its existing `auto` default and the unattended Claude advisor remains off unless explicitly enabled. Bureau's Claude provider now forces `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` for its own background children; no new configuration key is added.
+
+Boundary failures reuse 18 (required remote/PR reads), 20 (fresh preparation), 24 (unavailable boundary or invalid configuration) and 25 (human hold). Protected-path findings take precedence over a provider timeout with 25; cancellation remains 130. Other command denials retain timeout 124 and cancellation 130 precedence. No numeric exit is added. See [exit codes](exit-codes.md).
 
 ## Upgrade an existing installation
 
-**From v3.12.2.** Follow the single ordered [Upgrade from v3.12.2](migration.md#upgrade-from-v3122): pause/drain and preserve work, select the source and compare installed script drift first, preview/apply the complete scripts scope with `/bureau-init --resync-scripts` (`$bureau-init --resync-scripts` in Codex), diagnose, then restart drivers with fresh stage sessions before dispatch. No configuration change or interfaces, CI or workflows resync is needed; `--update` alone changes configuration only. A repository that held a Claude stage under v3.12.2 resolves that hold as usual before retrying the stage.
+**From v3.12.3, once v3.13.0 is published.** Follow the single ordered [Upgrade from v3.12.3](migration.md#upgrade-from-v3123): pause/drain and preserve work, select the source and compare installed drift, move custom agent `gh` calls to trusted shell steps, inspect open PRs, optionally set history deadlines and check history/disk requirements, preview/apply the complete scripts scope with `/bureau-init --resync-scripts` (`$bureau-init --resync-scripts` in Codex), diagnose/reconcile leftovers, then restart all drivers with fresh boundary sessions before dispatch. Frozen validators, private checksums and history stores must use the same version. No interfaces, CI or workflows resync is required; `--update` alone changes configuration only.
 
-**Optional plugin-sync workaround.** Set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the environment that starts the Claude stage, and on an already running tmux server with `tmux set-environment -g`, to stop the background plugin sync described under [Known limitations](#known-limitations). This is a separate optional upgrade step; v3.12.3 does not set it by default.
+After the scripts resync, the optional manual `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` step from the [v3.12.3 upgrade guide](migration.md#upgrade-from-v3122) is no longer needed, and leaving it set is harmless.
 
-**From v3.12.1 or earlier.** Follow the [v3.12.2 upgrade](migration.md#upgrade-from-v3121) and its cumulative prerequisites first, then this patch procedure. The v3.12.2 publication record itself needs only the [source checkout update](migration.md#select-the-source-release).
+Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.1 upgrade](migration.md#upgrade-from-v3120), [v3.12.2 upgrade](migration.md#upgrade-from-v3121) and [v3.12.3 upgrade](migration.md#upgrade-from-v3122) sections as applicable, then this procedure.
 
 ## Compatibility and rollback
 
-The watcher daemon is refused with exit 1 and no denial evidence; other unknown operations still fail closed with exit 25. Existing transport restrictions, publication boundaries and merge gates remain. Source updates alone do not update installed scripts or running drivers.
+Malformed boundary state that previously passed now fails closed. Legacy no-PR snapshot normalization is narrow and is not a reason to reuse old sessions after resync. Existing holds require human reconciliation; installing scripts neither clears holds nor creates publication proof. Required protected history is strict even when optional stage evidence is null. The recovery report is optional, local and read-only; it does not authorize cleanup or restart.
 
-For rollback, pause dispatch, drain/stop drivers and follow the [restore procedure](migration.md#restore-the-pre-upgrade-installation) to select the recorded previous source commit and restore the complete previous assets and installer records. Preserve subsequent work and shared holds/evidence, reconcile ownership and remote refs, diagnose and restart fresh stages before dispatch. No configuration reversal or dependency downgrade is required for this patch. Returning to v3.12.2 restores the watcher false-hold defect; rollback cannot undo comments, merges or other remote effects.
+For rollback, pause dispatch, drain/stop drivers and follow the [restore procedure](migration.md#restore-the-pre-upgrade-installation) to restore the complete previous assets, installer records and recorded source commit, preserving subsequent work and shared holds/evidence. Remove an optional `repo.boundary_history` block if returning to a release that does not support it, reconcile ownership and remote refs, diagnose and start fresh sessions before dispatch. Returning to v3.12.3 removes these new GitHub/protected-path guards and cannot undo remote effects.
 
 ## Validation
 
-The release head is `6596d1b` on `release/v3.12.x`. Changes follow maintenance-line commit order:
+The merged content baseline is main `d84ffe2`. Changes follow first-parent merge order:
 
-| Commit | Change |
-|---|---|
-| `0320438` | Refuse the file-system watcher daemon without running it or latching a hold |
-| `fb5004d` | v3.12.2 publication record carried from main's [publication-record PR](https://github.com/KaiaK808/bureau/pull/217) |
-| `744c725` | v3.12.3 release documentation |
-| `6596d1b` | Add the plugin-sync switch on a running tmux server to the upgrade guide and notes |
+| PR | Merge commit | Change |
+|---|---|---|
+| [#210](https://github.com/KaiaK808/bureau/pull/210) | `a955dc3` | v3.12.1 publication record |
+| [#211](https://github.com/KaiaK808/bureau/pull/211) | `6943877` | Read-only recovery report for killed-stage leftovers |
+| [#212](https://github.com/KaiaK808/bureau/pull/212) | `8b50be7` | GitHub CLI boundary, trusted PR snapshots, state validation and legacy compatibility |
+| [#213](https://github.com/KaiaK808/bureau/pull/213) | `51d2e8c` | Protected-path publication/merge holds, session history and intermediate tree imports |
+| [#216](https://github.com/KaiaK808/bureau/pull/216) | `4ef7c90` | Forward merge of v3.12.2 maintenance line |
+| [#217](https://github.com/KaiaK808/bureau/pull/217) | `79ff3e2` | v3.12.2 publication record |
+| [#218](https://github.com/KaiaK808/bureau/pull/218) | `d35fd36` | Trusted alternate-reference no-op |
+| [#220](https://github.com/KaiaK808/bureau/pull/220) | `73c0e50` | Deterministic privacy fixture; test only, no fragment |
+| [#222](https://github.com/KaiaK808/bureau/pull/222) | `a3cf96d` | Process-state row tolerance |
+| [#223](https://github.com/KaiaK808/bureau/pull/223) | `c709d72` | Forward merge of v3.12.3 maintenance line and publication record |
+| [#224](https://github.com/KaiaK808/bureau/pull/224) | `910d852` | CI weight coverage and refreshed macOS weights, ten full-suite shards and focused budget |
+| [#225](https://github.com/KaiaK808/bureau/pull/225) | `abc26d6` | Forced nonessential-traffic guard for every background Claude child |
+| [#226](https://github.com/KaiaK808/bureau/pull/226) | `d84ffe2` | Repository CI test job limit raised to 120 minutes |
 
-The [fragments](../CHANGELOG.md#3123---2026-12-15) record checks at their individual revisions. The watcher-fix fragment records the focused daemon-refusal, background-Git-environment and transport-override/helper regression methods, an unchanged-source negative control, the internal-reference shell check, changelog validation, manual rendering for `main` and `git diff --check`. It explicitly leaves the full suite, unsupported-fsmonitor platforms and live provider sessions unverified. The publication record's release and CI facts are historical maintainer-supplied results; its own checks were changelog validation, manual rendering for `main` and `git diff --check`, with shell test drivers not run under its documentation-only execution limit.
+The [fragments](../CHANGELOG.md#3130---2026-12-18) record focused offline checks at their own revisions, including Python 3.9/3.14 boundary regressions, negative controls, isolated local Git recovery fixtures, individual protected-path methods, alternate-reference probes on Git 2.50.1 and mocked process-listing tolerance/failure controls. At the protected-tree fragment's validation revision, the persisted-pin status test incorrectly required the optional `paths` and `history_limits` fields; commit `e84301e` in #213 corrected those expectations before merge. Suites on the combined release candidate remain TBD. Publication-record validation is historical and maintainer-supplied. Full suites, hosted cross-platform execution, authenticated network behavior, live providers, unwritable-storage durability, other Git versions and large-repository history cost are outside those focused records.
 
-The maintainer-supplied fix and release reviews, both gate suites, release CI, final candidate/tag tree comparisons and published-text pre-flight are recorded below. `744c725` is tree-identical to tested head `0320438` under `templates/`, `tests/` and `scripts/`, and final release head `6596d1b` changes documentation only on top; both suites therefore cover the released tree, as the tested-tree comparison below confirms. No manual live injection sample was run for v3.12.3, and no adopting repository has resynced to v3.12.3 yet; the maintained adopter has the resync steps and plans one resync after its current change merges.
+The release branch's own validation remains to be run by the maintainer. No combined gate suite, release CI, live endpoint, manual live injection sample or adopting-installation validation is claimed here:
 
 | Release check | Result / reference |
 |---|---|
-| Independent fix review rounds | One round on `0320438`: no P1 or P2 findings and one P3 (the rendered manual still linked the v3.12.2 tag), resolved by the release step, which rendered the manual with `--ref v3.12.3`. Narrowness, state handling, tests and the cherry-pick were confirmed with file-and-line evidence. |
-| Independent release review rounds | Two rounds. Round 1 on `744c725` found one P2 (the plugin-sync switch was not set for a tmux server that is already running), fixed in `6596d1b`. Round 2 on `6596d1b` returned APPROVE with no findings and file-and-line evidence. |
-| macOS gate suite and tested ref | Full suite through the shared Mac slot on `0320438`, two shards with 106 passed and 0 failed each (212 passed), no reruns, from 2026-12-15 04:13 to 07:04 CET. |
-| Remote gate suite and tested ref | Full suite on the remote suite host on exact SHA `744c725`, two shards with 106 passed and 0 failed each (212 passed), no reruns, from 2026-12-15 08:55 to 12:26 CET. |
-| Release PR CI jobs, runs and results | Fix [#219](https://github.com/KaiaK808/bureau/pull/219): [run 49485036971](https://github.com/KaiaK808/bureau/actions/runs/49485036971) succeeded on attempt 2. The first attempt had one failed job, hosted macOS focused shard 2, on a timing assertion in `test_silence_watchdog_fix1.sh`; that test passed a direct serial rerun on `0320438` (14 tests), and the one rerun of the failed job passed. Release [#221](https://github.com/KaiaK808/bureau/pull/221): pull-request [run 49529255577](https://github.com/KaiaK808/bureau/actions/runs/49529255577) succeeded, all jobs including full macOS, no reruns. |
-| Release-branch push CI jobs, runs and results | Release-branch push [run 49529243949](https://github.com/KaiaK808/bureau/actions/runs/49529243949) succeeded, all jobs including full macOS, no reruns. After the merges, release-branch push on `7d89868`: [run 49557821461](https://github.com/KaiaK808/bureau/actions/runs/49557821461) was cancelled by the next push. Release-branch push on `b7740a9`: [run 49557939118](https://github.com/KaiaK808/bureau/actions/runs/49557939118) succeeded. |
-| Tag CI jobs, run and result | Tag `v3.12.3` (peeled `b7740a9`): [run 49558005247](https://github.com/KaiaK808/bureau/actions/runs/49558005247) succeeded on the first attempt, all jobs including full macOS. |
-| Final candidate/tag tested-tree comparison (`release_verify`) | `scripts/release_verify.py` passed for `0320438` and for `744c725` against `6596d1b`, merge commit `b7740a9` and tag `v3.12.3`: `templates/`, `tests/` and `scripts/` are tree-identical. |
-| Published-text pre-flight (`release_preflight`) | `scripts/release_preflight.py` with generic rules: 0 hits on `6596d1b` and 0 on tag `v3.12.3` (633 text files). The private-terms list was not used for this release. |
-| Tag object and merge commit | Annotated tag `v3.12.3`, tag object `9a7ac66f37be243a430b76a429ee1c9862460306`, on merge commit `b7740a922c1ccf8fe9cb85d4583a3dd691ef91ac` of [#221](https://github.com/KaiaK808/bureau/pull/221) into `release/v3.12.x`, merged 2026-12-15. Parents: `7d89868` and `6596d1b`; the merge tree equals release head `6596d1b`. The watcher fix [#219](https://github.com/KaiaK808/bureau/pull/219), head `0320438`, merged into `release/v3.12.x` first as `7d89868`, with parents `c9750d1` and `0320438`. |
-| Publication date | [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.3), "Bureau v3.12.3 — Claude Code's file-system watcher no longer holds a stage", published 2026-12-15 and marked latest, with [`docs/release-notes.md` at the tag](https://github.com/KaiaK808/bureau/blob/v3.12.3/docs/release-notes.md) as its body. |
-| Manual live injection sample and adopter qualification | Manual live injection sample: not run. Adopter qualification: none; no adopting repository has resynced to v3.12.3 yet. The maintained adopter has the resync steps and plans one resync after its current change merges. |
+| Independent release review rounds | TBD |
+| macOS gate suite and tested ref | TBD |
+| Remote gate suite and tested ref | TBD |
+| Release PR CI jobs, runs and results | TBD |
+| Release-branch and main push CI jobs, runs and results | TBD |
+| Tag CI jobs, run and result | TBD |
+| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
+| Published-text pre-flight (`release_preflight`) | TBD |
+| Tag object and merge commit | TBD |
+| Publication date | TBD |
+| Manual live injection sample and adopter qualification | TBD |
 
-The tag-bound manual uses `--ref v3.12.3`; this publication record lands on main after the tag and regenerates the manual with `python3 -B scripts/render_docs.py --ref main`, so main's manual repository links follow main again.
-
-See [release tree verification](releases.md#verify-the-tested-release-trees) and the [published-text pre-flight](releases.md#pre-flight-the-published-text) for the procedures. The manual live injection sample remains a separate release-checklist item.
+Before publication, record exact refs and results, run [release tree verification](releases.md#verify-the-tested-release-trees) and the [published-text pre-flight](releases.md#pre-flight-the-published-text). This release preparation changes documentation only; templates, tests and scripts must remain identical to `d84ffe2`. The manual live injection sample remains a separate checklist item.
 
 ## Known limitations
 
-- In headless runs, Claude Code's background plugin sync also calls Git (`ls-remote`, `clone`, `fetch` in its own plugin directory) about two minutes after start. Those calls still reach the wrapper and can hold the stage. Setting `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the environment that starts the Claude stage stops that sync. Bureau's own Claude provider is planned to set it in the next minor release; no date is promised.
-- The recorded combined gate suites and focused checks do not establish full-stage live provider behavior, manual injection or adopter qualification.
-- Unsupported-fsmonitor platforms and live provider sessions remain unverified for this fix.
-- Existing human holds require their usual resolution before retrying a fresh stage; scripts resync does not clear holds.
-- The [v3.12.0 boundary limitations](release-notes-v3.12.0.md#known-limitations) continue to apply, including the need for server-side protected-base controls.
+- Command mediation, normal-login isolation and publication holds cannot contain arbitrary code with the same user's permissions. Absolute executables, direct API calls, accessible credentials, replaced wrappers and private-state tampering remain outside this boundary. Server-side separation of agent credentials from merge authority and protection against direct base pushes remain the stronger backstop.
+- PR/ref snapshots detect some persistent effects after completion and cannot undo a merge or other remote write. Transient changes between snapshots, other refs and other clones may escape detection; a bypass base push indistinguishable from an independent advance still returns 20.
+- Protected-path enforcement prevents subsequent Bureau publication/automatic merge, not local writes. Held checkouts need human reconciliation; no protected-path exemption exists. Unimported source templates, `SPEC.md` and CI workflows retain their separate policy boundaries.
+- Initial history fetches need complete remote history and private disk space. Abnormal termination, live/reused owner PIDs, locked stores or removal failures can delay cleanup. Large-repository cost and durability on unwritable storage remain unqualified.
+- Live Claude behavior with the forced nonessential-traffic guard was not tested.
+- Focused offline records and historical patch validation do not establish combined-release, live-provider, manual injection or adopter qualification. Existing askpass, redaction/scanner, merge-charter and acceptance-contract limits continue; no merge gate is relaxed.
