@@ -999,6 +999,37 @@ class Boundary:
         def inventory(*args):
             return os.fsdecode(self.local_read('config', *args))
 
+        def case_insensitive(directory, info):
+            parent = Path(os.path.realpath(directory))
+            try:
+                # For a numeric directory, probe the nearest name that has
+                # case on the same volume. A symlink is not a case alias.
+                while parent.name:
+                    above = parent.parent.stat()
+                    if above.st_dev != info.st_dev: return False
+                    flipped = parent.name.swapcase()
+                    if flipped != parent.name:
+                        return os.path.samestat(info, parent.with_name(flipped).lstat())
+                    parent, info = parent.parent, above
+            except OSError:
+                pass
+            return False
+
+        def path_identity(path):
+            try:
+                info = os.stat(path)
+            except FileNotFoundError:
+                # Stat the original parent before resolving it. Git cannot
+                # traverse missing/../ignore even when ignore exists.
+                directory, name = os.path.split(path)
+                try: info = os.stat(directory)
+                except OSError: return path
+                if case_insensitive(directory, info): name = name.casefold()
+                return info.st_dev, info.st_ino, name
+            except OSError:
+                return path
+            return info.st_dev, info.st_ino
+
         def effective(key, settings, read):
             if key == 'core.excludesfile':
                 if key in settings:
@@ -1009,18 +1040,16 @@ class Boundary:
                     root = local.get('XDG_CONFIG_HOME')
                     if not root and not local.get('HOME'): return None
                     path = Path(root or Path(local['HOME']) / '.config') / 'git/ignore'
-                path = os.path.join(self.repo, path)
-                # Git cannot open missing/../ignore even when ignore exists.
-                return os.path.realpath(path) if os.path.exists(path) else path
+                return path_identity(os.path.join(self.repo, path))
             if key == 'core.worktree':
-                if key not in settings: return self.repo
+                if key not in settings: return path_identity(self.repo)
                 # Git takes this path literally, relative to the Git directory.
                 gitdir = self.repo / '.git'
                 if gitdir.is_file():
                     target = gitdir.read_bytes().rstrip(b'\r\n')
                     require(target.startswith(b'gitdir: '), 24)
                     gitdir = self.repo / os.fsdecode(target[8:])
-                return (gitdir / settings[key].partition('\n')[2]).resolve()
+                return path_identity(gitdir / settings[key].partition('\n')[2])
             # All five flags default to false in a working checkout. init may
             # have recorded true after probing the filesystem.
             return read('--type=bool', '--default=false', '--get', key).strip()

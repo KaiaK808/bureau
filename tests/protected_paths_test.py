@@ -421,13 +421,22 @@ bureau_publication_prepare || exit $?
 
     def test_preparation_pins_only_execution_config_headers(self):
         header = 'Authorization: Bearer dummy-only-header'
-        for source, expected in (('GIT_CONFIG', []), ('GIT_CONFIG_GLOBAL', [header])):
+        for source, expected in (('GIT_CONFIG', []), ('HOME', [header]), ('GIT_CONFIG_GLOBAL', [header])):
             with self.subTest(source=source):
                 def check(f):
-                    config = f.root / 'headers'
+                    # The fixture's HOME is private. Git 2.26 reads .gitconfig
+                    # there but does not recognize GIT_CONFIG_GLOBAL.
+                    config = f.root / ('.gitconfig' if source == 'HOME' else 'headers')
                     f.git('config', '--file', str(config), 'http.extraHeader', header)
-                    with patch.dict(os.environ, {source: str(config), 'GH_TOKEN': 'dummy-only-header'}):
+                    if source == 'HOME':
+                        f.env.pop('GIT_CONFIG_GLOBAL', None)
+                    else:
+                        f.env[source] = str(config)
+                    if source == 'GIT_CONFIG_GLOBAL' and not f.git('config', '--default=', '--get', 'http.extraHeader'):
+                        self.skipTest('This Git does not honor GIT_CONFIG_GLOBAL')
+                    with patch.dict(os.environ, f.env, clear=True, GH_TOKEN='dummy-only-header'):
                         self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    config.unlink()  # Both transports must get the header from the pin alone.
                     pin = f.b.load_pin()
                     for history in (False, True):
                         with self.subTest(history=history), f.b.transport_context(pin, history=history) as (command, env):
@@ -452,6 +461,40 @@ bureau_publication_prepare || exit $?
                     before = f.b.local_paths([])
                     self.assertIn('work:AGENTS.md', before)
                     self.assertIn('index:AGENTS.md:0', before)
+                    with patch.dict(os.environ, GIT_CONFIG_PARAMETERS="'" + override + "'"):
+                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    self.assertEqual(f.b.load_pin()['paths']['baseline'], before)
+                self.fixture(check)
+
+    def test_preparation_accepts_equivalent_path_spellings(self):
+        for variant in ('missing-excludes', 'missing-excludes-case', 'excludes-case',
+                        'worktree-case', 'linked-worktree-case'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    if variant == 'linked-worktree-case':
+                        linked = f.root / 'linked tree'
+                        f.git('checkout', '-q', 'main')
+                        f.git('worktree', 'add', '-q', str(linked), 'ticket')
+                        f.repo = linked
+                        f.b = boundary.Boundary(linked, f.state)
+                    alias = f.repo.with_name(f.repo.name.swapcase())
+                    if variant.endswith('-case') and (not alias.exists() or not alias.samefile(f.repo)):
+                        self.skipTest('Case-sensitive fixture volume has no case aliases')
+                    if variant in ('worktree-case', 'linked-worktree-case'):
+                        gitdir = f.git('rev-parse', '--absolute-git-dir')
+                        override = 'core.worktree=' + os.path.relpath(alias, gitdir)
+                    elif variant == 'excludes-case':
+                        (f.repo / 'Global Ignore').write_text('*.tmp\n')
+                        self.assertTrue((f.repo / 'global ignore').samefile(f.repo / 'Global Ignore'))
+                        f.git('config', 'core.excludesFile', 'Global Ignore')
+                        override = 'core.excludesFile=global ignore'
+                    else:
+                        f.git('config', 'core.excludesFile', './.gitignore.local')
+                        name = '.gitignore.local' if variant == 'missing-excludes' else '.GITIGNORE.LOCAL'
+                        override = 'core.excludesFile=' + name
+                    (f.repo / 'AGENTS.md').write_text('Local policy.\n')
+                    before = f.b.local_paths([])
+                    self.assertIn('work:AGENTS.md', before)
                     with patch.dict(os.environ, GIT_CONFIG_PARAMETERS="'" + override + "'"):
                         self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
                     self.assertEqual(f.b.load_pin()['paths']['baseline'], before)
