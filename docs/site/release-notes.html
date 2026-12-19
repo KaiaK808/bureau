@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="14ba4ca86c42f8ad790a36dbd8cb72cc5d328570709c3affd4ad23577e7ccaf5">
+<meta name="bureau-source-sha256" content="d94e364e025fc99b71bfdc521030520f4919546aab78fc1bd98a1ca93a3d5f6c">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -124,8 +124,12 @@ together with the other scripts. Move any <code>http.extraHeader</code>
 set only via <code>GIT_CONFIG</code> to global or repository
 configuration. Run diagnostics. With schedulers and recurring automation
 still stopped, qualify one selected ticket through review in a fresh
-session without merging. Inspect and accept the result before restarting
-the launcher or scheduler and unpausing dispatch. No Bureau
+session without merging. For background runs, mark the start and check
+the boundary records changed since then. Reject any state with
+<code>"blocked": 20</code> or event with
+<code>"operation": "remote_changed"</code> even with a fresh
+<code>APPROVE</code> and exit 20. Inspect and accept the result before
+restarting the launcher or scheduler and unpausing dispatch. No Bureau
 configuration change or interfaces, CI or workflows resync is required.
 <code>--update</code> changes configuration only.</p>
 <p><strong>If preparation stops with exit 24.</strong> Check that

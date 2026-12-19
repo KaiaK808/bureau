@@ -134,19 +134,53 @@ An intentionally `main`-tracking installation can instead use `git pull --ff-onl
 
    **Background.** Set `ISSUE` to an eligible ticket that still needs review. The shepherd checks the pause flag on each loop and exits 25 if set. With all schedulers stopped, unpause only for this foreground run, then pause again before inspection. `--respect-config` honors the same stage settings as normal dispatch.
 
+   Run the block from the repository root. Keep other Bureau runs stopped across all worktrees sharing the Git common directory. The command creates a private marker and waits one second before launch so the run has a later timestamp even on filesystems with one-second resolution. After the run it lists the boundary files modified since the marker and flags invalidations. Keep these records private.
+
    ```sh
-   : "${ISSUE:?Set the representative eligible ticket identifier}"
-   python3 -B scripts/bureau-runtime.py unpause
-   BUREAU_QUALIFY_RC=0
-   bash scripts/shepherd.sh --no-tmux --no-merge --respect-config "$ISSUE" || BUREAU_QUALIFY_RC=$?
-   python3 -B scripts/bureau-runtime.py pause
-   python3 -B scripts/bureau-runtime.py status
-   printf 'Representative run exit: %s\n' "$BUREAU_QUALIFY_RC"
+   (
+     set -e
+     : "${ISSUE:?Set the representative eligible ticket identifier}"
+     marker=$(mktemp)
+     trap 'rm -f "$marker"' EXIT
+     sleep 1
+     python3 -B scripts/bureau-runtime.py unpause
+     BUREAU_QUALIFY_RC=0
+     bash scripts/shepherd.sh --no-tmux --no-merge --respect-config "$ISSUE" || BUREAU_QUALIFY_RC=$?
+     python3 -B scripts/bureau-runtime.py pause
+     python3 -B scripts/bureau-runtime.py status
+     printf 'Representative run exit: %s\n' "$BUREAU_QUALIFY_RC"
+     common=$(git rev-parse --git-common-dir)
+     python3 -I -B - "$marker" "$common/bureau/agent-boundaries" <<'PY'
+   import json, sys
+   from pathlib import Path
+
+   marker, root = map(Path, sys.argv[1:])
+   start = marker.stat().st_mtime_ns
+   saw_state = invalid = False
+   for path in sorted(root.iterdir()):
+       if not path.name.endswith((".json", ".events.jsonl")) or path.stat().st_mtime_ns <= start:
+           continue
+       with path.open(encoding="utf-8") as records:
+           if path.suffix == ".json":
+               saw_state = True
+               changed = json.load(records)["blocked"] == 20
+           else:
+               changed = any(json.loads(line).get("operation") == "remote_changed" for line in records)
+       print(path, "INVALIDATED" if changed else "")
+       invalid = invalid or changed
+   if invalid:
+       sys.exit("Reject run because preparation was invalidated")
+   if not saw_state:
+       sys.exit("Qualification incomplete without fresh boundary state")
+   PY
+   )
    ```
 
    **Check the review stop.** Exit 20 alone is ambiguous. Require both exit 20 and a fresh `APPROVE` from this run for the open PR's current head and target. In automatic merge mode, the ticket stays in `Build Review` and the review prints `Review complete; stopped before merge.` In manual merge mode, approval moves the ticket to `Merge` and the shepherd reports `halting per --no-merge`. Inspect the GitHub and ref snapshots, verify the intended destination and protected-path result, and match the [trusted publication proof](configuration.md#protected-publication-validation) to the exact PR head.
 
-   **Invalidated preparation.** A forward move of the remote base can also return 20. Check stderr during the run because the shepherd removes its temporary merge gate report on exit. If stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`, reject the run. Prepare a fresh stage against the current base and qualify again.
+   **Invalidated preparation.** If the configured repository base advances during shadow verification, the PR head and target can stay unchanged. Review can still produce a fresh `APPROVE` and exit 20. Require the boundary check above to succeed. Under `<git common dir>/bureau/agent-boundaries/`, reject the run if any changed `<key>.json` state has `"blocked": 20` or any event in a changed `<key>.events.jsonl` has `"operation": "remote_changed"`. Session cleanup and holds preserve both files when present. A clean run may have no event file. Missing fresh state or unreadable records leave qualification incomplete.
+
+   **Additional diagnostics.** Watch stderr and the temporary merge gate report (`bureau-merge-gate.*`) during the run. The shepherd deletes the report on exit. The review pipeline redirects stderr to `correctness.stderr`, `security.stderr`, `performance.stderr`, `*.late.stderr`, `merge.stderr` and `verifier-*.prompt.stderr` in its temporary directory (`$REVIEW_TMP`). On review exit 20, look for the path after `Specialist outputs preserved at`. On review exits 0, 2 and 29, the pipeline removes that directory. Also reject the run if any stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`. After invalidation, prepare a fresh stage against the current base and qualify again.
 
    **Disabled stage.** A disabled stage hands off with exit 20 and leaves review qualification incomplete. Its dispatch message starts with `[shepherd] $STAGE is disabled` and ends with `handing off (exit 20)`. Starting in `Build` with `implement` disabled or reaching `Spec` with `spec` disabled returns 20 without that message. Follow the configured handoff and qualify again through review. Keep dispatch paused while investigating any other stop.
 
@@ -297,19 +331,53 @@ Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.
 
    **Background.** Set `ISSUE` to an eligible ticket that still needs review. The shepherd checks the pause flag on each loop and exits 25 if set. With all schedulers stopped, unpause only for this foreground run, then pause again before inspection. `--respect-config` honors the same stage settings as normal dispatch.
 
+   Run the block from the repository root. Keep other Bureau runs stopped across all worktrees sharing the Git common directory. The command creates a private marker and waits one second before launch so the run has a later timestamp even on filesystems with one-second resolution. After the run it lists the boundary files modified since the marker and flags invalidations. Keep these records private.
+
    ```sh
-   : "${ISSUE:?Set the representative eligible ticket identifier}"
-   python3 -B scripts/bureau-runtime.py unpause
-   BUREAU_QUALIFY_RC=0
-   bash scripts/shepherd.sh --no-tmux --no-merge --respect-config "$ISSUE" || BUREAU_QUALIFY_RC=$?
-   python3 -B scripts/bureau-runtime.py pause
-   python3 -B scripts/bureau-runtime.py status
-   printf 'Representative run exit: %s\n' "$BUREAU_QUALIFY_RC"
+   (
+     set -e
+     : "${ISSUE:?Set the representative eligible ticket identifier}"
+     marker=$(mktemp)
+     trap 'rm -f "$marker"' EXIT
+     sleep 1
+     python3 -B scripts/bureau-runtime.py unpause
+     BUREAU_QUALIFY_RC=0
+     bash scripts/shepherd.sh --no-tmux --no-merge --respect-config "$ISSUE" || BUREAU_QUALIFY_RC=$?
+     python3 -B scripts/bureau-runtime.py pause
+     python3 -B scripts/bureau-runtime.py status
+     printf 'Representative run exit: %s\n' "$BUREAU_QUALIFY_RC"
+     common=$(git rev-parse --git-common-dir)
+     python3 -I -B - "$marker" "$common/bureau/agent-boundaries" <<'PY'
+   import json, sys
+   from pathlib import Path
+
+   marker, root = map(Path, sys.argv[1:])
+   start = marker.stat().st_mtime_ns
+   saw_state = invalid = False
+   for path in sorted(root.iterdir()):
+       if not path.name.endswith((".json", ".events.jsonl")) or path.stat().st_mtime_ns <= start:
+           continue
+       with path.open(encoding="utf-8") as records:
+           if path.suffix == ".json":
+               saw_state = True
+               changed = json.load(records)["blocked"] == 20
+           else:
+               changed = any(json.loads(line).get("operation") == "remote_changed" for line in records)
+       print(path, "INVALIDATED" if changed else "")
+       invalid = invalid or changed
+   if invalid:
+       sys.exit("Reject run because preparation was invalidated")
+   if not saw_state:
+       sys.exit("Qualification incomplete without fresh boundary state")
+   PY
+   )
    ```
 
    **Check the review stop.** Exit 20 alone is ambiguous. Require both exit 20 and a fresh `APPROVE` from this run for the open PR's current head and target. In automatic merge mode, the ticket stays in `Build Review` and the review prints `Review complete; stopped before merge.` In manual merge mode, approval moves the ticket to `Merge` and the shepherd reports `halting per --no-merge`. Inspect the GitHub and ref snapshots, verify the intended destination and protected-path result, and match the [trusted publication proof](configuration.md#protected-publication-validation) to the exact PR head.
 
-   **Invalidated preparation.** A forward move of the remote base can also return 20. Check stderr during the run because the shepherd removes its temporary merge gate report on exit. If stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`, reject the run. Prepare a fresh stage against the current base and qualify again.
+   **Invalidated preparation.** If the configured repository base advances during shadow verification, the PR head and target can stay unchanged. Review can still produce a fresh `APPROVE` and exit 20. Require the boundary check above to succeed. Under `<git common dir>/bureau/agent-boundaries/`, reject the run if any changed `<key>.json` state has `"blocked": 20` or any event in a changed `<key>.events.jsonl` has `"operation": "remote_changed"`. Session cleanup and holds preserve both files when present. A clean run may have no event file. Missing fresh state or unreadable records leave qualification incomplete.
+
+   **Additional diagnostics.** Watch stderr and the temporary merge gate report (`bureau-merge-gate.*`) during the run. The shepherd deletes the report on exit. The review pipeline redirects stderr to `correctness.stderr`, `security.stderr`, `performance.stderr`, `*.late.stderr`, `merge.stderr` and `verifier-*.prompt.stderr` in its temporary directory (`$REVIEW_TMP`). On review exit 20, look for the path after `Specialist outputs preserved at`. On review exits 0, 2 and 29, the pipeline removes that directory. Also reject the run if any stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`. After invalidation, prepare a fresh stage against the current base and qualify again.
 
    **Disabled stage.** A disabled stage hands off with exit 20 and leaves review qualification incomplete. Its dispatch message starts with `[shepherd] $STAGE is disabled` and ends with `handing off (exit 20)`. Starting in `Build` with `implement` disabled or reaching `Spec` with `spec` disabled returns 20 without that message. Follow the configured handoff and qualify again through review. Keep dispatch paused while investigating any other stop.
 

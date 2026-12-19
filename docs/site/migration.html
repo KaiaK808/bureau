@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="e541be078d82e3cf51a78df0e85f602990683a54b635b1b40994fe49f710dc06">
+<meta name="bureau-source-sha256" content="d6bc969488d2b02d8a6050b34017156ec5962d210ac77bb607145e01b0d2433c">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -387,13 +387,49 @@ each loop and exits 25 if set. With all schedulers stopped, unpause only
 for this foreground run, then pause again before inspection.
 <code>--respect-config</code> honors the same stage settings as normal
 dispatch.</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${ISSUE</span><span class="op">:?</span>Set the representative eligible ticket identifier<span class="va">}</span><span class="st">&quot;</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span>0</span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/shepherd.sh <span class="at">--no-tmux</span> <span class="at">--no-merge</span> <span class="at">--respect-config</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span> <span class="kw">||</span> <span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span><span class="va">$?</span></span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py pause</span>
-<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span>
-<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;Representative run exit: %s\n&#39;</span> <span class="st">&quot;</span><span class="va">$BUREAU_QUALIFY_RC</span><span class="st">&quot;</span></span></code></pre></div>
+<p>Run the block from the repository root. Keep other Bureau runs
+stopped across all worktrees sharing the Git common directory. The
+command creates a private marker and waits one second before launch so
+the run has a later timestamp even on filesystems with one-second
+resolution. After the run it lists the boundary files modified since the
+marker and flags invalidations. Keep these records private.</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">(</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>  <span class="bu">set</span> <span class="at">-e</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>  <span class="bu">:</span> <span class="st">&quot;</span><span class="va">${ISSUE</span><span class="op">:?</span>Set the representative eligible ticket identifier<span class="va">}</span><span class="st">&quot;</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>  <span class="va">marker</span><span class="op">=</span><span class="va">$(</span><span class="fu">mktemp</span><span class="va">)</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>  <span class="bu">trap</span> <span class="st">&#39;rm -f &quot;$marker&quot;&#39;</span> EXIT</span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">sleep</span> 1</span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>  <span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span>0</span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">bash</span> scripts/shepherd.sh <span class="at">--no-tmux</span> <span class="at">--no-merge</span> <span class="at">--respect-config</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span> <span class="kw">||</span> <span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span><span class="va">$?</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py pause</span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>  <span class="bu">printf</span> <span class="st">&#39;Representative run exit: %s\n&#39;</span> <span class="st">&quot;</span><span class="va">$BUREAU_QUALIFY_RC</span><span class="st">&quot;</span></span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>  <span class="va">common</span><span class="op">=</span><span class="va">$(</span><span class="fu">git</span> rev-parse <span class="at">--git-common-dir</span><span class="va">)</span></span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> <span class="at">-</span> <span class="st">&quot;</span><span class="va">$marker</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$common</span><span class="st">/bureau/agent-boundaries&quot;</span> <span class="op">&lt;&lt;&#39;PY&#39;</span></span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a><span class="st">import json, sys</span></span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a><span class="st">from pathlib import Path</span></span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a><span class="st">marker, root = map(Path, sys.argv[1:])</span></span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a><span class="st">start = marker.stat().st_mtime_ns</span></span>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = invalid = False</span></span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a><span class="st">for path in sorted(root.iterdir()):</span></span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a><span class="st">    if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a><span class="st">        continue</span></span>
+<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a><span class="st">    with path.open(encoding=&quot;utf-8&quot;) as records:</span></span>
+<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a><span class="st">        if path.suffix == &quot;.json&quot;:</span></span>
+<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a><span class="st">            saw_state = True</span></span>
+<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a><span class="st">            changed = json.load(records)[&quot;blocked&quot;] == 20</span></span>
+<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a><span class="st">        else:</span></span>
+<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a><span class="st">            changed = any(json.loads(line).get(&quot;operation&quot;) == &quot;remote_changed&quot; for line in records)</span></span>
+<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, &quot;INVALIDATED&quot; if changed else &quot;&quot;)</span></span>
+<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a><span class="st">    invalid = invalid or changed</span></span>
+<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a><span class="st">if invalid:</span></span>
+<span id="cb9-33"><a href="#cb9-33" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
+<span id="cb9-34"><a href="#cb9-34" aria-hidden="true" tabindex="-1"></a><span class="st">if not saw_state:</span></span>
+<span id="cb9-35"><a href="#cb9-35" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete without fresh boundary state&quot;)</span></span>
+<span id="cb9-36"><a href="#cb9-36" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
+<span id="cb9-37"><a href="#cb9-37" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
 <p><strong>Check the review stop.</strong> Exit 20 alone is ambiguous.
 Require both exit 20 and a fresh <code>APPROVE</code> from this run for
 the open PR's current head and target. In automatic merge mode, the
@@ -405,13 +441,33 @@ snapshots, verify the intended destination and protected-path result,
 and match the <a
 href="configuration.html#protected-publication-validation">trusted
 publication proof</a> to the exact PR head.</p>
-<p><strong>Invalidated preparation.</strong> A forward move of the
-remote base can also return 20. Check stderr during the run because the
-shepherd removes its temporary merge gate report on exit. If stderr
-contains
+<p><strong>Invalidated preparation.</strong> If the configured
+repository base advances during shadow verification, the PR head and
+target can stay unchanged. Review can still produce a fresh
+<code>APPROVE</code> and exit 20. Require the boundary check above to
+succeed. Under
+<code>&lt;git common dir&gt;/bureau/agent-boundaries/</code>, reject the
+run if any changed <code>&lt;key&gt;.json</code> state has
+<code>"blocked": 20</code> or any event in a changed
+<code>&lt;key&gt;.events.jsonl</code> has
+<code>"operation": "remote_changed"</code>. Session cleanup and holds
+preserve both files when present. A clean run may have no event file.
+Missing fresh state or unreadable records leave qualification
+incomplete.</p>
+<p><strong>Additional diagnostics.</strong> Watch stderr and the
+temporary merge gate report (<code>bureau-merge-gate.*</code>) during
+the run. The shepherd deletes the report on exit. The review pipeline
+redirects stderr to <code>correctness.stderr</code>,
+<code>security.stderr</code>, <code>performance.stderr</code>,
+<code>*.late.stderr</code>, <code>merge.stderr</code> and
+<code>verifier-*.prompt.stderr</code> in its temporary directory
+(<code>$REVIEW_TMP</code>). On review exit 20, look for the path after
+<code>Specialist outputs preserved at</code>. On review exits 0, 2 and
+29, the pipeline removes that directory. Also reject the run if any
+stderr contains
 <code>Remote base changed independently during the agent stage; publication stopped</code>
-or the report starts with <code>preparation-invalidated</code>, reject
-the run. Prepare a fresh stage against the current base and qualify
+or the report starts with <code>preparation-invalidated</code>. After
+invalidation, prepare a fresh stage against the current base and qualify
 again.</p>
 <p><strong>Disabled stage.</strong> A disabled stage hands off with exit
 20 and leaves review qualification incomplete. Its dispatch message
@@ -696,14 +752,50 @@ each loop and exits 25 if set. With all schedulers stopped, unpause only
 for this foreground run, then pause again before inspection.
 <code>--respect-config</code> honors the same stage settings as normal
 dispatch.</p>
+<p>Run the block from the repository root. Keep other Bureau runs
+stopped across all worktrees sharing the Git common directory. The
+command creates a private marker and waits one second before launch so
+the run has a later timestamp even on filesystems with one-second
+resolution. After the run it lists the boundary files modified since the
+marker and flags invalidations. Keep these records private.</p>
 <div class="sourceCode" id="cb22"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${ISSUE</span><span class="op">:?</span>Set the representative eligible ticket identifier<span class="va">}</span><span class="st">&quot;</span></span>
-<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
-<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span>0</span>
-<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/shepherd.sh <span class="at">--no-tmux</span> <span class="at">--no-merge</span> <span class="at">--respect-config</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span> <span class="kw">||</span> <span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span><span class="va">$?</span></span>
-<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py pause</span>
-<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span>
-<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;Representative run exit: %s\n&#39;</span> <span class="st">&quot;</span><span class="va">$BUREAU_QUALIFY_RC</span><span class="st">&quot;</span></span></code></pre></div>
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="kw">(</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a>  <span class="bu">set</span> <span class="at">-e</span></span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a>  <span class="bu">:</span> <span class="st">&quot;</span><span class="va">${ISSUE</span><span class="op">:?</span>Set the representative eligible ticket identifier<span class="va">}</span><span class="st">&quot;</span></span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>  <span class="va">marker</span><span class="op">=</span><span class="va">$(</span><span class="fu">mktemp</span><span class="va">)</span></span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>  <span class="bu">trap</span> <span class="st">&#39;rm -f &quot;$marker&quot;&#39;</span> EXIT</span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a>  <span class="fu">sleep</span> 1</span>
+<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
+<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>  <span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span>0</span>
+<span id="cb22-9"><a href="#cb22-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">bash</span> scripts/shepherd.sh <span class="at">--no-tmux</span> <span class="at">--no-merge</span> <span class="at">--respect-config</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span> <span class="kw">||</span> <span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span><span class="va">$?</span></span>
+<span id="cb22-10"><a href="#cb22-10" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py pause</span>
+<span id="cb22-11"><a href="#cb22-11" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span>
+<span id="cb22-12"><a href="#cb22-12" aria-hidden="true" tabindex="-1"></a>  <span class="bu">printf</span> <span class="st">&#39;Representative run exit: %s\n&#39;</span> <span class="st">&quot;</span><span class="va">$BUREAU_QUALIFY_RC</span><span class="st">&quot;</span></span>
+<span id="cb22-13"><a href="#cb22-13" aria-hidden="true" tabindex="-1"></a>  <span class="va">common</span><span class="op">=</span><span class="va">$(</span><span class="fu">git</span> rev-parse <span class="at">--git-common-dir</span><span class="va">)</span></span>
+<span id="cb22-14"><a href="#cb22-14" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-I</span> <span class="at">-B</span> <span class="at">-</span> <span class="st">&quot;</span><span class="va">$marker</span><span class="st">&quot;</span> <span class="st">&quot;</span><span class="va">$common</span><span class="st">/bureau/agent-boundaries&quot;</span> <span class="op">&lt;&lt;&#39;PY&#39;</span></span>
+<span id="cb22-15"><a href="#cb22-15" aria-hidden="true" tabindex="-1"></a><span class="st">import json, sys</span></span>
+<span id="cb22-16"><a href="#cb22-16" aria-hidden="true" tabindex="-1"></a><span class="st">from pathlib import Path</span></span>
+<span id="cb22-17"><a href="#cb22-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb22-18"><a href="#cb22-18" aria-hidden="true" tabindex="-1"></a><span class="st">marker, root = map(Path, sys.argv[1:])</span></span>
+<span id="cb22-19"><a href="#cb22-19" aria-hidden="true" tabindex="-1"></a><span class="st">start = marker.stat().st_mtime_ns</span></span>
+<span id="cb22-20"><a href="#cb22-20" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = invalid = False</span></span>
+<span id="cb22-21"><a href="#cb22-21" aria-hidden="true" tabindex="-1"></a><span class="st">for path in sorted(root.iterdir()):</span></span>
+<span id="cb22-22"><a href="#cb22-22" aria-hidden="true" tabindex="-1"></a><span class="st">    if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
+<span id="cb22-23"><a href="#cb22-23" aria-hidden="true" tabindex="-1"></a><span class="st">        continue</span></span>
+<span id="cb22-24"><a href="#cb22-24" aria-hidden="true" tabindex="-1"></a><span class="st">    with path.open(encoding=&quot;utf-8&quot;) as records:</span></span>
+<span id="cb22-25"><a href="#cb22-25" aria-hidden="true" tabindex="-1"></a><span class="st">        if path.suffix == &quot;.json&quot;:</span></span>
+<span id="cb22-26"><a href="#cb22-26" aria-hidden="true" tabindex="-1"></a><span class="st">            saw_state = True</span></span>
+<span id="cb22-27"><a href="#cb22-27" aria-hidden="true" tabindex="-1"></a><span class="st">            changed = json.load(records)[&quot;blocked&quot;] == 20</span></span>
+<span id="cb22-28"><a href="#cb22-28" aria-hidden="true" tabindex="-1"></a><span class="st">        else:</span></span>
+<span id="cb22-29"><a href="#cb22-29" aria-hidden="true" tabindex="-1"></a><span class="st">            changed = any(json.loads(line).get(&quot;operation&quot;) == &quot;remote_changed&quot; for line in records)</span></span>
+<span id="cb22-30"><a href="#cb22-30" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, &quot;INVALIDATED&quot; if changed else &quot;&quot;)</span></span>
+<span id="cb22-31"><a href="#cb22-31" aria-hidden="true" tabindex="-1"></a><span class="st">    invalid = invalid or changed</span></span>
+<span id="cb22-32"><a href="#cb22-32" aria-hidden="true" tabindex="-1"></a><span class="st">if invalid:</span></span>
+<span id="cb22-33"><a href="#cb22-33" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
+<span id="cb22-34"><a href="#cb22-34" aria-hidden="true" tabindex="-1"></a><span class="st">if not saw_state:</span></span>
+<span id="cb22-35"><a href="#cb22-35" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete without fresh boundary state&quot;)</span></span>
+<span id="cb22-36"><a href="#cb22-36" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
+<span id="cb22-37"><a href="#cb22-37" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
 <p><strong>Check the review stop.</strong> Exit 20 alone is ambiguous.
 Require both exit 20 and a fresh <code>APPROVE</code> from this run for
 the open PR's current head and target. In automatic merge mode, the
@@ -715,13 +807,33 @@ snapshots, verify the intended destination and protected-path result,
 and match the <a
 href="configuration.html#protected-publication-validation">trusted
 publication proof</a> to the exact PR head.</p>
-<p><strong>Invalidated preparation.</strong> A forward move of the
-remote base can also return 20. Check stderr during the run because the
-shepherd removes its temporary merge gate report on exit. If stderr
-contains
+<p><strong>Invalidated preparation.</strong> If the configured
+repository base advances during shadow verification, the PR head and
+target can stay unchanged. Review can still produce a fresh
+<code>APPROVE</code> and exit 20. Require the boundary check above to
+succeed. Under
+<code>&lt;git common dir&gt;/bureau/agent-boundaries/</code>, reject the
+run if any changed <code>&lt;key&gt;.json</code> state has
+<code>"blocked": 20</code> or any event in a changed
+<code>&lt;key&gt;.events.jsonl</code> has
+<code>"operation": "remote_changed"</code>. Session cleanup and holds
+preserve both files when present. A clean run may have no event file.
+Missing fresh state or unreadable records leave qualification
+incomplete.</p>
+<p><strong>Additional diagnostics.</strong> Watch stderr and the
+temporary merge gate report (<code>bureau-merge-gate.*</code>) during
+the run. The shepherd deletes the report on exit. The review pipeline
+redirects stderr to <code>correctness.stderr</code>,
+<code>security.stderr</code>, <code>performance.stderr</code>,
+<code>*.late.stderr</code>, <code>merge.stderr</code> and
+<code>verifier-*.prompt.stderr</code> in its temporary directory
+(<code>$REVIEW_TMP</code>). On review exit 20, look for the path after
+<code>Specialist outputs preserved at</code>. On review exits 0, 2 and
+29, the pipeline removes that directory. Also reject the run if any
+stderr contains
 <code>Remote base changed independently during the agent stage; publication stopped</code>
-or the report starts with <code>preparation-invalidated</code>, reject
-the run. Prepare a fresh stage against the current base and qualify
+or the report starts with <code>preparation-invalidated</code>. After
+invalidation, prepare a fresh stage against the current base and qualify
 again.</p>
 <p><strong>Disabled stage.</strong> A disabled stage hands off with exit
 20 and leaves review qualification incomplete. Its dispatch message
