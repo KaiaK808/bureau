@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="1fdb42039e980d1701b2cd96f4b434ef9a0572dfcd4ce41a250b4149931b1682">
+<meta name="bureau-source-sha256" content="14ba4ca86c42f8ad790a36dbd8cb72cc5d328570709c3affd4ad23577e7ccaf5">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -114,17 +114,20 @@ routing stays dormant.</p>
 installation</h2>
 <p><strong>From v3.13.0, once v3.13.1 is published.</strong> Follow <a
 href="migration.html#upgrade-from-v3130">Upgrade from v3.13.0</a> in
-order. Pause dispatch, drain drivers and preserve work. Select the
-published source and compare installed script drift before resyncing the
-complete scripts scope with <code>/bureau-init --resync-scripts</code>
+order. Pause dispatch, drain and stop drivers, and preserve work. Select
+the published source and compare installed script drift before resyncing
+the complete scripts scope with
+<code>/bureau-init --resync-scripts</code>
 (<code>$bureau-init --resync-scripts</code> in Codex). Install
 <code>bureau-boundary.py</code> and <code>bureau-review-config.py</code>
 together with the other scripts. Move any <code>http.extraHeader</code>
 set only via <code>GIT_CONFIG</code> to global or repository
-configuration. Run diagnostics, then restart all drivers with fresh
-stage sessions before resuming dispatch. No Bureau configuration change
-or interfaces, CI or workflows resync is required. <code>--update</code>
-changes configuration only.</p>
+configuration. Run diagnostics. With schedulers and recurring automation
+still stopped, qualify one selected ticket through review in a fresh
+session without merging. Inspect and accept the result before restarting
+the launcher or scheduler and unpausing dispatch. No Bureau
+configuration change or interfaces, CI or workflows resync is required.
+<code>--update</code> changes configuration only.</p>
 <p><strong>If preparation stops with exit 24.</strong> Check that
 filtering preserves repository discovery and that both configurations
 list the seven protected settings in the same order, with the same

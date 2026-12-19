@@ -130,15 +130,31 @@ An intentionally `main`-tracking installation can instead use `git pull --ff-onl
    python3 -B scripts/bureau-runtime.py status
    ```
 
-5. **Restart drivers with fresh stage sessions, then resume dispatch.** Resolve holds through their owning recovery procedures and confirm every old driver and provider has stopped. Running loops load helpers at startup. Restart the existing launcher or scheduler with the complete script set and fresh boundary sessions. For the standard background launcher, run the following commands while dispatch is paused.
+5. **Qualify one ticket before restarting dispatch.** Resolve holds through their owning recovery procedures and confirm every old driver and provider has stopped. Keep schedulers and recurring automation stopped. Select one representative ticket and use a fresh session for the installed mode. Never reuse a pre-upgrade stage pin.
+
+   **Background.** Set `ISSUE` to an eligible ticket that still needs review. The shepherd checks the pause flag on each loop and exits 25 if set. With all schedulers stopped, unpause only for this foreground run, then pause again before inspection. `--respect-config` honors the same stage settings as normal dispatch.
 
    ```sh
-   bash scripts/start-agents.sh
+   : "${ISSUE:?Set the representative eligible ticket identifier}"
    python3 -B scripts/bureau-runtime.py unpause
+   BUREAU_QUALIFY_RC=0
+   bash scripts/shepherd.sh --no-tmux --no-merge --respect-config "$ISSUE" || BUREAU_QUALIFY_RC=$?
+   python3 -B scripts/bureau-runtime.py pause
    python3 -B scripts/bureau-runtime.py status
+   printf 'Representative run exit: %s\n' "$BUREAU_QUALIFY_RC"
    ```
 
-   For app-only operation, resume the existing automation with a fresh stage session, then run `python3 -B scripts/bureau-runtime.py unpause` and `python3 -B scripts/bureau-runtime.py status`. Never reuse a pre-upgrade stage pin. Before leaving dispatch unattended, qualify one representative stage and verify its intended publication destination and protected-path result. Record the observed result separately from [release validation](release-notes.md#validation).
+   **Check the review stop.** Exit 20 alone is ambiguous. Require both exit 20 and a fresh `APPROVE` from this run for the open PR's current head and target. In automatic merge mode, the ticket stays in `Build Review` and the review prints `Review complete; stopped before merge.` In manual merge mode, approval moves the ticket to `Merge` and the shepherd reports `halting per --no-merge`. Inspect the GitHub and ref snapshots, verify the intended destination and protected-path result, and match the [trusted publication proof](configuration.md#protected-publication-validation) to the exact PR head.
+
+   **Invalidated preparation.** A forward move of the remote base can also return 20. Check stderr during the run because the shepherd removes its temporary merge gate report on exit. If stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`, reject the run. Prepare a fresh stage against the current base and qualify again.
+
+   **Disabled stage.** A disabled stage hands off with exit 20 and leaves review qualification incomplete. Its dispatch message starts with `[shepherd] $STAGE is disabled` and ends with `handing off (exit 20)`. Starting in `Build` with `implement` disabled or reaching `Spec` with `spec` disabled returns 20 without that message. Follow the configured handoff and qualify again through review. Keep dispatch paused while investigating any other stop.
+
+   **App only.** Leave dispatch paused and recurring automation stopped. In a fresh stage session, follow the [app prepare/finish recipe](stage-protocol.md#app-stages) for the selected ticket through `code_review` without `--allow-merge`. Confirm that `finish` recorded `complete` and `APPROVE` at the prepared HEAD and that the ticket remains in `Build Review`.
+
+   **Restart only after accepting the result.** Resolve outstanding holds and record what you observed separately from [release validation](release-notes.md#validation). While dispatch is paused, restart the existing launcher or scheduler with the complete script set and fresh sessions. Use `bash scripts/start-agents.sh` for the standard background launcher. For app-only operation, resume the existing automation with a fresh stage session.
+
+   After a successful restart, run `python3 -B scripts/bureau-runtime.py unpause` and `python3 -B scripts/bureau-runtime.py status`.
 
 **Rollback to v3.13.0.** Pause dispatch, drain and stop drivers as in step 1. Follow [restore the pre-upgrade installation](#restore-the-pre-upgrade-installation) with the recorded previous source commit, complete asset set and installer records. Preserve later work, shared holds and evidence. No Bureau configuration reversal or dependency downgrade is required. Reconcile ownership and remote refs, run the restored diagnostics and restart with fresh sessions before resuming dispatch. Returning to v3.13.0 can expose GitHub tokens to local Git filters again. Rollback cannot undo a credential disclosure or remote write.
 
@@ -277,26 +293,34 @@ Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.
 
    Treat diagnostic output as private and redact credentials before sharing. The report is optional, read-only and local, takes no lock and adds no startup gate. A printed report returns 0 even with leftovers; usage/repository errors return nonzero. Save partial work, including untracked and ignored files, confirm all writers stopped and inspect the report in hold, lease, merge commit, worktree order. It never signals a process or clears ownership and prints no command that moves, removes or resets a folder. Split-index checkouts skip status, so check uncommitted, untracked and ignored files by hand. Malformed/unreadable records and uncertain owners require inspection. Follow [recovery guidance](troubleshooting.md#sigkill-left-a-process-hold-at-restart), preserve evidence and resolve holds through their owning procedure before releasing or reusing anything; resync does not clear holds. Stricter state validation now rejects malformed/unknown fields and missing pins, with 24 for establishment and 18 for unusable remote/PR state; known human holds stay 25. Narrow legacy no-PR snapshot normalization does not authorize stale-session reuse.
 
-8. **Start fresh boundary sessions, qualify one ticket, then restart drivers and dispatch.** Confirm every old driver/provider has stopped and the complete script set is installed. Keep schedulers stopped while qualifying one selected ticket in a fresh session so frozen validators, private checksums and history stores agree. For background operation, set `ISSUE` to the representative eligible ticket and run through review without automatic merge:
+8. **Qualify one ticket before restarting dispatch.** Confirm every old driver and provider has stopped and the complete script set is installed. Keep schedulers and recurring automation stopped. Select one representative ticket and use a fresh session so frozen validators, private checksums and history stores agree.
+
+   **Background.** Set `ISSUE` to an eligible ticket that still needs review. The shepherd checks the pause flag on each loop and exits 25 if set. With all schedulers stopped, unpause only for this foreground run, then pause again before inspection. `--respect-config` honors the same stage settings as normal dispatch.
 
    ```sh
    : "${ISSUE:?Set the representative eligible ticket identifier}"
    python3 -B scripts/bureau-runtime.py unpause
    BUREAU_QUALIFY_RC=0
-   bash scripts/shepherd.sh --no-tmux --no-merge "$ISSUE" || BUREAU_QUALIFY_RC=$?
+   bash scripts/shepherd.sh --no-tmux --no-merge --respect-config "$ISSUE" || BUREAU_QUALIFY_RC=$?
    python3 -B scripts/bureau-runtime.py pause
    python3 -B scripts/bureau-runtime.py status
    printf 'Representative run exit: %s\n' "$BUREAU_QUALIFY_RC"
    ```
 
-   Exit 20 is the requested stop before merge, not a completed merge; inspect any other stop before continuing. Inspect the ticket's GitHub/ref snapshots, protected-path result and exact-head publication proof, obtain fresh review and resolve outstanding holds before unattended dispatch. For app-only operation, unpause and qualify the selected ticket through review in the current assistant's fresh stage session with recurring automation stopped, then pause and inspect status as above. These paths qualify only what was actually observed. Record the result separately from diagnostics and the [v3.13.0 release validation](release-notes-v3.13.0.md#validation).
+   **Check the review stop.** Exit 20 alone is ambiguous. Require both exit 20 and a fresh `APPROVE` from this run for the open PR's current head and target. In automatic merge mode, the ticket stays in `Build Review` and the review prints `Review complete; stopped before merge.` In manual merge mode, approval moves the ticket to `Merge` and the shepherd reports `halting per --no-merge`. Inspect the GitHub and ref snapshots, verify the intended destination and protected-path result, and match the [trusted publication proof](configuration.md#protected-publication-validation) to the exact PR head.
 
-   Once the representative result is accepted, restart the installation's existing launcher/scheduler with fresh sessions. For the standard background launcher, while still paused:
+   **Invalidated preparation.** A forward move of the remote base can also return 20. Check stderr during the run because the shepherd removes its temporary merge gate report on exit. If stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`, reject the run. Prepare a fresh stage against the current base and qualify again.
+
+   **Disabled stage.** A disabled stage hands off with exit 20 and leaves review qualification incomplete. Its dispatch message starts with `[shepherd] $STAGE is disabled` and ends with `handing off (exit 20)`. Starting in `Build` with `implement` disabled or reaching `Spec` with `spec` disabled returns 20 without that message. Follow the configured handoff and qualify again through review. Keep dispatch paused while investigating any other stop.
+
+   **App only.** Leave dispatch paused and recurring automation stopped. In a fresh stage session, follow the [app prepare/finish recipe](stage-protocol.md#app-stages) for the selected ticket through `code_review` without `--allow-merge`. Confirm that `finish` recorded `complete` and `APPROVE` at the prepared HEAD and that the ticket remains in `Build Review`.
+
+   **Restart only after accepting the result.** Resolve outstanding holds and record what you observed separately from diagnostics and the [v3.13.0 release validation](release-notes-v3.13.0.md#validation). While dispatch is paused, restart the existing launcher or scheduler with the complete script set and fresh sessions. For the standard background launcher, run the following commands.
 
    ```sh
-   bash scripts/start-agents.sh
-   python3 -B scripts/bureau-runtime.py status
-   python3 -B scripts/bureau-runtime.py unpause
+   bash scripts/start-agents.sh &&
+     python3 -B scripts/bureau-runtime.py unpause &&
+     python3 -B scripts/bureau-runtime.py status
    ```
 
    For app-only operation, resume the existing automation with a fresh stage session instead of starting background agents, then run `python3 -B scripts/bureau-runtime.py unpause` and `python3 -B scripts/bureau-runtime.py status`. Running loops source helpers at startup; resync alone cannot refresh them. Preserve held checkouts in full. Session history is removed on holds and after the last publication/confirmation, including EXIT preservation; dead-owner stores older than 24 hours are pruned on later preparation. Abnormal termination, removal failures, locked stores and live/reused owner PIDs may delay cleanup; do not delete private state to grant permission.

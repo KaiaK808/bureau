@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="caf94449ebae98306ea676ff1509349624108caa8db1cf15b64c3e4e4765a228">
+<meta name="bureau-source-sha256" content="e541be078d82e3cf51a78df0e85f602990683a54b635b1b40994fe49f710dc06">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -376,24 +376,69 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#c
 <span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co"># App-only alternative</span></span>
 <span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-doctor.py <span class="at">--mode</span> app</span>
 <span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div></li>
-<li><p><strong>Restart drivers with fresh stage sessions, then resume
-dispatch.</strong> Resolve holds through their owning recovery
-procedures and confirm every old driver and provider has stopped.
-Running loops load helpers at startup. Restart the existing launcher or
-scheduler with the complete script set and fresh boundary sessions. For
-the standard background launcher, run the following commands while
-dispatch is paused.</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/start-agents.sh</span>
+<li><p><strong>Qualify one ticket before restarting dispatch.</strong>
+Resolve holds through their owning recovery procedures and confirm every
+old driver and provider has stopped. Keep schedulers and recurring
+automation stopped. Select one representative ticket and use a fresh
+session for the installed mode. Never reuse a pre-upgrade stage pin.</p>
+<p><strong>Background.</strong> Set <code>ISSUE</code> to an eligible
+ticket that still needs review. The shepherd checks the pause flag on
+each loop and exits 25 if set. With all schedulers stopped, unpause only
+for this foreground run, then pause again before inspection.
+<code>--respect-config</code> honors the same stage settings as normal
+dispatch.</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${ISSUE</span><span class="op">:?</span>Set the representative eligible ticket identifier<span class="va">}</span><span class="st">&quot;</span></span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
-<p>For app-only operation, resume the existing automation with a fresh
-stage session, then run
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span>0</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/shepherd.sh <span class="at">--no-tmux</span> <span class="at">--no-merge</span> <span class="at">--respect-config</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span> <span class="kw">||</span> <span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span><span class="va">$?</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py pause</span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;Representative run exit: %s\n&#39;</span> <span class="st">&quot;</span><span class="va">$BUREAU_QUALIFY_RC</span><span class="st">&quot;</span></span></code></pre></div>
+<p><strong>Check the review stop.</strong> Exit 20 alone is ambiguous.
+Require both exit 20 and a fresh <code>APPROVE</code> from this run for
+the open PR's current head and target. In automatic merge mode, the
+ticket stays in <code>Build Review</code> and the review prints
+<code>Review complete; stopped before merge.</code> In manual merge
+mode, approval moves the ticket to <code>Merge</code> and the shepherd
+reports <code>halting per --no-merge</code>. Inspect the GitHub and ref
+snapshots, verify the intended destination and protected-path result,
+and match the <a
+href="configuration.html#protected-publication-validation">trusted
+publication proof</a> to the exact PR head.</p>
+<p><strong>Invalidated preparation.</strong> A forward move of the
+remote base can also return 20. Check stderr during the run because the
+shepherd removes its temporary merge gate report on exit. If stderr
+contains
+<code>Remote base changed independently during the agent stage; publication stopped</code>
+or the report starts with <code>preparation-invalidated</code>, reject
+the run. Prepare a fresh stage against the current base and qualify
+again.</p>
+<p><strong>Disabled stage.</strong> A disabled stage hands off with exit
+20 and leaves review qualification incomplete. Its dispatch message
+starts with <code>[shepherd] $STAGE is disabled</code> and ends with
+<code>handing off (exit 20)</code>. Starting in <code>Build</code> with
+<code>implement</code> disabled or reaching <code>Spec</code> with
+<code>spec</code> disabled returns 20 without that message. Follow the
+configured handoff and qualify again through review. Keep dispatch
+paused while investigating any other stop.</p>
+<p><strong>App only.</strong> Leave dispatch paused and recurring
+automation stopped. In a fresh stage session, follow the <a
+href="stage-protocol.html#app-stages">app prepare/finish recipe</a> for
+the selected ticket through <code>code_review</code> without
+<code>--allow-merge</code>. Confirm that <code>finish</code> recorded
+<code>complete</code> and <code>APPROVE</code> at the prepared HEAD and
+that the ticket remains in <code>Build Review</code>.</p>
+<p><strong>Restart only after accepting the result.</strong> Resolve
+outstanding holds and record what you observed separately from <a
+href="release-notes.html#validation">release validation</a>. While
+dispatch is paused, restart the existing launcher or scheduler with the
+complete script set and fresh sessions. Use
+<code>bash scripts/start-agents.sh</code> for the standard background
+launcher. For app-only operation, resume the existing automation with a
+fresh stage session.</p>
+<p>After a successful restart, run
 <code>python3 -B scripts/bureau-runtime.py unpause</code> and
-<code>python3 -B scripts/bureau-runtime.py status</code>. Never reuse a
-pre-upgrade stage pin. Before leaving dispatch unattended, qualify one
-representative stage and verify its intended publication destination and
-protected-path result. Record the observed result separately from <a
-href="release-notes.html#validation">release validation</a>.</p></li>
+<code>python3 -B scripts/bureau-runtime.py status</code>.</p></li>
 </ol>
 <p><strong>Rollback to v3.13.0.</strong> Pause dispatch, drain and stop
 drivers as in step 1. Follow <a
@@ -640,39 +685,70 @@ holds. Stricter state validation now rejects malformed/unknown fields
 and missing pins, with 24 for establishment and 18 for unusable
 remote/PR state; known human holds stay 25. Narrow legacy no-PR snapshot
 normalization does not authorize stale-session reuse.</p></li>
-<li><p><strong>Start fresh boundary sessions, qualify one ticket, then
-restart drivers and dispatch.</strong> Confirm every old driver/provider
-has stopped and the complete script set is installed. Keep schedulers
-stopped while qualifying one selected ticket in a fresh session so
-frozen validators, private checksums and history stores agree. For
-background operation, set <code>ISSUE</code> to the representative
-eligible ticket and run through review without automatic merge:</p>
+<li><p><strong>Qualify one ticket before restarting dispatch.</strong>
+Confirm every old driver and provider has stopped and the complete
+script set is installed. Keep schedulers and recurring automation
+stopped. Select one representative ticket and use a fresh session so
+frozen validators, private checksums and history stores agree.</p>
+<p><strong>Background.</strong> Set <code>ISSUE</code> to an eligible
+ticket that still needs review. The shepherd checks the pause flag on
+each loop and exits 25 if set. With all schedulers stopped, unpause only
+for this foreground run, then pause again before inspection.
+<code>--respect-config</code> honors the same stage settings as normal
+dispatch.</p>
 <div class="sourceCode" id="cb22"><pre
 class="sourceCode sh"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${ISSUE</span><span class="op">:?</span>Set the representative eligible ticket identifier<span class="va">}</span><span class="st">&quot;</span></span>
 <span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span>
 <span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span>0</span>
-<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/shepherd.sh <span class="at">--no-tmux</span> <span class="at">--no-merge</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span> <span class="kw">||</span> <span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span><span class="va">$?</span></span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/shepherd.sh <span class="at">--no-tmux</span> <span class="at">--no-merge</span> <span class="at">--respect-config</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span> <span class="kw">||</span> <span class="va">BUREAU_QUALIFY_RC</span><span class="op">=</span><span class="va">$?</span></span>
 <span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py pause</span>
 <span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span>
 <span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a><span class="bu">printf</span> <span class="st">&#39;Representative run exit: %s\n&#39;</span> <span class="st">&quot;</span><span class="va">$BUREAU_QUALIFY_RC</span><span class="st">&quot;</span></span></code></pre></div>
-<p>Exit 20 is the requested stop before merge, not a completed merge;
-inspect any other stop before continuing. Inspect the ticket's
-GitHub/ref snapshots, protected-path result and exact-head publication
-proof, obtain fresh review and resolve outstanding holds before
-unattended dispatch. For app-only operation, unpause and qualify the
-selected ticket through review in the current assistant's fresh stage
-session with recurring automation stopped, then pause and inspect status
-as above. These paths qualify only what was actually observed. Record
-the result separately from diagnostics and the <a
+<p><strong>Check the review stop.</strong> Exit 20 alone is ambiguous.
+Require both exit 20 and a fresh <code>APPROVE</code> from this run for
+the open PR's current head and target. In automatic merge mode, the
+ticket stays in <code>Build Review</code> and the review prints
+<code>Review complete; stopped before merge.</code> In manual merge
+mode, approval moves the ticket to <code>Merge</code> and the shepherd
+reports <code>halting per --no-merge</code>. Inspect the GitHub and ref
+snapshots, verify the intended destination and protected-path result,
+and match the <a
+href="configuration.html#protected-publication-validation">trusted
+publication proof</a> to the exact PR head.</p>
+<p><strong>Invalidated preparation.</strong> A forward move of the
+remote base can also return 20. Check stderr during the run because the
+shepherd removes its temporary merge gate report on exit. If stderr
+contains
+<code>Remote base changed independently during the agent stage; publication stopped</code>
+or the report starts with <code>preparation-invalidated</code>, reject
+the run. Prepare a fresh stage against the current base and qualify
+again.</p>
+<p><strong>Disabled stage.</strong> A disabled stage hands off with exit
+20 and leaves review qualification incomplete. Its dispatch message
+starts with <code>[shepherd] $STAGE is disabled</code> and ends with
+<code>handing off (exit 20)</code>. Starting in <code>Build</code> with
+<code>implement</code> disabled or reaching <code>Spec</code> with
+<code>spec</code> disabled returns 20 without that message. Follow the
+configured handoff and qualify again through review. Keep dispatch
+paused while investigating any other stop.</p>
+<p><strong>App only.</strong> Leave dispatch paused and recurring
+automation stopped. In a fresh stage session, follow the <a
+href="stage-protocol.html#app-stages">app prepare/finish recipe</a> for
+the selected ticket through <code>code_review</code> without
+<code>--allow-merge</code>. Confirm that <code>finish</code> recorded
+<code>complete</code> and <code>APPROVE</code> at the prepared HEAD and
+that the ticket remains in <code>Build Review</code>.</p>
+<p><strong>Restart only after accepting the result.</strong> Resolve
+outstanding holds and record what you observed separately from
+diagnostics and the <a
 href="release-notes-v3.13.0.html#validation">v3.13.0 release
-validation</a>.</p>
-<p>Once the representative result is accepted, restart the
-installation's existing launcher/scheduler with fresh sessions. For the
-standard background launcher, while still paused:</p>
+validation</a>. While dispatch is paused, restart the existing launcher
+or scheduler with the complete script set and fresh sessions. For the
+standard background launcher, run the following commands.</p>
 <div class="sourceCode" id="cb23"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/start-agents.sh</span>
-<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span>
-<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause</span></code></pre></div>
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> scripts/start-agents.sh <span class="kw">&amp;&amp;</span></span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py unpause <span class="kw">&amp;&amp;</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a>  <span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py status</span></code></pre></div>
 <p>For app-only operation, resume the existing automation with a fresh
 stage session instead of starting background agents, then run
 <code>python3 -B scripts/bureau-runtime.py unpause</code> and
