@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="d6bc969488d2b02d8a6050b34017156ec5962d210ac77bb607145e01b0d2433c">
+<meta name="bureau-source-sha256" content="4d317568eec5a852b0cf2aa3607afdc6f36a5c0f691e4e72432449043130ab9b">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -412,24 +412,33 @@ marker and flags invalidations. Keep these records private.</p>
 <span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a><span class="st">marker, root = map(Path, sys.argv[1:])</span></span>
 <span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a><span class="st">start = marker.stat().st_mtime_ns</span></span>
-<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = invalid = False</span></span>
-<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a><span class="st">for path in sorted(root.iterdir()):</span></span>
-<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a><span class="st">    if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
-<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a><span class="st">        continue</span></span>
-<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a><span class="st">    with path.open(encoding=&quot;utf-8&quot;) as records:</span></span>
-<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a><span class="st">        if path.suffix == &quot;.json&quot;:</span></span>
-<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a><span class="st">            saw_state = True</span></span>
-<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a><span class="st">            changed = json.load(records)[&quot;blocked&quot;] == 20</span></span>
-<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a><span class="st">        else:</span></span>
-<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a><span class="st">            changed = any(json.loads(line).get(&quot;operation&quot;) == &quot;remote_changed&quot; for line in records)</span></span>
-<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, &quot;INVALIDATED&quot; if changed else &quot;&quot;)</span></span>
-<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a><span class="st">    invalid = invalid or changed</span></span>
-<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a><span class="st">if invalid:</span></span>
-<span id="cb9-33"><a href="#cb9-33" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
-<span id="cb9-34"><a href="#cb9-34" aria-hidden="true" tabindex="-1"></a><span class="st">if not saw_state:</span></span>
-<span id="cb9-35"><a href="#cb9-35" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete without fresh boundary state&quot;)</span></span>
-<span id="cb9-36"><a href="#cb9-36" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
-<span id="cb9-37"><a href="#cb9-37" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = False</span></span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a><span class="st">kinds = set()</span></span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a><span class="st">for path in sorted(root.iterdir()):</span></span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a><span class="st">    if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
+<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a><span class="st">        continue</span></span>
+<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a><span class="st">    with path.open(encoding=&quot;utf-8&quot;) as records:</span></span>
+<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a><span class="st">        if path.suffix == &quot;.json&quot;:</span></span>
+<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a><span class="st">            saw_state = True</span></span>
+<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a><span class="st">            state = json.load(records)</span></span>
+<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a><span class="st">            blocked = state.get(&quot;blocked&quot;) if type(state) is dict else None</span></span>
+<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a><span class="st">            if type(blocked) is not int:</span></span>
+<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a><span class="st">                kind = &quot;incomplete&quot;</span></span>
+<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a><span class="st">            else:</span></span>
+<span id="cb9-33"><a href="#cb9-33" aria-hidden="true" tabindex="-1"></a><span class="st">                kind = {0: &quot;&quot;, 20: &quot;invalidated&quot;, 25: &quot;held&quot;}.get(blocked, &quot;incomplete&quot;)</span></span>
+<span id="cb9-34"><a href="#cb9-34" aria-hidden="true" tabindex="-1"></a><span class="st">        else:</span></span>
+<span id="cb9-35"><a href="#cb9-35" aria-hidden="true" tabindex="-1"></a><span class="st">            remote = any(json.loads(line).get(&quot;operation&quot;) == &quot;remote_changed&quot; for line in records)</span></span>
+<span id="cb9-36"><a href="#cb9-36" aria-hidden="true" tabindex="-1"></a><span class="st">            kind = &quot;invalidated&quot; if remote else &quot;&quot;</span></span>
+<span id="cb9-37"><a href="#cb9-37" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, kind or &quot;ok&quot;)</span></span>
+<span id="cb9-38"><a href="#cb9-38" aria-hidden="true" tabindex="-1"></a><span class="st">    kinds.add(kind)</span></span>
+<span id="cb9-39"><a href="#cb9-39" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;invalidated&quot; in kinds:</span></span>
+<span id="cb9-40"><a href="#cb9-40" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
+<span id="cb9-41"><a href="#cb9-41" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;held&quot; in kinds:</span></span>
+<span id="cb9-42"><a href="#cb9-42" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because the boundary holds for a human&quot;)</span></span>
+<span id="cb9-43"><a href="#cb9-43" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;incomplete&quot; in kinds or not saw_state:</span></span>
+<span id="cb9-44"><a href="#cb9-44" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
+<span id="cb9-45"><a href="#cb9-45" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
+<span id="cb9-46"><a href="#cb9-46" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
 <p><strong>Check the review stop.</strong> Exit 20 alone is ambiguous.
 Require both exit 20 and a fresh <code>APPROVE</code> from this run for
 the open PR's current head and target. In automatic merge mode, the
@@ -446,14 +455,19 @@ repository base advances during shadow verification, the PR head and
 target can stay unchanged. Review can still produce a fresh
 <code>APPROVE</code> and exit 20. Require the boundary check above to
 succeed. Under
-<code>&lt;git common dir&gt;/bureau/agent-boundaries/</code>, reject the
-run if any changed <code>&lt;key&gt;.json</code> state has
-<code>"blocked": 20</code> or any event in a changed
+<code>&lt;git common dir&gt;/bureau/agent-boundaries/</code>, accept the
+run only if every changed <code>&lt;key&gt;.json</code> state has the
+integer <code>"blocked": 0</code> and no event in a changed
 <code>&lt;key&gt;.events.jsonl</code> has
-<code>"operation": "remote_changed"</code>. Session cleanup and holds
-preserve both files when present. A clean run may have no event file.
-Missing fresh state or unreadable records leave qualification
-incomplete.</p>
+<code>"operation": "remote_changed"</code>. A state with
+<code>"blocked": 20</code> or a <code>remote_changed</code> event means
+invalidated preparation. A state with <code>"blocked": 25</code> is a
+hold for a human; resolve it through its recovery procedure. Any other
+value, such as 18 after a failed remote or GitHub read, a malformed
+state, missing fresh state or unreadable records leave qualification
+incomplete; prepare a fresh stage and qualify again. Session cleanup and
+holds preserve both files when present. A clean run may have no event
+file.</p>
 <p><strong>Additional diagnostics.</strong> Watch stderr and the
 temporary merge gate report (<code>bureau-merge-gate.*</code>) during
 the run. The shepherd deletes the report on exit. The review pipeline
@@ -778,24 +792,33 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb22-1"><a href="#
 <span id="cb22-17"><a href="#cb22-17" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb22-18"><a href="#cb22-18" aria-hidden="true" tabindex="-1"></a><span class="st">marker, root = map(Path, sys.argv[1:])</span></span>
 <span id="cb22-19"><a href="#cb22-19" aria-hidden="true" tabindex="-1"></a><span class="st">start = marker.stat().st_mtime_ns</span></span>
-<span id="cb22-20"><a href="#cb22-20" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = invalid = False</span></span>
-<span id="cb22-21"><a href="#cb22-21" aria-hidden="true" tabindex="-1"></a><span class="st">for path in sorted(root.iterdir()):</span></span>
-<span id="cb22-22"><a href="#cb22-22" aria-hidden="true" tabindex="-1"></a><span class="st">    if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
-<span id="cb22-23"><a href="#cb22-23" aria-hidden="true" tabindex="-1"></a><span class="st">        continue</span></span>
-<span id="cb22-24"><a href="#cb22-24" aria-hidden="true" tabindex="-1"></a><span class="st">    with path.open(encoding=&quot;utf-8&quot;) as records:</span></span>
-<span id="cb22-25"><a href="#cb22-25" aria-hidden="true" tabindex="-1"></a><span class="st">        if path.suffix == &quot;.json&quot;:</span></span>
-<span id="cb22-26"><a href="#cb22-26" aria-hidden="true" tabindex="-1"></a><span class="st">            saw_state = True</span></span>
-<span id="cb22-27"><a href="#cb22-27" aria-hidden="true" tabindex="-1"></a><span class="st">            changed = json.load(records)[&quot;blocked&quot;] == 20</span></span>
-<span id="cb22-28"><a href="#cb22-28" aria-hidden="true" tabindex="-1"></a><span class="st">        else:</span></span>
-<span id="cb22-29"><a href="#cb22-29" aria-hidden="true" tabindex="-1"></a><span class="st">            changed = any(json.loads(line).get(&quot;operation&quot;) == &quot;remote_changed&quot; for line in records)</span></span>
-<span id="cb22-30"><a href="#cb22-30" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, &quot;INVALIDATED&quot; if changed else &quot;&quot;)</span></span>
-<span id="cb22-31"><a href="#cb22-31" aria-hidden="true" tabindex="-1"></a><span class="st">    invalid = invalid or changed</span></span>
-<span id="cb22-32"><a href="#cb22-32" aria-hidden="true" tabindex="-1"></a><span class="st">if invalid:</span></span>
-<span id="cb22-33"><a href="#cb22-33" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
-<span id="cb22-34"><a href="#cb22-34" aria-hidden="true" tabindex="-1"></a><span class="st">if not saw_state:</span></span>
-<span id="cb22-35"><a href="#cb22-35" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete without fresh boundary state&quot;)</span></span>
-<span id="cb22-36"><a href="#cb22-36" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
-<span id="cb22-37"><a href="#cb22-37" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
+<span id="cb22-20"><a href="#cb22-20" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = False</span></span>
+<span id="cb22-21"><a href="#cb22-21" aria-hidden="true" tabindex="-1"></a><span class="st">kinds = set()</span></span>
+<span id="cb22-22"><a href="#cb22-22" aria-hidden="true" tabindex="-1"></a><span class="st">for path in sorted(root.iterdir()):</span></span>
+<span id="cb22-23"><a href="#cb22-23" aria-hidden="true" tabindex="-1"></a><span class="st">    if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
+<span id="cb22-24"><a href="#cb22-24" aria-hidden="true" tabindex="-1"></a><span class="st">        continue</span></span>
+<span id="cb22-25"><a href="#cb22-25" aria-hidden="true" tabindex="-1"></a><span class="st">    with path.open(encoding=&quot;utf-8&quot;) as records:</span></span>
+<span id="cb22-26"><a href="#cb22-26" aria-hidden="true" tabindex="-1"></a><span class="st">        if path.suffix == &quot;.json&quot;:</span></span>
+<span id="cb22-27"><a href="#cb22-27" aria-hidden="true" tabindex="-1"></a><span class="st">            saw_state = True</span></span>
+<span id="cb22-28"><a href="#cb22-28" aria-hidden="true" tabindex="-1"></a><span class="st">            state = json.load(records)</span></span>
+<span id="cb22-29"><a href="#cb22-29" aria-hidden="true" tabindex="-1"></a><span class="st">            blocked = state.get(&quot;blocked&quot;) if type(state) is dict else None</span></span>
+<span id="cb22-30"><a href="#cb22-30" aria-hidden="true" tabindex="-1"></a><span class="st">            if type(blocked) is not int:</span></span>
+<span id="cb22-31"><a href="#cb22-31" aria-hidden="true" tabindex="-1"></a><span class="st">                kind = &quot;incomplete&quot;</span></span>
+<span id="cb22-32"><a href="#cb22-32" aria-hidden="true" tabindex="-1"></a><span class="st">            else:</span></span>
+<span id="cb22-33"><a href="#cb22-33" aria-hidden="true" tabindex="-1"></a><span class="st">                kind = {0: &quot;&quot;, 20: &quot;invalidated&quot;, 25: &quot;held&quot;}.get(blocked, &quot;incomplete&quot;)</span></span>
+<span id="cb22-34"><a href="#cb22-34" aria-hidden="true" tabindex="-1"></a><span class="st">        else:</span></span>
+<span id="cb22-35"><a href="#cb22-35" aria-hidden="true" tabindex="-1"></a><span class="st">            remote = any(json.loads(line).get(&quot;operation&quot;) == &quot;remote_changed&quot; for line in records)</span></span>
+<span id="cb22-36"><a href="#cb22-36" aria-hidden="true" tabindex="-1"></a><span class="st">            kind = &quot;invalidated&quot; if remote else &quot;&quot;</span></span>
+<span id="cb22-37"><a href="#cb22-37" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, kind or &quot;ok&quot;)</span></span>
+<span id="cb22-38"><a href="#cb22-38" aria-hidden="true" tabindex="-1"></a><span class="st">    kinds.add(kind)</span></span>
+<span id="cb22-39"><a href="#cb22-39" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;invalidated&quot; in kinds:</span></span>
+<span id="cb22-40"><a href="#cb22-40" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
+<span id="cb22-41"><a href="#cb22-41" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;held&quot; in kinds:</span></span>
+<span id="cb22-42"><a href="#cb22-42" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because the boundary holds for a human&quot;)</span></span>
+<span id="cb22-43"><a href="#cb22-43" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;incomplete&quot; in kinds or not saw_state:</span></span>
+<span id="cb22-44"><a href="#cb22-44" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
+<span id="cb22-45"><a href="#cb22-45" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
+<span id="cb22-46"><a href="#cb22-46" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
 <p><strong>Check the review stop.</strong> Exit 20 alone is ambiguous.
 Require both exit 20 and a fresh <code>APPROVE</code> from this run for
 the open PR's current head and target. In automatic merge mode, the
@@ -812,14 +835,19 @@ repository base advances during shadow verification, the PR head and
 target can stay unchanged. Review can still produce a fresh
 <code>APPROVE</code> and exit 20. Require the boundary check above to
 succeed. Under
-<code>&lt;git common dir&gt;/bureau/agent-boundaries/</code>, reject the
-run if any changed <code>&lt;key&gt;.json</code> state has
-<code>"blocked": 20</code> or any event in a changed
+<code>&lt;git common dir&gt;/bureau/agent-boundaries/</code>, accept the
+run only if every changed <code>&lt;key&gt;.json</code> state has the
+integer <code>"blocked": 0</code> and no event in a changed
 <code>&lt;key&gt;.events.jsonl</code> has
-<code>"operation": "remote_changed"</code>. Session cleanup and holds
-preserve both files when present. A clean run may have no event file.
-Missing fresh state or unreadable records leave qualification
-incomplete.</p>
+<code>"operation": "remote_changed"</code>. A state with
+<code>"blocked": 20</code> or a <code>remote_changed</code> event means
+invalidated preparation. A state with <code>"blocked": 25</code> is a
+hold for a human; resolve it through its recovery procedure. Any other
+value, such as 18 after a failed remote or GitHub read, a malformed
+state, missing fresh state or unreadable records leave qualification
+incomplete; prepare a fresh stage and qualify again. Session cleanup and
+holds preserve both files when present. A clean run may have no event
+file.</p>
 <p><strong>Additional diagnostics.</strong> Watch stderr and the
 temporary merge gate report (<code>bureau-merge-gate.*</code>) during
 the run. The shepherd deletes the report on exit. The review pipeline
