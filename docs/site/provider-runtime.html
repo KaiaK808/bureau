@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="fcd6171208ce292058b58b174ba1d77c11623975b47aeb28c6ed622d07b25f58">
+<meta name="bureau-source-sha256" content="ed82390c5822e31c7d2b6a784139ca5d3d5bb7f6d4a62d083d0d350ad56e9eef">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -171,7 +171,7 @@ their values, <code>BASH_ENV</code> and <code>ENV</code>; with
 <code>repo.untrusted_env: "clean"</code> with only the base variables
 plus the provider's own login and network variables (see the <a
 href="configuration.html">configuration reference</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/main/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>).
+href="https://github.com/KaiaK808/bureau/blob/v3.13.1/SECURITY.md#code-from-the-branch-and-bureau-secrets">SECURITY.md</a>).
 Both modes switch off stored Git credential helpers and terminal
 prompting, and drop inherited <code>GIT_CONFIG_PARAMETERS</code>
 entirely so an included file cannot restore helpers after the reset,
@@ -445,14 +445,17 @@ same profile resolution. Unset retains the inherited
 ignores these settings. <code>--describe</code> reports the configured
 directory as <code>config_dir</code> (<code>null</code> when unset).</p>
 <p>Every background Claude child gets
-<code>CLAUDE_CODE_DISABLE_AUTO_MEMORY=1</code>, after environment
-filtering, even when the parent sets it to <code>0</code>. This covers
-spec, spec review, research, UX, copy, implement, QA, review
-specialists, the fallback merger, the shadow finding verifier, conflict
-resolution, upstream port resolution and upstream summaries. It also
-applies behind Headroom, during the login check and in the CLI
-capability probe. Bureau does not change the parent environment or
-interactive Claude sessions outside Bureau.</p>
+<code>CLAUDE_CODE_DISABLE_AUTO_MEMORY=1</code> and
+<code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code>, after
+environment filtering, even when the parent sets either to
+<code>0</code>. Disabling nonessential traffic stops background plugin
+and marketplace sync, which calls Git. This covers spec, spec review,
+research, UX, copy, implement, QA, review specialists, the fallback
+merger, the shadow finding verifier, conflict resolution, upstream port
+resolution and upstream summaries. It also applies behind Headroom,
+during the login check and in the CLI capability probe. Bureau does not
+change the parent environment or interactive Claude sessions outside
+Bureau.</p>
 <p>Doctor lists directories per enabled Claude stage in
 <code>claude_config_dirs</code>, using the launcher's resolution and
 child environment. One warning names every stage inheriting a profile
@@ -496,7 +499,7 @@ previous outside log in its next brief; QA receives its initial shell
 output and records the final outside log. Ordinary red routing and
 independent blockers remain. Absent/false retains the recovery flow
 below. See <a href="configuration.html">configuration</a> and <a
-href="https://github.com/KaiaK808/bureau/blob/main/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a>.</p>
+href="https://github.com/KaiaK808/bureau/blob/v3.13.1/docs/adr/0013-codex-gate-delegation.md">ADR 0013</a>.</p>
 <p>Codex may abort or fail a configured gate inside its sandbox even
 when it passes outside. For these holds, report <code>NEEDS_HUMAN</code>
 with an exhaustive <code>notes.needs_human</code> array: each gate entry

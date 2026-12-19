@@ -2313,7 +2313,8 @@ p.Path.open=refuse_transcript_read
                 # Profile selection and the mandatory environment guards are child-only.
                 self.assertEqual({k:v for k,v in child.items() if k!='CLAUDE_CONFIG_DIR'},
                                  {**{k:v for k,v in p.untrusted_env({**self.env,**env},'default','claude').items() if k!='CLAUDE_CONFIG_DIR'},
-                                  'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'1', 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL':'1'})
+                                  'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'1', 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL':'1',
+                                  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC':'1'})
                 self.assertEqual(p.configuration('implement',config,{**self.env,**env})['config_dir'],str(expected))
                 # Claude writes its transcript under that directory, and result.json names it there.
                 _,metadata=self.evidence()
@@ -2365,7 +2366,8 @@ p.Path.open=refuse_transcript_read
         child,login=self.claude_envs(config)
         self.assertNotIn('CLAUDE_CONFIG_DIR',child); self.assertNotIn('CLAUDE_CONFIG_DIR',login)
         self.assertEqual(child,{**p.untrusted_env({**self.env,'FAKE_ROOT':self.env['FAKE_ROOT']},'default','claude'),
-                                'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'1', 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL':'1'})
+                                'CLAUDE_CODE_DISABLE_AUTO_MEMORY':'1', 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL':'1',
+                                'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC':'1'})
         # An empty override is no override, as for the other BUREAU_ overrides.
         child,_=self.claude_envs(config,BUREAU_CLAUDE_CONFIG_DIR='')
         self.assertNotIn('CLAUDE_CONFIG_DIR',child)

@@ -30,6 +30,10 @@ HISTORY_LIMITS = {'initial_fetch_seconds': (INITIAL_FETCH_SECONDS, 30, 7200),
 
 # Boundary outcomes only, not arbitrary process exits. bool is never an int here.
 BLOCKED_CODES = frozenset((0, 18, 19, 20, 24, 25))
+UNTRUSTED_HOST_PREFIXES = ('HERDR_',)
+DOTENV_NAMES = ('LINEAR_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_ALERT_CHAT_ID')
+GITHUB_TOKEN_NAMES = ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN')
+COUNTED_CONFIG = re.compile(r'GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_[0-9]+)')
 
 
 def protected_policy():
@@ -121,6 +125,52 @@ def parse_git(args):
     return 'help', []
 
 
+def without_names(environ, names):
+    return {key: value for key, value in environ.items()
+            if key not in names and key not in ('BASH_ENV', 'ENV')
+            and not key.startswith(UNTRUSTED_HOST_PREFIXES)}
+
+
+def config_env(environ=None):
+    # Only for the wrapper screen, askpass inspection, transport config and
+    # fixed remote get-url below. These reads can keep copies in configuration.
+    # With include.path, insteadOf and pushurl active, GIT_TRACE2_EVENT showed
+    # no child process for remote get-url --push --all origin.
+    return without_names(os.environ if environ is None else environ, DOTENV_NAMES + GITHUB_TOKEN_NAMES)
+
+
+def process_env(command=(), environ=None):
+    # Default to local Git. Only the agent shim, pinned transports and gh
+    # can select a remote command.
+    # Match bureau-runtime.py without depending on another installed script.
+    environ = os.environ if environ is None else environ
+    names = DOTENV_NAMES
+    operation, args = parse_git(command[1:])
+    remote = operation in ('push', 'fetch', 'pull', 'ls-remote', 'clone', 'fetch-pack', 'remote-http', 'remote-https')
+    if operation in ('remote', 'submodule', 'submodule--helper'):
+        # A local operation can have a remote-looking operand (e.g. a
+        # remote named "update"). Classify the subcommand, never the name.
+        sub = next((arg for arg in args if not arg.startswith('-')), '')
+        if operation == 'remote':
+            remote = (sub in ('update', 'prune') or (sub == 'show' and '-n' not in args)
+                      or (sub == 'add' and ('-f' in args or '--fetch' in args))
+                      or (sub == 'set-head' and ('-a' in args or '--auto' in args)))
+        else:
+            remote = sub in ('add', 'clone', 'update')
+    if not remote and not (command and os.path.basename(command[0]) == 'gh'):
+        names += GITHUB_TOKEN_NAMES
+    values = [environ.get(name, '') for name in names]
+    long_secrets = [value for value in values if len(value) >= 6]
+    short_secrets = {value for value in values if 0 < len(value) < 6}
+    filtered = {key: value for key, value in without_names(environ, names).items()
+                if value not in short_secrets and not any(secret in value for secret in long_secrets)}
+    # Git rejects a count with a missing key or value. Drop the whole set
+    # if filtering removed any member, including the count itself.
+    if any(COUNTED_CONFIG.fullmatch(key) for key in environ.keys() - filtered.keys()):
+        filtered = {key: value for key, value in filtered.items() if not COUNTED_CONFIG.fullmatch(key)}
+    return filtered
+
+
 def atomic(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -155,9 +205,10 @@ def long_option(arg, *names):
     return option.startswith('--') and len(option) > 2 and any(name.startswith(option) for name in names)
 
 
-def remote_read_helper(command, deny):
+def remote_read_helper(command, deny, env=None):
     """Relay only the remote-helper read protocol, including upload-pack streams."""
-    child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+    if env is None: env = process_env(command)
+    child = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
     incoming = os.fdopen(os.dup(sys.stdin.fileno()), 'rb', buffering=0)
     def response(single=False):
         while True:
@@ -223,7 +274,7 @@ def git_wrapper(real, events, identity, args):
         target = targets[-1] if targets and not targets[-1].startswith('refs/heads/-') else None
         if target is not None:
             try:
-                checked = subprocess.run([real, 'check-ref-format', target], capture_output=True, timeout=25)
+                checked = subprocess.run([real, 'check-ref-format', target], env=process_env(), capture_output=True, timeout=25)
                 if checked.returncode: target = None
             except (OSError, subprocess.SubprocessError, ValueError, UnicodeError):
                 target = None
@@ -238,10 +289,12 @@ def git_wrapper(real, events, identity, args):
         return 1
     if operation not in COMMANDS | INTERNAL_COMMANDS: return deny()
     globals_ = args[:len(args) - len(rest) - 1] if args else []
-    # Inspect effective configuration, including -c/--config-env, without
-    # forwarding its values into another process's arguments.
+    # Screen the command's filtered environment, minus token names. Only
+    # git config honors GIT_CONFIG, so its listing can differ from other commands.
+    command = [real, *args]
+    env = process_env(command)
     config = subprocess.run([real, *globals_, 'config', '--null', '--list'],
-                            capture_output=True, text=True, timeout=25)
+                            env=config_env(env), capture_output=True, text=True, timeout=25)
     if config.returncode: return deny()
     rows = [row.partition('\n') for row in config.stdout.split('\0') if row]
     for key, _, value in rows:
@@ -291,8 +344,8 @@ def git_wrapper(real, events, identity, args):
         if key.lower().startswith('hook.') and key.lower().endswith(('.command', '.event')):
             settings += ['-c', key.rsplit('.', 1)[0] + '.enabled=false']
     command = [real, *globals_, *settings, *args[len(globals_):]]
-    if operation in ('remote-http', 'remote-https'): return remote_read_helper(command, deny)
-    os.execv(real, command)
+    if operation in ('remote-http', 'remote-https'): return remote_read_helper(command, deny, env)
+    os.execve(real, command, env)
 
 
 def gh_wrapper(events, identity, args):
@@ -316,7 +369,7 @@ def child_environment(env, directory, stage, repository, event_file=None):
     # Git prepends GIT_EXEC_PATH for hooks and scripted helpers. Mirror the
     # installed helper directory here so its nested plain git still hits us.
     try:
-        helpers = subprocess.run([real, '--exec-path'], env=env, capture_output=True, text=True, timeout=25)
+        helpers = subprocess.run([real, '--exec-path'], env=process_env(environ=env), capture_output=True, text=True, timeout=25)
     except (OSError, subprocess.SubprocessError) as exc:
         raise BoundaryError(24, 'Git helper boundary unavailable') from exc
     if helpers.returncode: raise BoundaryError(24, 'Git helper boundary unavailable')
@@ -347,6 +400,21 @@ def child_environment(env, directory, stage, repository, event_file=None):
     config = tempfile.mkdtemp(prefix='gh-empty-', dir=directory)
     return {**env, 'PATH': str(directory) + os.pathsep + env.get('PATH', ''), 'GIT_EXEC_PATH': str(directory),
             'GH_CONFIG_DIR': config, 'GH_PROMPT_DISABLED': '1', 'GIT_TERMINAL_PROMPT': '0'}, events
+
+
+def parse_config_listing(raw):
+    """Parse --null --show-origin --list, retaining the LF only for valued keys."""
+    fields = raw.split(b'\0')
+    if fields.pop() or len(fields) % 2:
+        raise BoundaryError(24, 'Invalid Git configuration listing')
+    rows = []
+    for i in range(0, len(fields), 2):
+        origin, entry = fields[i:i + 2]
+        key, separator, value = entry.partition(b'\n')
+        if not origin or not key:
+            raise BoundaryError(24, 'Invalid Git configuration listing')
+        rows.append((origin, key, separator + value))
+    return rows
 
 
 def write_git_config(path, entries):
@@ -382,13 +450,14 @@ class Boundary:
         self.git = shutil.which('git')
         if not self.git: raise BoundaryError(24, 'Git boundary unavailable')
 
-    def run(self, *args, code=24):
+    def run(self, *args, code=24, env=None, raw=False):
         try:
-            p = subprocess.run([self.git, '-C', str(self.repo), *args], capture_output=True, text=True, timeout=25)
+            p = subprocess.run([self.git, '-C', str(self.repo), *args], env=process_env() if env is None else env,
+                               capture_output=True, text=not raw, timeout=25)
         except (OSError, subprocess.SubprocessError, ValueError, UnicodeError) as exc:
             raise BoundaryError(code, 'Boundary Git operation unavailable') from exc
         if p.returncode: raise BoundaryError(code, 'Boundary Git operation failed')
-        return p.stdout.strip()
+        return p.stdout if raw else p.stdout.strip()
 
     def valid_ref(self, value, code):
         require(text(value) and value.startswith('refs/heads/'), code)
@@ -571,7 +640,7 @@ class Boundary:
             raise BoundaryError(24, name + ': helper path is unavailable') from exc
         return str(resolved)
 
-    def capture_askpass(self):
+    def capture_askpass(self, env):
         captured = {}
         roots = self.askpass_roots()
         helpers = {key: os.environ[key] for key in ('GIT_ASKPASS', 'SSH_ASKPASS') if key in os.environ}
@@ -582,7 +651,7 @@ class Boundary:
                       ('--name-only', '--get-regexp', r'^include(if)?\.')):
             result = subprocess.run([self.git, '-C', str(self.repo), 'config',
                                      '--no-includes', '--show-scope', '--null', *query],
-                                    capture_output=True, text=True, timeout=25)
+                                    env=env, capture_output=True, text=True, timeout=25)
             if result.returncode not in (0, 1): raise BoundaryError(24, 'core.askPass: trusted configuration unavailable')
             if result.returncode == 0:
                 records = result.stdout.split('\0')
@@ -779,12 +848,15 @@ class Boundary:
                 command, env = context
                 # Relative credential helpers keep the pinned invocation cwd;
                 # the command and environment still select the private Git store.
-                p = subprocess.run([*command, *args], cwd=self.repo,
-                                   env=env, capture_output=True, text=True, timeout=timeout)
+                command = [*command, *args]
+                p = subprocess.run(command, cwd=self.repo, env=process_env(command, env),
+                                   capture_output=True, text=True, timeout=timeout)
                 if p.returncode: raise BoundaryError(code, 'Pinned remote operation failed')
                 return p.stdout.strip()
             with self.transport_context(pin) as (command, env):
-                p = subprocess.run([*command, *args], cwd=self.repo, env=env, capture_output=True, text=True, timeout=timeout)
+                command = [*command, *args]
+                p = subprocess.run(command, cwd=self.repo, env=process_env(command, env),
+                                   capture_output=True, text=True, timeout=timeout)
                 if p.returncode: raise BoundaryError(code, 'Pinned remote operation failed', fatal=args[0] != 'push')
                 return p.stdout.strip()
         except (OSError, subprocess.SubprocessError) as exc:
@@ -831,10 +903,12 @@ class Boundary:
             yield context
 
     def history_read(self, context, *args, input=None):
+        # A fetch uses this same transport context. Strip credentials only
+        # from the local child's copy, including for the raw stage reads below.
         command, env = context
         try:
             return subprocess.run([*command, *args], cwd=Path(command[1].split('=', 1)[1]).parent,
-                                  env=env, input=input, capture_output=True,
+                                  env=process_env(environ=env), input=input, capture_output=True,
                                   timeout=int(env['BUREAU_BOUNDARY_HISTORY_READ_SECONDS']))
         except (OSError, subprocess.SubprocessError) as exc:
             raise BoundaryError(18, 'Private boundary history unavailable') from exc
@@ -854,6 +928,7 @@ class Boundary:
         # Unpublished commits cannot be fetched from the remote. Copy only raw,
         # hash-checked commit bytes for evidence and validation, never checkout walks,
         # packs, graphs, grafts, shallow boundaries or alternate object stores.
+        env = process_env(environ=context[1])
         pending, seen, roots = list(tips), set(), []
         while pending:
             sha = pending.pop()
@@ -864,7 +939,7 @@ class Boundary:
             command = [self.git, '-C', str(self.repo), '--no-replace-objects', '-c', 'core.commitGraph=false',
                        '-c', 'core.fsmonitor=false', 'cat-file', 'commit', sha]
             try:
-                raw = subprocess.run(command, env=context[1], capture_output=True, timeout=25)
+                raw = subprocess.run(command, env=env, capture_output=True, timeout=25)
             except (OSError, subprocess.SubprocessError) as exc:
                 raise BoundaryError(18, 'Stage commit unavailable') from exc
             if raw.returncode: raise BoundaryError(18, 'Stage commit unavailable')
@@ -895,7 +970,7 @@ class Boundary:
             require(SHA.fullmatch(oid) is not None, 24)
             if self.history_read(context, 'cat-file', '-e', oid + '^{tree}').returncode == 0: continue
             raw = subprocess.run([self.git, '-C', str(self.repo), '--no-replace-objects',
-                                  'cat-file', 'tree', oid], env=context[1], capture_output=True, timeout=25)
+                                  'cat-file', 'tree', oid], env=env, capture_output=True, timeout=25)
             require(raw.returncode == 0, 24)
             digest = hashlib.new('sha1' if len(oid) == 40 else 'sha256',
                                  b'tree ' + str(len(raw.stdout)).encode() + b'\0' + raw.stdout).hexdigest()
@@ -912,13 +987,33 @@ class Boundary:
         return result.stdout
 
     def local_read(self, *args):
-        env = {k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
+        env = {k:v for k,v in process_env().items() if not k.startswith('GIT_')}
         env.update(GIT_OPTIONAL_LOCKS='0', GIT_NO_LAZY_FETCH='1', GIT_NO_REPLACE_OBJECTS='1')
         result = subprocess.run([self.git, '-C', str(self.repo), '--no-replace-objects',
                                  '-c', 'core.fsmonitor=false', '-c', 'core.commitGraph=false', *args],
                                 env=env, capture_output=True, timeout=25)
         require(result.returncode == 0, 24)
         return result.stdout
+
+    def check_local_config(self, pin_env, pinned):
+        # A filtered repository locator could put HEAD or the hooks directory
+        # in a different repository from the one used for destination discovery.
+        local = process_env()
+        for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_OBJECT_DIRECTORY',
+                    'GIT_INDEX_FILE', 'HOME', 'XDG_CONFIG_HOME'):
+            if local.get(key) != pin_env.get(key):
+                raise BoundaryError(24, 'Local Git discovery differs from the publication configuration')
+        # Git uses the last occurrence. Keep shadowed settings in order, even
+        # when two paths happen to name the same file at preparation time.
+        protected = {b'core.ignorecase', b'core.precomposeunicode', b'core.sparsecheckout',
+                     b'core.sparsecheckoutcone', b'core.bare', b'core.excludesfile', b'core.worktree'}
+
+        def protected_rows(rows):
+            return [(origin, key.lower(), value) for origin, key, value in rows if key.lower() in protected]
+
+        inventory = parse_config_listing(self.local_read('config', '--null', '--show-origin', '--list'))
+        if protected_rows(pinned) != protected_rows(inventory):
+            raise BoundaryError(24, 'Protected path configuration differs from the publication configuration')
 
     def local_paths(self, imports):
         policy = protected_policy()
@@ -960,7 +1055,9 @@ class Boundary:
         with self.history(pin, bases) as context:
             repo = Path(context[0][1].split('=', 1)[1])
             try:
-                imports = sorted(set().union(*(protected_policy().imported_paths(tip, repo, strict=True, import_root=self.import_root) for tip in bases)))
+                env = process_env(environ=context[1])
+                imports = sorted(set().union(*(protected_policy().imported_paths(
+                    tip, repo, strict=True, import_root=self.import_root, env=env) for tip in bases)))
             except ValueError as exc:
                 raise BoundaryError(24, str(exc)[:512]) from exc
         pin['paths'] = dict(base=authority, imports=imports,
@@ -1300,7 +1397,8 @@ class Boundary:
         with self.history(pin, [authority, head]) as context:
             try:
                 imports = protected_policy().imported_paths(authority, Path(context[0][1].split('=', 1)[1]),
-                                                           strict=True, import_root=self.import_root)
+                                                           strict=True, import_root=self.import_root,
+                                                           env=process_env(environ=context[1]))
             except ValueError as exc:
                 raise BoundaryError(24, str(exc)[:512]) from exc
             findings = self.protected_findings(context, head, [authority], imports)
@@ -1351,9 +1449,12 @@ class Boundary:
                 pin['tips'] = self.tips(pin)
                 atomic(self.state, pin)
             return pin
-        # get-url expands the trusted initial push destination once. Subsequent transport uses this literal
-        # destination, with URL rewriting and pushurl config disabled below.
-        destination = self.run('remote', 'get-url', '--push', '--all', 'origin')
+        # Only git config honors GIT_CONFIG. Use normal discovery for all three
+        # reads so the literal destination includes the rewrites and pushurl
+        # that the private transport removes from its copy of the configuration.
+        pin_env = config_env()
+        pin_env.pop('GIT_CONFIG', None)
+        destination = self.run('remote', 'get-url', '--push', '--all', 'origin', env=pin_env)
         if not destination or '\n' in destination or destination.startswith('-'):
             raise BoundaryError(24, 'Canonical remote destination unavailable')
         if '://' not in destination and ':' not in destination:
@@ -1375,8 +1476,14 @@ class Boundary:
         pin['hooks_mode'] = 'on' if hooks is True else 'operator' if hooks == 'operator' else 'off'
         common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
         pin['operator_hooks'] = str(common / 'hooks')
-        pin['transport_config'] = self.run('config', '--null', '--list')
-        pin['askpass_env'] = self.capture_askpass()
+        # Pin and compare the same bytes even if an included file is replaced.
+        rows = parse_config_listing(self.run('config', '--null', '--show-origin', '--list', env=pin_env, raw=True))
+        try:
+            pin['transport_config'] = b''.join(key + value + b'\0' for _, key, value in rows).decode('utf-8')
+        except UnicodeDecodeError as exc:
+            raise BoundaryError(24, 'Invalid Git configuration listing') from exc
+        self.check_local_config(pin_env, rows)
+        pin['askpass_env'] = self.capture_askpass(pin_env)
         try:
             pin['tips'] = self.tips(pin)
         except BoundaryError as exc:
@@ -1422,7 +1529,8 @@ class Boundary:
 
     def github(self, *args):
         try:
-            result = subprocess.run(['gh', *args], cwd=self.repo, capture_output=True, text=True, timeout=25)
+            command = ['gh', *args]
+            result = subprocess.run(command, cwd=self.repo, env=process_env(command), capture_output=True, text=True, timeout=25)
             if result.returncode: raise BoundaryError(18, 'Trusted GitHub boundary read failed')
             return result.stdout.strip()
         except (OSError, subprocess.SubprocessError) as exc:

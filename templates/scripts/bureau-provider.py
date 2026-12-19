@@ -136,6 +136,8 @@ def claude_env(options, env):
     if options.get('runner') != 'claude': return env
     result = {**(os.environ if env is None else env)}
     result['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
+    # Background plugin and marketplace sync calls Git, which the agent boundary would hold.
+    result['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'] = '1'
     # Only the trusted stage configuration can enable the advisor. Apply this
     # after filtering so a parent value cannot relax the unattended default.
     if options.get('advisor_enabled') is True:
