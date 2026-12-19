@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="bda7ba5fdfcbc4255fa7287bddf07028ba5a918e831cf6672bdc185588ecfc66">
+<meta name="bureau-source-sha256" content="be3ee4bdba1f3f08e8c0fbe4ad75223924b9e1a1485606ebb2696b3c103a355e">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -418,48 +418,51 @@ marker and flags invalidations. Keep these records private.</p>
 <span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a><span class="st">        value[key] = item</span></span>
 <span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a><span class="st">    return value</span></span>
 <span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a><span class="st">def classify(path):</span></span>
-<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a><span class="st">    text = path.read_text(encoding=&quot;utf-8&quot;)</span></span>
-<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a><span class="st">    if path.name.endswith(&quot;.events.jsonl&quot;):</span></span>
-<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a><span class="st">        for line in text.splitlines():</span></span>
-<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a><span class="st">            event = json.loads(line, object_pairs_hook=strict)</span></span>
-<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a><span class="st">            if type(event) is not dict:</span></span>
-<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a><span class="st">                return &quot;incomplete&quot;</span></span>
-<span id="cb9-33"><a href="#cb9-33" aria-hidden="true" tabindex="-1"></a><span class="st">            if event.get(&quot;operation&quot;) == &quot;remote_changed&quot;:</span></span>
-<span id="cb9-34"><a href="#cb9-34" aria-hidden="true" tabindex="-1"></a><span class="st">                return &quot;invalidated&quot;</span></span>
-<span id="cb9-35"><a href="#cb9-35" aria-hidden="true" tabindex="-1"></a><span class="st">        return &quot;&quot;</span></span>
-<span id="cb9-36"><a href="#cb9-36" aria-hidden="true" tabindex="-1"></a><span class="st">    state = json.loads(text, object_pairs_hook=strict)</span></span>
-<span id="cb9-37"><a href="#cb9-37" aria-hidden="true" tabindex="-1"></a><span class="st">    blocked = state.get(&quot;blocked&quot;) if type(state) is dict else None</span></span>
-<span id="cb9-38"><a href="#cb9-38" aria-hidden="true" tabindex="-1"></a><span class="st">    if type(blocked) is not int:</span></span>
-<span id="cb9-39"><a href="#cb9-39" aria-hidden="true" tabindex="-1"></a><span class="st">        return &quot;incomplete&quot;</span></span>
-<span id="cb9-40"><a href="#cb9-40" aria-hidden="true" tabindex="-1"></a><span class="st">    return {0: &quot;&quot;, 20: &quot;invalidated&quot;, 25: &quot;held&quot;}.get(blocked, &quot;incomplete&quot;)</span></span>
-<span id="cb9-41"><a href="#cb9-41" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-42"><a href="#cb9-42" aria-hidden="true" tabindex="-1"></a><span class="st">marker, root = map(Path, sys.argv[1:])</span></span>
-<span id="cb9-43"><a href="#cb9-43" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = False</span></span>
-<span id="cb9-44"><a href="#cb9-44" aria-hidden="true" tabindex="-1"></a><span class="st">kinds = set()</span></span>
-<span id="cb9-45"><a href="#cb9-45" aria-hidden="true" tabindex="-1"></a><span class="st">try:</span></span>
-<span id="cb9-46"><a href="#cb9-46" aria-hidden="true" tabindex="-1"></a><span class="st">    start = marker.stat().st_mtime_ns</span></span>
-<span id="cb9-47"><a href="#cb9-47" aria-hidden="true" tabindex="-1"></a><span class="st">    paths = sorted(root.iterdir())</span></span>
-<span id="cb9-48"><a href="#cb9-48" aria-hidden="true" tabindex="-1"></a><span class="st">except OSError:</span></span>
-<span id="cb9-49"><a href="#cb9-49" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
-<span id="cb9-50"><a href="#cb9-50" aria-hidden="true" tabindex="-1"></a><span class="st">for path in paths:</span></span>
-<span id="cb9-51"><a href="#cb9-51" aria-hidden="true" tabindex="-1"></a><span class="st">    try:</span></span>
-<span id="cb9-52"><a href="#cb9-52" aria-hidden="true" tabindex="-1"></a><span class="st">        if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
-<span id="cb9-53"><a href="#cb9-53" aria-hidden="true" tabindex="-1"></a><span class="st">            continue</span></span>
-<span id="cb9-54"><a href="#cb9-54" aria-hidden="true" tabindex="-1"></a><span class="st">        saw_state = saw_state or path.suffix == &quot;.json&quot;</span></span>
-<span id="cb9-55"><a href="#cb9-55" aria-hidden="true" tabindex="-1"></a><span class="st">        kind = classify(path)</span></span>
-<span id="cb9-56"><a href="#cb9-56" aria-hidden="true" tabindex="-1"></a><span class="st">    except (OSError, UnicodeDecodeError, ValueError, RecursionError):</span></span>
-<span id="cb9-57"><a href="#cb9-57" aria-hidden="true" tabindex="-1"></a><span class="st">        kind = &quot;incomplete&quot;</span></span>
-<span id="cb9-58"><a href="#cb9-58" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, kind or &quot;ok&quot;)</span></span>
-<span id="cb9-59"><a href="#cb9-59" aria-hidden="true" tabindex="-1"></a><span class="st">    kinds.add(kind)</span></span>
-<span id="cb9-60"><a href="#cb9-60" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;held&quot; in kinds:</span></span>
-<span id="cb9-61"><a href="#cb9-61" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because the boundary holds for a human&quot;)</span></span>
-<span id="cb9-62"><a href="#cb9-62" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;invalidated&quot; in kinds:</span></span>
-<span id="cb9-63"><a href="#cb9-63" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
-<span id="cb9-64"><a href="#cb9-64" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;incomplete&quot; in kinds or not saw_state:</span></span>
-<span id="cb9-65"><a href="#cb9-65" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
-<span id="cb9-66"><a href="#cb9-66" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
-<span id="cb9-67"><a href="#cb9-67" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
+<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a><span class="st">def constant(name):</span></span>
+<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a><span class="st">    raise ValueError(&quot;non-standard constant &quot; + name)</span></span>
+<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a><span class="st">def classify(path):</span></span>
+<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a><span class="st">    text = path.read_text(encoding=&quot;utf-8&quot;)</span></span>
+<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a><span class="st">    if path.name.endswith(&quot;.events.jsonl&quot;):</span></span>
+<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a><span class="st">        for line in text.splitlines():</span></span>
+<span id="cb9-33"><a href="#cb9-33" aria-hidden="true" tabindex="-1"></a><span class="st">            event = json.loads(line, object_pairs_hook=strict, parse_constant=constant)</span></span>
+<span id="cb9-34"><a href="#cb9-34" aria-hidden="true" tabindex="-1"></a><span class="st">            if type(event) is not dict or type(event.get(&quot;operation&quot;, &quot;&quot;)) is not str:</span></span>
+<span id="cb9-35"><a href="#cb9-35" aria-hidden="true" tabindex="-1"></a><span class="st">                return &quot;incomplete&quot;</span></span>
+<span id="cb9-36"><a href="#cb9-36" aria-hidden="true" tabindex="-1"></a><span class="st">            if event.get(&quot;operation&quot;) == &quot;remote_changed&quot;:</span></span>
+<span id="cb9-37"><a href="#cb9-37" aria-hidden="true" tabindex="-1"></a><span class="st">                return &quot;invalidated&quot;</span></span>
+<span id="cb9-38"><a href="#cb9-38" aria-hidden="true" tabindex="-1"></a><span class="st">        return &quot;&quot;</span></span>
+<span id="cb9-39"><a href="#cb9-39" aria-hidden="true" tabindex="-1"></a><span class="st">    state = json.loads(text, object_pairs_hook=strict, parse_constant=constant)</span></span>
+<span id="cb9-40"><a href="#cb9-40" aria-hidden="true" tabindex="-1"></a><span class="st">    blocked = state.get(&quot;blocked&quot;) if type(state) is dict else None</span></span>
+<span id="cb9-41"><a href="#cb9-41" aria-hidden="true" tabindex="-1"></a><span class="st">    if type(blocked) is not int:</span></span>
+<span id="cb9-42"><a href="#cb9-42" aria-hidden="true" tabindex="-1"></a><span class="st">        return &quot;incomplete&quot;</span></span>
+<span id="cb9-43"><a href="#cb9-43" aria-hidden="true" tabindex="-1"></a><span class="st">    return {0: &quot;&quot;, 20: &quot;invalidated&quot;, 25: &quot;held&quot;}.get(blocked, &quot;incomplete&quot;)</span></span>
+<span id="cb9-44"><a href="#cb9-44" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-45"><a href="#cb9-45" aria-hidden="true" tabindex="-1"></a><span class="st">marker, root = map(Path, sys.argv[1:])</span></span>
+<span id="cb9-46"><a href="#cb9-46" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = False</span></span>
+<span id="cb9-47"><a href="#cb9-47" aria-hidden="true" tabindex="-1"></a><span class="st">kinds = set()</span></span>
+<span id="cb9-48"><a href="#cb9-48" aria-hidden="true" tabindex="-1"></a><span class="st">try:</span></span>
+<span id="cb9-49"><a href="#cb9-49" aria-hidden="true" tabindex="-1"></a><span class="st">    start = marker.stat().st_mtime_ns</span></span>
+<span id="cb9-50"><a href="#cb9-50" aria-hidden="true" tabindex="-1"></a><span class="st">    paths = sorted(root.iterdir())</span></span>
+<span id="cb9-51"><a href="#cb9-51" aria-hidden="true" tabindex="-1"></a><span class="st">except OSError:</span></span>
+<span id="cb9-52"><a href="#cb9-52" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
+<span id="cb9-53"><a href="#cb9-53" aria-hidden="true" tabindex="-1"></a><span class="st">for path in paths:</span></span>
+<span id="cb9-54"><a href="#cb9-54" aria-hidden="true" tabindex="-1"></a><span class="st">    try:</span></span>
+<span id="cb9-55"><a href="#cb9-55" aria-hidden="true" tabindex="-1"></a><span class="st">        if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
+<span id="cb9-56"><a href="#cb9-56" aria-hidden="true" tabindex="-1"></a><span class="st">            continue</span></span>
+<span id="cb9-57"><a href="#cb9-57" aria-hidden="true" tabindex="-1"></a><span class="st">        saw_state = saw_state or path.suffix == &quot;.json&quot;</span></span>
+<span id="cb9-58"><a href="#cb9-58" aria-hidden="true" tabindex="-1"></a><span class="st">        kind = classify(path)</span></span>
+<span id="cb9-59"><a href="#cb9-59" aria-hidden="true" tabindex="-1"></a><span class="st">    except (OSError, UnicodeDecodeError, ValueError, RecursionError):</span></span>
+<span id="cb9-60"><a href="#cb9-60" aria-hidden="true" tabindex="-1"></a><span class="st">        kind = &quot;incomplete&quot;</span></span>
+<span id="cb9-61"><a href="#cb9-61" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, kind or &quot;ok&quot;)</span></span>
+<span id="cb9-62"><a href="#cb9-62" aria-hidden="true" tabindex="-1"></a><span class="st">    kinds.add(kind)</span></span>
+<span id="cb9-63"><a href="#cb9-63" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;held&quot; in kinds:</span></span>
+<span id="cb9-64"><a href="#cb9-64" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because the boundary holds for a human&quot;)</span></span>
+<span id="cb9-65"><a href="#cb9-65" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;invalidated&quot; in kinds:</span></span>
+<span id="cb9-66"><a href="#cb9-66" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
+<span id="cb9-67"><a href="#cb9-67" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;incomplete&quot; in kinds or not saw_state:</span></span>
+<span id="cb9-68"><a href="#cb9-68" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
+<span id="cb9-69"><a href="#cb9-69" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
+<span id="cb9-70"><a href="#cb9-70" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
 <p><strong>Check the review stop.</strong> Exit 20 alone is ambiguous.
 Require both exit 20 and a fresh <code>APPROVE</code> from this run for
 the open PR's current head and target. In automatic merge mode, the
@@ -485,14 +488,16 @@ integer <code>"blocked": 0</code> and no event in a changed
 invalidated preparation. A state with <code>"blocked": 25</code> is a
 hold for a human and takes precedence; resolve it through its recovery
 procedure before anything else. Any other value, such as 18 after a
-failed remote or GitHub read, duplicate fields, missing fresh state, a
-missing boundary directory or unreadable records leave qualification
-incomplete; prepare a fresh stage and qualify again. The check reads the
-run outcome from these records and does not repeat Bureau's full
-validation of the state; private-state tampering stays outside the
-boundary, as the <a href="release-notes.html#known-limitations">known
-limitations</a> state. Session cleanup and holds preserve both files
-when present. A clean run may have no event file.</p>
+failed remote or GitHub read, duplicate fields, <code>NaN</code> or
+<code>Infinity</code>, an event operation that is not a string, missing
+fresh state, a missing boundary directory or unreadable records leave
+qualification incomplete; prepare a fresh stage and qualify again. The
+check reads the run outcome from these records and does not repeat
+Bureau's full validation of the state; private-state tampering stays
+outside the boundary, as the <a
+href="release-notes.html#known-limitations">known limitations</a> state.
+Session cleanup and holds preserve both files when present. A clean run
+may have no event file.</p>
 <p><strong>Additional diagnostics.</strong> Watch stderr and the
 temporary merge gate report (<code>bureau-merge-gate.*</code>) during
 the run. The shepherd deletes the report on exit. The review pipeline
@@ -823,48 +828,51 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb22-1"><a href="#
 <span id="cb22-23"><a href="#cb22-23" aria-hidden="true" tabindex="-1"></a><span class="st">        value[key] = item</span></span>
 <span id="cb22-24"><a href="#cb22-24" aria-hidden="true" tabindex="-1"></a><span class="st">    return value</span></span>
 <span id="cb22-25"><a href="#cb22-25" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb22-26"><a href="#cb22-26" aria-hidden="true" tabindex="-1"></a><span class="st">def classify(path):</span></span>
-<span id="cb22-27"><a href="#cb22-27" aria-hidden="true" tabindex="-1"></a><span class="st">    text = path.read_text(encoding=&quot;utf-8&quot;)</span></span>
-<span id="cb22-28"><a href="#cb22-28" aria-hidden="true" tabindex="-1"></a><span class="st">    if path.name.endswith(&quot;.events.jsonl&quot;):</span></span>
-<span id="cb22-29"><a href="#cb22-29" aria-hidden="true" tabindex="-1"></a><span class="st">        for line in text.splitlines():</span></span>
-<span id="cb22-30"><a href="#cb22-30" aria-hidden="true" tabindex="-1"></a><span class="st">            event = json.loads(line, object_pairs_hook=strict)</span></span>
-<span id="cb22-31"><a href="#cb22-31" aria-hidden="true" tabindex="-1"></a><span class="st">            if type(event) is not dict:</span></span>
-<span id="cb22-32"><a href="#cb22-32" aria-hidden="true" tabindex="-1"></a><span class="st">                return &quot;incomplete&quot;</span></span>
-<span id="cb22-33"><a href="#cb22-33" aria-hidden="true" tabindex="-1"></a><span class="st">            if event.get(&quot;operation&quot;) == &quot;remote_changed&quot;:</span></span>
-<span id="cb22-34"><a href="#cb22-34" aria-hidden="true" tabindex="-1"></a><span class="st">                return &quot;invalidated&quot;</span></span>
-<span id="cb22-35"><a href="#cb22-35" aria-hidden="true" tabindex="-1"></a><span class="st">        return &quot;&quot;</span></span>
-<span id="cb22-36"><a href="#cb22-36" aria-hidden="true" tabindex="-1"></a><span class="st">    state = json.loads(text, object_pairs_hook=strict)</span></span>
-<span id="cb22-37"><a href="#cb22-37" aria-hidden="true" tabindex="-1"></a><span class="st">    blocked = state.get(&quot;blocked&quot;) if type(state) is dict else None</span></span>
-<span id="cb22-38"><a href="#cb22-38" aria-hidden="true" tabindex="-1"></a><span class="st">    if type(blocked) is not int:</span></span>
-<span id="cb22-39"><a href="#cb22-39" aria-hidden="true" tabindex="-1"></a><span class="st">        return &quot;incomplete&quot;</span></span>
-<span id="cb22-40"><a href="#cb22-40" aria-hidden="true" tabindex="-1"></a><span class="st">    return {0: &quot;&quot;, 20: &quot;invalidated&quot;, 25: &quot;held&quot;}.get(blocked, &quot;incomplete&quot;)</span></span>
-<span id="cb22-41"><a href="#cb22-41" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb22-42"><a href="#cb22-42" aria-hidden="true" tabindex="-1"></a><span class="st">marker, root = map(Path, sys.argv[1:])</span></span>
-<span id="cb22-43"><a href="#cb22-43" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = False</span></span>
-<span id="cb22-44"><a href="#cb22-44" aria-hidden="true" tabindex="-1"></a><span class="st">kinds = set()</span></span>
-<span id="cb22-45"><a href="#cb22-45" aria-hidden="true" tabindex="-1"></a><span class="st">try:</span></span>
-<span id="cb22-46"><a href="#cb22-46" aria-hidden="true" tabindex="-1"></a><span class="st">    start = marker.stat().st_mtime_ns</span></span>
-<span id="cb22-47"><a href="#cb22-47" aria-hidden="true" tabindex="-1"></a><span class="st">    paths = sorted(root.iterdir())</span></span>
-<span id="cb22-48"><a href="#cb22-48" aria-hidden="true" tabindex="-1"></a><span class="st">except OSError:</span></span>
-<span id="cb22-49"><a href="#cb22-49" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
-<span id="cb22-50"><a href="#cb22-50" aria-hidden="true" tabindex="-1"></a><span class="st">for path in paths:</span></span>
-<span id="cb22-51"><a href="#cb22-51" aria-hidden="true" tabindex="-1"></a><span class="st">    try:</span></span>
-<span id="cb22-52"><a href="#cb22-52" aria-hidden="true" tabindex="-1"></a><span class="st">        if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
-<span id="cb22-53"><a href="#cb22-53" aria-hidden="true" tabindex="-1"></a><span class="st">            continue</span></span>
-<span id="cb22-54"><a href="#cb22-54" aria-hidden="true" tabindex="-1"></a><span class="st">        saw_state = saw_state or path.suffix == &quot;.json&quot;</span></span>
-<span id="cb22-55"><a href="#cb22-55" aria-hidden="true" tabindex="-1"></a><span class="st">        kind = classify(path)</span></span>
-<span id="cb22-56"><a href="#cb22-56" aria-hidden="true" tabindex="-1"></a><span class="st">    except (OSError, UnicodeDecodeError, ValueError, RecursionError):</span></span>
-<span id="cb22-57"><a href="#cb22-57" aria-hidden="true" tabindex="-1"></a><span class="st">        kind = &quot;incomplete&quot;</span></span>
-<span id="cb22-58"><a href="#cb22-58" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, kind or &quot;ok&quot;)</span></span>
-<span id="cb22-59"><a href="#cb22-59" aria-hidden="true" tabindex="-1"></a><span class="st">    kinds.add(kind)</span></span>
-<span id="cb22-60"><a href="#cb22-60" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;held&quot; in kinds:</span></span>
-<span id="cb22-61"><a href="#cb22-61" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because the boundary holds for a human&quot;)</span></span>
-<span id="cb22-62"><a href="#cb22-62" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;invalidated&quot; in kinds:</span></span>
-<span id="cb22-63"><a href="#cb22-63" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
-<span id="cb22-64"><a href="#cb22-64" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;incomplete&quot; in kinds or not saw_state:</span></span>
-<span id="cb22-65"><a href="#cb22-65" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
-<span id="cb22-66"><a href="#cb22-66" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
-<span id="cb22-67"><a href="#cb22-67" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
+<span id="cb22-26"><a href="#cb22-26" aria-hidden="true" tabindex="-1"></a><span class="st">def constant(name):</span></span>
+<span id="cb22-27"><a href="#cb22-27" aria-hidden="true" tabindex="-1"></a><span class="st">    raise ValueError(&quot;non-standard constant &quot; + name)</span></span>
+<span id="cb22-28"><a href="#cb22-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb22-29"><a href="#cb22-29" aria-hidden="true" tabindex="-1"></a><span class="st">def classify(path):</span></span>
+<span id="cb22-30"><a href="#cb22-30" aria-hidden="true" tabindex="-1"></a><span class="st">    text = path.read_text(encoding=&quot;utf-8&quot;)</span></span>
+<span id="cb22-31"><a href="#cb22-31" aria-hidden="true" tabindex="-1"></a><span class="st">    if path.name.endswith(&quot;.events.jsonl&quot;):</span></span>
+<span id="cb22-32"><a href="#cb22-32" aria-hidden="true" tabindex="-1"></a><span class="st">        for line in text.splitlines():</span></span>
+<span id="cb22-33"><a href="#cb22-33" aria-hidden="true" tabindex="-1"></a><span class="st">            event = json.loads(line, object_pairs_hook=strict, parse_constant=constant)</span></span>
+<span id="cb22-34"><a href="#cb22-34" aria-hidden="true" tabindex="-1"></a><span class="st">            if type(event) is not dict or type(event.get(&quot;operation&quot;, &quot;&quot;)) is not str:</span></span>
+<span id="cb22-35"><a href="#cb22-35" aria-hidden="true" tabindex="-1"></a><span class="st">                return &quot;incomplete&quot;</span></span>
+<span id="cb22-36"><a href="#cb22-36" aria-hidden="true" tabindex="-1"></a><span class="st">            if event.get(&quot;operation&quot;) == &quot;remote_changed&quot;:</span></span>
+<span id="cb22-37"><a href="#cb22-37" aria-hidden="true" tabindex="-1"></a><span class="st">                return &quot;invalidated&quot;</span></span>
+<span id="cb22-38"><a href="#cb22-38" aria-hidden="true" tabindex="-1"></a><span class="st">        return &quot;&quot;</span></span>
+<span id="cb22-39"><a href="#cb22-39" aria-hidden="true" tabindex="-1"></a><span class="st">    state = json.loads(text, object_pairs_hook=strict, parse_constant=constant)</span></span>
+<span id="cb22-40"><a href="#cb22-40" aria-hidden="true" tabindex="-1"></a><span class="st">    blocked = state.get(&quot;blocked&quot;) if type(state) is dict else None</span></span>
+<span id="cb22-41"><a href="#cb22-41" aria-hidden="true" tabindex="-1"></a><span class="st">    if type(blocked) is not int:</span></span>
+<span id="cb22-42"><a href="#cb22-42" aria-hidden="true" tabindex="-1"></a><span class="st">        return &quot;incomplete&quot;</span></span>
+<span id="cb22-43"><a href="#cb22-43" aria-hidden="true" tabindex="-1"></a><span class="st">    return {0: &quot;&quot;, 20: &quot;invalidated&quot;, 25: &quot;held&quot;}.get(blocked, &quot;incomplete&quot;)</span></span>
+<span id="cb22-44"><a href="#cb22-44" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb22-45"><a href="#cb22-45" aria-hidden="true" tabindex="-1"></a><span class="st">marker, root = map(Path, sys.argv[1:])</span></span>
+<span id="cb22-46"><a href="#cb22-46" aria-hidden="true" tabindex="-1"></a><span class="st">saw_state = False</span></span>
+<span id="cb22-47"><a href="#cb22-47" aria-hidden="true" tabindex="-1"></a><span class="st">kinds = set()</span></span>
+<span id="cb22-48"><a href="#cb22-48" aria-hidden="true" tabindex="-1"></a><span class="st">try:</span></span>
+<span id="cb22-49"><a href="#cb22-49" aria-hidden="true" tabindex="-1"></a><span class="st">    start = marker.stat().st_mtime_ns</span></span>
+<span id="cb22-50"><a href="#cb22-50" aria-hidden="true" tabindex="-1"></a><span class="st">    paths = sorted(root.iterdir())</span></span>
+<span id="cb22-51"><a href="#cb22-51" aria-hidden="true" tabindex="-1"></a><span class="st">except OSError:</span></span>
+<span id="cb22-52"><a href="#cb22-52" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
+<span id="cb22-53"><a href="#cb22-53" aria-hidden="true" tabindex="-1"></a><span class="st">for path in paths:</span></span>
+<span id="cb22-54"><a href="#cb22-54" aria-hidden="true" tabindex="-1"></a><span class="st">    try:</span></span>
+<span id="cb22-55"><a href="#cb22-55" aria-hidden="true" tabindex="-1"></a><span class="st">        if not path.name.endswith((&quot;.json&quot;, &quot;.events.jsonl&quot;)) or path.stat().st_mtime_ns &lt;= start:</span></span>
+<span id="cb22-56"><a href="#cb22-56" aria-hidden="true" tabindex="-1"></a><span class="st">            continue</span></span>
+<span id="cb22-57"><a href="#cb22-57" aria-hidden="true" tabindex="-1"></a><span class="st">        saw_state = saw_state or path.suffix == &quot;.json&quot;</span></span>
+<span id="cb22-58"><a href="#cb22-58" aria-hidden="true" tabindex="-1"></a><span class="st">        kind = classify(path)</span></span>
+<span id="cb22-59"><a href="#cb22-59" aria-hidden="true" tabindex="-1"></a><span class="st">    except (OSError, UnicodeDecodeError, ValueError, RecursionError):</span></span>
+<span id="cb22-60"><a href="#cb22-60" aria-hidden="true" tabindex="-1"></a><span class="st">        kind = &quot;incomplete&quot;</span></span>
+<span id="cb22-61"><a href="#cb22-61" aria-hidden="true" tabindex="-1"></a><span class="st">    print(path, kind or &quot;ok&quot;)</span></span>
+<span id="cb22-62"><a href="#cb22-62" aria-hidden="true" tabindex="-1"></a><span class="st">    kinds.add(kind)</span></span>
+<span id="cb22-63"><a href="#cb22-63" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;held&quot; in kinds:</span></span>
+<span id="cb22-64"><a href="#cb22-64" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because the boundary holds for a human&quot;)</span></span>
+<span id="cb22-65"><a href="#cb22-65" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;invalidated&quot; in kinds:</span></span>
+<span id="cb22-66"><a href="#cb22-66" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Reject run because preparation was invalidated&quot;)</span></span>
+<span id="cb22-67"><a href="#cb22-67" aria-hidden="true" tabindex="-1"></a><span class="st">if &quot;incomplete&quot; in kinds or not saw_state:</span></span>
+<span id="cb22-68"><a href="#cb22-68" aria-hidden="true" tabindex="-1"></a><span class="st">    sys.exit(&quot;Qualification incomplete; prepare a fresh stage and qualify again&quot;)</span></span>
+<span id="cb22-69"><a href="#cb22-69" aria-hidden="true" tabindex="-1"></a><span class="op">PY</span></span>
+<span id="cb22-70"><a href="#cb22-70" aria-hidden="true" tabindex="-1"></a><span class="kw">)</span></span></code></pre></div>
 <p><strong>Check the review stop.</strong> Exit 20 alone is ambiguous.
 Require both exit 20 and a fresh <code>APPROVE</code> from this run for
 the open PR's current head and target. In automatic merge mode, the
@@ -890,14 +898,16 @@ integer <code>"blocked": 0</code> and no event in a changed
 invalidated preparation. A state with <code>"blocked": 25</code> is a
 hold for a human and takes precedence; resolve it through its recovery
 procedure before anything else. Any other value, such as 18 after a
-failed remote or GitHub read, duplicate fields, missing fresh state, a
-missing boundary directory or unreadable records leave qualification
-incomplete; prepare a fresh stage and qualify again. The check reads the
-run outcome from these records and does not repeat Bureau's full
-validation of the state; private-state tampering stays outside the
-boundary, as the <a href="release-notes.html#known-limitations">known
-limitations</a> state. Session cleanup and holds preserve both files
-when present. A clean run may have no event file.</p>
+failed remote or GitHub read, duplicate fields, <code>NaN</code> or
+<code>Infinity</code>, an event operation that is not a string, missing
+fresh state, a missing boundary directory or unreadable records leave
+qualification incomplete; prepare a fresh stage and qualify again. The
+check reads the run outcome from these records and does not repeat
+Bureau's full validation of the state; private-state tampering stays
+outside the boundary, as the <a
+href="release-notes.html#known-limitations">known limitations</a> state.
+Session cleanup and holds preserve both files when present. A clean run
+may have no event file.</p>
 <p><strong>Additional diagnostics.</strong> Watch stderr and the
 temporary merge gate report (<code>bureau-merge-gate.*</code>) during
 the run. The shepherd deletes the report on exit. The review pipeline

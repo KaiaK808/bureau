@@ -162,17 +162,20 @@ An intentionally `main`-tracking installation can instead use `git pull --ff-onl
            value[key] = item
        return value
 
+   def constant(name):
+       raise ValueError("non-standard constant " + name)
+
    def classify(path):
        text = path.read_text(encoding="utf-8")
        if path.name.endswith(".events.jsonl"):
            for line in text.splitlines():
-               event = json.loads(line, object_pairs_hook=strict)
-               if type(event) is not dict:
+               event = json.loads(line, object_pairs_hook=strict, parse_constant=constant)
+               if type(event) is not dict or type(event.get("operation", "")) is not str:
                    return "incomplete"
                if event.get("operation") == "remote_changed":
                    return "invalidated"
            return ""
-       state = json.loads(text, object_pairs_hook=strict)
+       state = json.loads(text, object_pairs_hook=strict, parse_constant=constant)
        blocked = state.get("blocked") if type(state) is dict else None
        if type(blocked) is not int:
            return "incomplete"
@@ -208,7 +211,7 @@ An intentionally `main`-tracking installation can instead use `git pull --ff-onl
 
    **Check the review stop.** Exit 20 alone is ambiguous. Require both exit 20 and a fresh `APPROVE` from this run for the open PR's current head and target. In automatic merge mode, the ticket stays in `Build Review` and the review prints `Review complete; stopped before merge.` In manual merge mode, approval moves the ticket to `Merge` and the shepherd reports `halting per --no-merge`. Inspect the GitHub and ref snapshots, verify the intended destination and protected-path result, and match the [trusted publication proof](configuration.md#protected-publication-validation) to the exact PR head.
 
-   **Invalidated preparation.** If the configured repository base advances during shadow verification, the PR head and target can stay unchanged. Review can still produce a fresh `APPROVE` and exit 20. Require the boundary check above to succeed. Under `<git common dir>/bureau/agent-boundaries/`, accept the run only if every changed `<key>.json` state has the integer `"blocked": 0` and no event in a changed `<key>.events.jsonl` has `"operation": "remote_changed"`. A state with `"blocked": 20` or a `remote_changed` event means invalidated preparation. A state with `"blocked": 25` is a hold for a human and takes precedence; resolve it through its recovery procedure before anything else. Any other value, such as 18 after a failed remote or GitHub read, duplicate fields, missing fresh state, a missing boundary directory or unreadable records leave qualification incomplete; prepare a fresh stage and qualify again. The check reads the run outcome from these records and does not repeat Bureau's full validation of the state; private-state tampering stays outside the boundary, as the [known limitations](release-notes.md#known-limitations) state. Session cleanup and holds preserve both files when present. A clean run may have no event file.
+   **Invalidated preparation.** If the configured repository base advances during shadow verification, the PR head and target can stay unchanged. Review can still produce a fresh `APPROVE` and exit 20. Require the boundary check above to succeed. Under `<git common dir>/bureau/agent-boundaries/`, accept the run only if every changed `<key>.json` state has the integer `"blocked": 0` and no event in a changed `<key>.events.jsonl` has `"operation": "remote_changed"`. A state with `"blocked": 20` or a `remote_changed` event means invalidated preparation. A state with `"blocked": 25` is a hold for a human and takes precedence; resolve it through its recovery procedure before anything else. Any other value, such as 18 after a failed remote or GitHub read, duplicate fields, `NaN` or `Infinity`, an event operation that is not a string, missing fresh state, a missing boundary directory or unreadable records leave qualification incomplete; prepare a fresh stage and qualify again. The check reads the run outcome from these records and does not repeat Bureau's full validation of the state; private-state tampering stays outside the boundary, as the [known limitations](release-notes.md#known-limitations) state. Session cleanup and holds preserve both files when present. A clean run may have no event file.
 
    **Additional diagnostics.** Watch stderr and the temporary merge gate report (`bureau-merge-gate.*`) during the run. The shepherd deletes the report on exit. The review pipeline redirects stderr to `correctness.stderr`, `security.stderr`, `performance.stderr`, `*.late.stderr`, `merge.stderr` and `verifier-*.prompt.stderr` in its temporary directory (`$REVIEW_TMP`). On review exit 20, look for the path after `Specialist outputs preserved at`. On review exits 0, 2 and 29, the pipeline removes that directory. Also reject the run if any stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`. After invalidation, prepare a fresh stage against the current base and qualify again.
 
@@ -389,17 +392,20 @@ Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.
            value[key] = item
        return value
 
+   def constant(name):
+       raise ValueError("non-standard constant " + name)
+
    def classify(path):
        text = path.read_text(encoding="utf-8")
        if path.name.endswith(".events.jsonl"):
            for line in text.splitlines():
-               event = json.loads(line, object_pairs_hook=strict)
-               if type(event) is not dict:
+               event = json.loads(line, object_pairs_hook=strict, parse_constant=constant)
+               if type(event) is not dict or type(event.get("operation", "")) is not str:
                    return "incomplete"
                if event.get("operation") == "remote_changed":
                    return "invalidated"
            return ""
-       state = json.loads(text, object_pairs_hook=strict)
+       state = json.loads(text, object_pairs_hook=strict, parse_constant=constant)
        blocked = state.get("blocked") if type(state) is dict else None
        if type(blocked) is not int:
            return "incomplete"
@@ -435,7 +441,7 @@ Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.
 
    **Check the review stop.** Exit 20 alone is ambiguous. Require both exit 20 and a fresh `APPROVE` from this run for the open PR's current head and target. In automatic merge mode, the ticket stays in `Build Review` and the review prints `Review complete; stopped before merge.` In manual merge mode, approval moves the ticket to `Merge` and the shepherd reports `halting per --no-merge`. Inspect the GitHub and ref snapshots, verify the intended destination and protected-path result, and match the [trusted publication proof](configuration.md#protected-publication-validation) to the exact PR head.
 
-   **Invalidated preparation.** If the configured repository base advances during shadow verification, the PR head and target can stay unchanged. Review can still produce a fresh `APPROVE` and exit 20. Require the boundary check above to succeed. Under `<git common dir>/bureau/agent-boundaries/`, accept the run only if every changed `<key>.json` state has the integer `"blocked": 0` and no event in a changed `<key>.events.jsonl` has `"operation": "remote_changed"`. A state with `"blocked": 20` or a `remote_changed` event means invalidated preparation. A state with `"blocked": 25` is a hold for a human and takes precedence; resolve it through its recovery procedure before anything else. Any other value, such as 18 after a failed remote or GitHub read, duplicate fields, missing fresh state, a missing boundary directory or unreadable records leave qualification incomplete; prepare a fresh stage and qualify again. The check reads the run outcome from these records and does not repeat Bureau's full validation of the state; private-state tampering stays outside the boundary, as the [known limitations](release-notes.md#known-limitations) state. Session cleanup and holds preserve both files when present. A clean run may have no event file.
+   **Invalidated preparation.** If the configured repository base advances during shadow verification, the PR head and target can stay unchanged. Review can still produce a fresh `APPROVE` and exit 20. Require the boundary check above to succeed. Under `<git common dir>/bureau/agent-boundaries/`, accept the run only if every changed `<key>.json` state has the integer `"blocked": 0` and no event in a changed `<key>.events.jsonl` has `"operation": "remote_changed"`. A state with `"blocked": 20` or a `remote_changed` event means invalidated preparation. A state with `"blocked": 25` is a hold for a human and takes precedence; resolve it through its recovery procedure before anything else. Any other value, such as 18 after a failed remote or GitHub read, duplicate fields, `NaN` or `Infinity`, an event operation that is not a string, missing fresh state, a missing boundary directory or unreadable records leave qualification incomplete; prepare a fresh stage and qualify again. The check reads the run outcome from these records and does not repeat Bureau's full validation of the state; private-state tampering stays outside the boundary, as the [known limitations](release-notes.md#known-limitations) state. Session cleanup and holds preserve both files when present. A clean run may have no event file.
 
    **Additional diagnostics.** Watch stderr and the temporary merge gate report (`bureau-merge-gate.*`) during the run. The shepherd deletes the report on exit. The review pipeline redirects stderr to `correctness.stderr`, `security.stderr`, `performance.stderr`, `*.late.stderr`, `merge.stderr` and `verifier-*.prompt.stderr` in its temporary directory (`$REVIEW_TMP`). On review exit 20, look for the path after `Specialist outputs preserved at`. On review exits 0, 2 and 29, the pipeline removes that directory. Also reject the run if any stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`. After invalidation, prepare a fresh stage against the current base and qualify again.
 
