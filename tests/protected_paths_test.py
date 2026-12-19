@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -347,6 +348,427 @@ bureau_publication_prepare || exit $?
                     f.commit('clean stage'); self.assertEqual(f.end(), 0)
                 self.fixture(check)
         self.assertIn('bureau_publication_prepare || exit $?', (SCRIPTS / 'bureau-conflicts.py').read_text())
+
+    def test_wrapper_screens_token_bearing_config_parameters(self):
+        def check(f):
+            f.env.update(GH_TOKEN='dummy-only-header',
+                         GIT_CONFIG_PARAMETERS="'core.sshCommand=false' "
+                                               "'http.extraHeader=Authorization: Bearer dummy-only-header'")
+            # Only the remote command retains the combined parameter string.
+            for operation, args, expected in (('ls-remote', ['origin'], 25), ('status', [], 0)):
+                with self.subTest(operation=operation):
+                    result, events = f.wrapped([operation, *args], operation)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    if expected:
+                        self.assertEqual(json.loads(events.read_text())['operation'], operation)
+                    else:
+                        self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
+    def test_preparation_pins_token_bearing_http_header(self):
+        def check(f):
+            header = 'Authorization: Bearer dummy-only-header'
+            with patch.dict(os.environ, GH_TOKEN='dummy-only-header',
+                            GIT_CONFIG_PARAMETERS="'http.extraHeader=" + header + "'"):
+                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            pin = f.b.load_pin()
+            with self.subTest(source='pin'):
+                self.assertIn('http.extraheader\n' + header, pin['transport_config'].split('\0'))
+            for history in (False, True):
+                with self.subTest(source='history' if history else 'publication'):
+                    with f.b.transport_context(pin, history=history) as (command, env):
+                        self.assertNotIn('GIT_CONFIG_PARAMETERS', env)
+                        result = subprocess.run([*command, 'config', '--get-all', 'http.extraHeader'],
+                                                cwd=f.repo, env=env, capture_output=True, text=True, timeout=10)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.splitlines(), [header])
+        self.fixture(check)
+
+    def test_preparation_publishes_to_pinned_pushurl(self):
+        for variant in ('parameters', 'counted', 'pushurl-only', 'config-file'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    publication = f.root / 'publication.git'
+                    f.git('init', '-q', '--bare', str(publication))
+                    f.git('push', '-q', str(publication), 'main', 'ticket')
+                    header = 'Authorization: Bearer dummy-only-header'
+                    settings = dict(GH_TOKEN='dummy-only-header',
+                                    GIT_CONFIG_PARAMETERS="'remote.origin.pushurl=" + str(publication) + "'")
+                    if variant == 'parameters':
+                        settings['GIT_CONFIG_PARAMETERS'] += " 'http.extraHeader=" + header + "'"
+                    elif variant == 'counted':
+                        settings = dict(GH_TOKEN='dummy-only-header', GIT_CONFIG_COUNT='2',
+                                        GIT_CONFIG_KEY_0='remote.origin.pushurl', GIT_CONFIG_VALUE_0=str(publication),
+                                        GIT_CONFIG_KEY_1='http.extraHeader', GIT_CONFIG_VALUE_1=header)
+                    elif variant == 'config-file':
+                        override = f.root / 'config-only'
+                        f.git('config', '--file', str(override), 'remote.origin.pushurl', str(f.origin))
+                        settings['GIT_CONFIG'] = str(override)
+                    with patch.dict(os.environ, settings):
+                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    pin = f.b.load_pin()
+                    rows = pin['transport_config'].split('\0')
+                    self.assertIn('remote.origin.pushurl\n' + str(publication), rows)
+                    if variant in ('parameters', 'counted'):
+                        self.assertIn('http.extraheader\n' + header, rows)
+                    # Publish after the overrides have gone away. Check both bare
+                    # repositories directly, without consulting the named remote.
+                    head = f.commit('publish to pushurl')
+                    self.assertEqual(f.b.publish('ticket', 'main', '', head, None), 0)
+                    self.assertEqual((pin['destination'], f.git('--git-dir=' + str(publication), 'rev-parse', 'ticket'),
+                                      f.tip('ticket')), (str(publication.resolve()), head, f.base))
+                self.fixture(check)
+
+    def test_preparation_pins_only_execution_config_headers(self):
+        header = 'Authorization: Bearer dummy-only-header'
+        for source, expected in (('GIT_CONFIG', []), ('HOME', [header]), ('GIT_CONFIG_GLOBAL', [header])):
+            with self.subTest(source=source):
+                def check(f):
+                    # The fixture's HOME is private. Git 2.26 reads .gitconfig
+                    # there but does not recognize GIT_CONFIG_GLOBAL.
+                    config = f.root / ('.gitconfig' if source == 'HOME' else 'headers')
+                    f.git('config', '--file', str(config), 'http.extraHeader', header)
+                    if source == 'HOME':
+                        f.env.pop('GIT_CONFIG_GLOBAL', None)
+                    else:
+                        f.env[source] = str(config)
+                    if source == 'GIT_CONFIG_GLOBAL' and not f.git('config', '--default=', '--get', 'http.extraHeader'):
+                        self.skipTest('This Git does not honor GIT_CONFIG_GLOBAL')
+                    with patch.dict(os.environ, f.env, clear=True, GH_TOKEN='dummy-only-header'):
+                        self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    config.unlink()  # Both transports must get the header from the pin alone.
+                    pin = f.b.load_pin()
+                    for history in (False, True):
+                        with self.subTest(history=history), f.b.transport_context(pin, history=history) as (command, env):
+                            result = subprocess.run([*command, 'config', '--get-all', 'http.extraHeader'],
+                                                    cwd=f.repo, env=env, capture_output=True, text=True, timeout=10)
+                            self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
+                            self.assertEqual(result.stdout.splitlines(), expected)
+                self.fixture(check)
+
+    def use_linked_worktree(self, f):
+        linked = f.root / 'linked tree'
+        f.git('checkout', '-q', 'main')
+        f.git('worktree', 'add', '-q', str(linked), 'ticket')
+        f.repo = linked
+        f.b = boundary.Boundary(linked, f.state)
+
+    def test_preparation_accepts_shared_path_configuration(self):
+        for variant in ('ordinary', 'sparse', 'linked', 'unprotected-override'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    os.environ.pop('GIT_CONFIG_GLOBAL', None)
+                    if variant == 'sparse':
+                        f.git('sparse-checkout', 'init', '--cone')
+                        self.assertEqual(f.git('config', '--bool', 'core.sparseCheckout'), 'true')
+                    elif variant == 'linked':
+                        self.use_linked_worktree(f)
+                    elif variant == 'unprotected-override':
+                        os.environ['GIT_CONFIG_PARAMETERS'] = "'user.name=Override'"
+                    (f.repo / 'AGENTS.md').write_text('Local policy.\n')
+                    f.git('add', 'AGENTS.md')
+                    before = f.b.local_paths([])
+                    self.assertIn('work:AGENTS.md', before)
+                    self.assertIn('index:AGENTS.md:0', before)
+                    self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    pin = f.b.load_pin()
+                    self.assertEqual(pin['paths']['baseline'], before)
+                    if variant == 'unprotected-override':
+                        self.assertIn('user.name\nOverride', pin['transport_config'].split('\0'))
+                self.fixture(check)
+
+    def assert_protected_config_refused(self, f, **settings):
+        with patch.dict(os.environ, settings), self.assertRaises(boundary.BoundaryError) as error:
+            f.b.begin('ticket', 'main', '', f.snapshot, 'preparation')
+        self.assertEqual(error.exception.code, 24)
+        self.assertEqual(str(error.exception), 'Protected path configuration differs from the publication configuration')
+        self.assertFalse(f.snapshot.exists())
+
+    def test_preparation_refuses_equivalent_local_configuration(self):
+        for override in ('core.sparseCheckout=false', 'core.bare=0', 'core.bare=false', 'CORE.ignoreCASE=TRUE',
+                         'core.sparseCheckoutCone=off', 'core.precomposeUnicode=no',
+                         'core.excludesFile=~/.config/git/ignore', 'core.worktree=..'):
+            with self.subTest(override=override):
+                def check(f):
+                    # Make the filesystem-dependent init settings deterministic.
+                    f.git('config', 'core.ignoreCase', 'true')
+                    f.git('config', 'core.precomposeUnicode', 'false')
+                    os.environ.pop('XDG_CONFIG_HOME', None)
+                    self.assert_protected_config_refused(f, GIT_CONFIG_PARAMETERS="'" + override + "'")
+                self.fixture(check)
+
+    def test_preparation_refuses_equivalent_path_spellings(self):
+        for variant in ('missing-excludes', 'missing-excludes-case', 'excludes-case',
+                        'worktree-case', 'linked-worktree-case'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    if variant == 'linked-worktree-case':
+                        self.use_linked_worktree(f)
+                    alias = f.repo.with_name(f.repo.name.swapcase())
+                    if variant.endswith('-case') and (not alias.exists() or not alias.samefile(f.repo)):
+                        self.skipTest('Case-sensitive fixture volume has no case aliases')
+                    if variant in ('worktree-case', 'linked-worktree-case'):
+                        gitdir = f.git('rev-parse', '--absolute-git-dir')
+                        override = 'core.worktree=' + os.path.relpath(alias, gitdir)
+                    elif variant == 'excludes-case':
+                        (f.repo / 'Global Ignore').write_text('*.tmp\n')
+                        self.assertTrue((f.repo / 'global ignore').samefile(f.repo / 'Global Ignore'))
+                        f.git('config', 'core.excludesFile', 'Global Ignore')
+                        override = 'core.excludesFile=global ignore'
+                    else:
+                        f.git('config', 'core.excludesFile', './.gitignore.local')
+                        name = '.gitignore.local' if variant == 'missing-excludes' else '.GITIGNORE.LOCAL'
+                        override = 'core.excludesFile=' + name
+                    self.assert_protected_config_refused(f, GIT_CONFIG_PARAMETERS="'" + override + "'")
+                self.fixture(check)
+
+    def test_preparation_refuses_excludes_aliases(self):
+        for variant, local, override in (('hard-links', 'one.ignore', 'two.ignore'),
+                                         ('nfc-nfd', '\u00e0 ignorer', 'a\u0300 ignorer'),
+                                         ('empty', '', '.')):
+            with self.subTest(variant=variant):
+                def check(f):
+                    if local:
+                        (f.repo / local).touch()
+                    if variant == 'hard-links':
+                        os.link(f.repo / local, f.repo / override)
+                    f.git('config', 'core.excludesFile', local)
+                    self.assert_protected_config_refused(f, GIT_CONFIG_PARAMETERS="'core.excludesFile=" + override + "'")
+                self.fixture(check)
+
+    def test_preparation_refuses_changed_origin_or_duplicate_setting(self):
+        for variant in ('origin', 'duplicate'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    config = f.root / '.gitconfig'
+                    f.git('config', '--file', str(config), 'core.bare', 'false')
+                    if variant == 'origin':
+                        other = f.root / 'other-config'
+                        shutil.copyfile(config, other)
+                        f.env['GIT_CONFIG_GLOBAL'] = str(other)
+                        origin = f.git('config', '--global', '--show-origin', '--get', 'core.bare')
+                        if not origin.startswith('file:' + str(other)):
+                            self.skipTest('This Git does not honor GIT_CONFIG_GLOBAL')
+                        self.assert_protected_config_refused(f, GIT_CONFIG_GLOBAL=str(other))
+                    else:
+                        os.environ.pop('GIT_CONFIG_GLOBAL', None)
+                        self.assert_protected_config_refused(f, GIT_CONFIG_PARAMETERS="'include.path=" + str(config) + "'")
+                self.fixture(check)
+
+    def test_preparation_refuses_mismatched_global_settings(self):
+        for variant in ('include-order', 'cr-lf', 'local-only'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    local = f.root / '.gitconfig'
+                    headers = f.root / 'headers'
+                    f.git('config', '--file', str(headers), 'http.extraHeader', 'Bearer dummy-only-header')
+                    f.env['GIT_CONFIG_GLOBAL'] = str(headers)
+                    if not f.git('config', '--default=', '--get', 'http.extraHeader'):
+                        self.skipTest('This Git does not honor GIT_CONFIG_GLOBAL')
+                    if variant == 'local-only':
+                        f.git('config', '--file', str(local), 'core.ignoreCase', 'true')
+                    else:
+                        if variant == 'include-order':
+                            sources = ('A', 'B')
+                            policies = ('one.ignore', 'two.ignore')
+                            publication_order, local_order = sources[::-1], sources
+                        else:
+                            sources = ('source\rfile', 'source\nfile')
+                            policies = ('policy\rignore', 'policy\nignore')
+                            publication_order, local_order = sources[:1], sources[1:]
+                            try:
+                                for source, policy in zip(sources, policies):
+                                    (f.root / source).touch(exist_ok=False)
+                                    (f.repo / policy).touch(exist_ok=False)
+                            except OSError as exc:
+                                self.skipTest('Fixture volume needs distinct CR and LF names: ' + str(exc))
+                        for source, policy in zip(sources, policies):
+                            f.git('config', '--file', str(f.root / source), 'core.excludesFile', policy)
+                        for config, order in ((headers, publication_order), (local, local_order)):
+                            for source in order:
+                                f.git('config', '--file', str(config), '--add', 'include.path', source)
+                        (f.repo / policies[0]).write_text('')
+                        (f.repo / policies[1]).write_text('AGENTS.md\n')
+                        (f.repo / 'AGENTS.md').write_text('Local policy.\n')
+                        args = ('ls-files', '--others', '--exclude-standard', '--', 'AGENTS.md')
+                        self.assertEqual(f.git(*args), 'AGENTS.md')
+                        self.assertEqual(f.b.local_read(*args), b'')
+                    self.assert_protected_config_refused(f, GIT_CONFIG_GLOBAL=str(headers))
+                self.fixture(check)
+
+    def test_preparation_pins_one_publication_listing(self):
+        def check(f):
+            f.git('config', 'hook.fixture.event', 'pre-push')
+            f.git('config', 'fixture.note', 'literal\rvalue')
+            pin_env = boundary.config_env()
+            expected = subprocess.check_output([f.real, '-C', str(f.repo), 'config', '--null', '--list'],
+                                               env=pin_env, timeout=10)
+            self.assertIn(b'fixture.note\nliteral\rvalue\0', expected)
+            with patch.object(boundary.subprocess, 'run', wraps=subprocess.run) as calls:
+                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            listings = [call for call in calls.call_args_list
+                        if 'config' in call.args[0] and '--list' in call.args[0]]
+            publication = [call.args[0][3:] for call in listings if call.kwargs['env'] == pin_env]
+            self.assertEqual(publication, [['config', '--null', '--show-origin', '--list']])
+            self.assertEqual(len(listings), 2)
+            pin = f.b.load_pin()
+            self.assertEqual(pin['transport_config'].encode('utf-8'), expected)
+            with f.b.transport_context(pin) as (command, env):
+                self.assertEqual(subprocess.check_output([*command, 'config', '--get', 'hook.fixture.enabled'],
+                                                         env=env, timeout=10), b'false\n')
+        self.fixture(check)
+
+    def test_config_listing_shape(self):
+        with self.subTest(variant='empty'):
+            self.assertEqual(boundary.parse_config_listing(b''), [])
+        row = b'file:config\0core.bare\0'
+        self.assertEqual(boundary.parse_config_listing(row + b'file:config\0core.bare\n\0'),
+                         [(b'file:config', b'core.bare', b''), (b'file:config', b'core.bare', b'\n')])
+        for raw in (row + b' ', row + b'file:other\0', row + b'\0', row[:-1], b'\0key\0', b'origin\0\nvalue\0'):
+            with self.subTest(raw=raw):
+                with self.assertRaisesRegex(boundary.BoundaryError, '^Invalid Git configuration listing$') as error:
+                    boundary.parse_config_listing(raw)
+                self.assertEqual(error.exception.code, 24)
+
+    def test_preparation_refuses_non_utf8_transport_config(self):
+        def check(f):
+            with (f.repo / '.git/config').open('ab') as config:
+                config.write(b'[fixture]\n\tnote = \xff\n')
+            with self.assertRaisesRegex(boundary.BoundaryError, '^Invalid Git configuration listing$') as error:
+                f.b.begin('ticket', 'main', '', f.snapshot, 'preparation')
+            self.assertEqual(error.exception.code, 24)
+            self.assertFalse(f.snapshot.exists())
+        self.fixture(check)
+
+    def test_preparation_refuses_split_local_configuration(self):
+        for variant in ('common-dir', 'excludes', 'missing-parent', 'sparse', 'worktree'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    if variant == 'common-dir':
+                        common = f.root / 'dummy-only-header.git'
+                        shutil.copytree(f.repo / '.git', common)
+                        settings = dict(GIT_COMMON_DIR=str(common))
+                    elif variant == 'sparse':
+                        settings = dict(GIT_CONFIG_PARAMETERS="'core.sparseCheckout=true'")
+                    elif variant == 'worktree':
+                        settings = dict(GIT_CONFIG_PARAMETERS="'core.worktree=.'")
+                    else:
+                        ignore = f.root / 'ignore'
+                        ignore.write_text('AGENTS.md\n')
+                        (f.repo / 'AGENTS.md').write_text('Local policy.\n')
+                        if variant == 'missing-parent':
+                            f.git('config', 'core.excludesFile', str(ignore))
+                            ignore = f.root / 'missing/../ignore'
+                        settings = dict(GIT_CONFIG_PARAMETERS="'core.excludesFile=" + str(ignore) + "' "
+                                        "'http.extraHeader=Authorization: Bearer dummy-only-header'")
+                    with patch.dict(os.environ, GH_TOKEN='dummy-only-header', **settings):
+                        with self.assertRaises(boundary.BoundaryError) as error:
+                            f.b.begin('ticket', 'main', '', f.snapshot, 'preparation')
+                    self.assertEqual(error.exception.code, 24)
+                    self.assertFalse(f.snapshot.exists())
+                self.fixture(check)
+
+    def test_wrapper_allows_remote_config_env_header(self):
+        def check(f):
+            f.env.update(GH_TOKEN='dummy-only-header', HEADER='Bearer dummy-only-header')
+            result, events = f.wrapped(['--config-env=http.extraHeader=HEADER', 'ls-remote', 'origin'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f.base + '\trefs/heads/main', result.stdout.splitlines())
+            self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
+    def test_wrapper_executes_with_screened_environment(self):
+        def check(f):
+            tokens = dict(GH_TOKEN='dummy-only-header', GITHUB_TOKEN='dummy-github',
+                          GH_ENTERPRISE_TOKEN='dummy-enterprise', GITHUB_ENTERPRISE_TOKEN='short')
+            copies = dict(HEADER='Bearer dummy-only-header', COPY='short',
+                          GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.extraHeader',
+                          GIT_CONFIG_VALUE_0='Bearer dummy-only-header')
+            probes = dict(**tokens, **copies, LINEAR_API_KEY='dummy-linear', HERDR_PANE_ID='dummy-pane')
+            # Capture only the fixed probes. Delegate discovery and the screen to Git.
+            fake = f.root / 'git'
+            fake.write_text('#!' + sys.executable + '\n'
+                            'import json, os, pathlib, sys\n'
+                            'args = sys.argv[1:]\n'
+                            'if args != ["--exec-path"]:\n'
+                            '    name = "screen" if args[0] == "config" else "execution"\n'
+                            '    seen = {k: os.environ[k] for k in ' + repr(list(probes)) + ' if k in os.environ}\n'
+                            '    pathlib.Path(name).write_text(json.dumps(seen))\n'
+                            '    if name == "execution": sys.exit(0)\n'
+                            'os.execv(' + repr(f.real) + ', ["git", *args])\n')
+            fake.chmod(0o700)
+            f.env.update(probes, PATH=str(f.root) + os.pathsep + f.env['PATH'])
+            for operation, args in (('status', []), ('ls-remote', ['origin']),
+                                    ('remote-http', ['origin', 'http://example.invalid/repo']),
+                                    ('remote-https', ['origin', 'https://example.invalid/repo'])):
+                with self.subTest(operation=operation):
+                    result, events = f.wrapped([operation, *args], operation, input='')
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(events.read_text(), '')
+                    screen = f.repo / 'screen'
+                    execution = f.repo / 'execution'
+                    self.assertEqual(json.loads(screen.read_text()), copies if operation != 'status' else {})
+                    self.assertEqual(json.loads(execution.read_text()), {**tokens, **copies} if operation != 'status' else {})
+                    screen.unlink()
+                    execution.unlink()
+        self.fixture(check)
+
+    def test_preparation_clean_filter_cannot_read_github_tokens(self):
+        def check(f):
+            self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            head = f.commit('move head')
+            self.assertNotEqual(head, f.b.load_pin()['paths']['start'])
+            marker = f.root / 'filter.log'
+            probes = dict(GH_TOKEN='dummy-gh-boundary', GITHUB_TOKEN='dummy-github-boundary',
+                          GH_ENTERPRISE_TOKEN='dummy-enterprise', GITHUB_ENTERPRISE_TOKEN='short',
+                          HEADER='Bearer dummy-gh-boundary', GIT_CONFIG_COUNT='1',
+                          GIT_CONFIG_KEY_0='http.extraHeader', GIT_CONFIG_VALUE_0='Bearer dummy-gh-boundary')
+            probe = ('{ echo ran; ' + ''.join('echo "' + key + '=${' + key + '-unset}"; ' for key in probes)
+                     + '} >> "$PROBE_LOG"; cat')
+            result, _ = f.wrapped(['config', 'filter.probe.clean', probe])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            (f.repo / '.gitattributes').write_text('work.txt filter=probe\n')
+            # Force Git to compare content even on filesystems with coarse timestamps.
+            os.utime(f.repo / 'work.txt', (1000000000, 1000000000))
+            with patch.dict(os.environ, **probes, PROBE_LOG=str(marker)):
+                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            self.assertTrue(marker.exists(), 'clean filter did not run')
+            seen = marker.read_text().splitlines()
+            self.assertIn('ran', seen)
+            for name in probes:
+                with self.subTest(variable=name):
+                    self.assertEqual({line for line in seen if line.startswith(name + '=')}, {name + '=unset'})
+        self.fixture(check)
+
+    def test_only_remote_preparation_commands_keep_github_tokens(self):
+        def check(f):
+            f.commit('local commit for import')
+            probes = dict(GH_TOKEN='dummy-gh', GITHUB_TOKEN='dummy-github', GH_ENTERPRISE_TOKEN='abcdef',
+                          GITHUB_ENTERPRISE_TOKEN='short', HEADER='Bearer abcdef', COPY='short')
+            counted = dict(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.extraHeader',
+                           GIT_CONFIG_VALUE_0='Bearer dummy-gh')
+            with patch.dict(os.environ, **probes, **counted, KEEP='xshorty'):
+                with patch.object(boundary.subprocess, 'run', wraps=subprocess.run) as calls:
+                    self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            seen = set()
+            for call in calls.call_args_list:
+                command = call.args[0]
+                if Path(command[0]).name != 'git': continue
+                operation, args = boundary.parse_git(command[1:])
+                seen.add(operation)
+                env = call.kwargs['env']
+                with self.subTest(operation=operation):
+                    self.assertEqual(env.get('KEEP'), 'xshorty')
+                    kept = {key: env[key] for key in probes if key in env}
+                    if ((operation == 'config' and '--no-replace-objects' not in command) or
+                            (operation == 'remote' and args == ['get-url', '--push', '--all', 'origin'])):
+                        self.assertEqual(kept, {'HEADER':'Bearer abcdef', 'COPY':'short'})
+                        self.assertEqual({key: env[key] for key in counted}, counted)
+                    else:
+                        self.assertEqual(kept, probes if operation in ('fetch', 'ls-remote') else {})
+                        self.assertTrue(counted.keys().isdisjoint(env))
+            self.assertTrue({'config', 'fetch', 'ls-remote', 'remote', 'rev-list', 'cat-file', 'hash-object', 'ls-tree'} <= seen)
+        self.fixture(check)
 
     def test_preparation_does_not_absorb_unbracketed_protected_work(self):
         for variant in ('unstaged', 'staged', 'untracked', 'before-agent'):
