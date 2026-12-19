@@ -402,6 +402,21 @@ def child_environment(env, directory, stage, repository, event_file=None):
             'GH_CONFIG_DIR': config, 'GH_PROMPT_DISABLED': '1', 'GIT_TERMINAL_PROMPT': '0'}, events
 
 
+def parse_config_listing(raw):
+    """Parse --null --show-origin --list, retaining the LF only for valued keys."""
+    fields = raw.split(b'\0')
+    if fields.pop() or len(fields) % 2:
+        raise BoundaryError(24, 'Invalid Git configuration listing')
+    rows = []
+    for i in range(0, len(fields), 2):
+        origin, entry = fields[i:i + 2]
+        key, separator, value = entry.partition(b'\n')
+        if not origin or not key:
+            raise BoundaryError(24, 'Invalid Git configuration listing')
+        rows.append((origin, key, separator + value))
+    return rows
+
+
 def write_git_config(path, entries):
     """Write Git's quoted config syntax; credential values never enter argv."""
     def quote(value, subsection=False):
@@ -435,14 +450,14 @@ class Boundary:
         self.git = shutil.which('git')
         if not self.git: raise BoundaryError(24, 'Git boundary unavailable')
 
-    def run(self, *args, code=24, env=None):
+    def run(self, *args, code=24, env=None, raw=False):
         try:
             p = subprocess.run([self.git, '-C', str(self.repo), *args], env=process_env() if env is None else env,
-                               capture_output=True, text=True, timeout=25)
+                               capture_output=True, text=not raw, timeout=25)
         except (OSError, subprocess.SubprocessError, ValueError, UnicodeError) as exc:
             raise BoundaryError(code, 'Boundary Git operation unavailable') from exc
         if p.returncode: raise BoundaryError(code, 'Boundary Git operation failed')
-        return p.stdout.strip()
+        return p.stdout if raw else p.stdout.strip()
 
     def valid_ref(self, value, code):
         require(text(value) and value.startswith('refs/heads/'), code)
@@ -980,7 +995,7 @@ class Boundary:
         require(result.returncode == 0, 24)
         return result.stdout
 
-    def check_local_config(self, pin_env):
+    def check_local_config(self, pin_env, pinned):
         # A filtered repository locator could put HEAD or the hooks directory
         # in a different repository from the one used for destination discovery.
         local = process_env()
@@ -988,27 +1003,16 @@ class Boundary:
                     'GIT_INDEX_FILE', 'HOME', 'XDG_CONFIG_HOME'):
             if local.get(key) != pin_env.get(key):
                 raise BoundaryError(24, 'Local Git discovery differs from the publication configuration')
-        # Compare every occurrence, including shadowed settings. Two paths
-        # that name the same file now can diverge before the next inventory.
-        protected = {'core.ignorecase', 'core.precomposeunicode', 'core.sparsecheckout',
-                     'core.sparsecheckoutcone', 'core.bare', 'core.excludesfile', 'core.worktree'}
+        # Git uses the last occurrence. Keep shadowed settings in order, even
+        # when two paths happen to name the same file at preparation time.
+        protected = {b'core.ignorecase', b'core.precomposeunicode', b'core.sparsecheckout',
+                     b'core.sparsecheckoutcone', b'core.bare', b'core.excludesfile', b'core.worktree'}
 
-        def protected_rows(config):
-            # --null --show-origin emits origin NUL key [LF value] NUL.
-            fields = config.split('\0')
-            if fields.pop() or len(fields) % 2:
-                raise BoundaryError(24, 'Invalid Git configuration listing')
-            for i in range(0, len(fields), 2):
-                origin, entry = fields[i:i + 2]
-                key, separator, value = entry.partition('\n')
-                # No protected key has a case-sensitive subsection.
-                if key.count('.') == 1 and key.lower() in protected:
-                    # Preserve the distinction between a bare key and an empty value.
-                    yield origin, key.lower(), separator + value
+        def protected_rows(rows):
+            return [(origin, key.lower(), value) for origin, key, value in rows if key.lower() in protected]
 
-        pinned = self.run('config', '--null', '--show-origin', '--list', env=pin_env)
-        inventory = os.fsdecode(self.local_read('config', '--null', '--show-origin', '--list'))
-        if sorted(protected_rows(pinned)) != sorted(protected_rows(inventory)):
+        inventory = parse_config_listing(self.local_read('config', '--null', '--show-origin', '--list'))
+        if protected_rows(pinned) != protected_rows(inventory):
             raise BoundaryError(24, 'Protected path configuration differs from the publication configuration')
 
     def local_paths(self, imports):
@@ -1472,8 +1476,13 @@ class Boundary:
         pin['hooks_mode'] = 'on' if hooks is True else 'operator' if hooks == 'operator' else 'off'
         common = (self.repo / self.run('--no-replace-objects', 'rev-parse', '--git-common-dir')).resolve()
         pin['operator_hooks'] = str(common / 'hooks')
-        pin['transport_config'] = self.run('config', '--null', '--list', env=pin_env)
-        self.check_local_config(pin_env)
+        # Pin and compare the same bytes even if an included file is replaced.
+        rows = parse_config_listing(self.run('config', '--null', '--show-origin', '--list', env=pin_env, raw=True))
+        try:
+            pin['transport_config'] = b''.join(key + value + b'\0' for _, key, value in rows).decode('utf-8')
+        except UnicodeDecodeError as exc:
+            raise BoundaryError(24, 'Invalid Git configuration listing') from exc
+        self.check_local_config(pin_env, rows)
         pin['askpass_env'] = self.capture_askpass(pin_env)
         try:
             pin['tips'] = self.tips(pin)

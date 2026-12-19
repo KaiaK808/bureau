@@ -555,6 +555,91 @@ bureau_publication_prepare || exit $?
                         self.assert_protected_config_refused(f, GIT_CONFIG_PARAMETERS="'include.path=" + str(config) + "'")
                 self.fixture(check)
 
+    def test_preparation_refuses_mismatched_global_settings(self):
+        for variant in ('include-order', 'cr-lf', 'local-only'):
+            with self.subTest(variant=variant):
+                def check(f):
+                    local = f.root / '.gitconfig'
+                    headers = f.root / 'headers'
+                    f.git('config', '--file', str(headers), 'http.extraHeader', 'Bearer dummy-only-header')
+                    f.env['GIT_CONFIG_GLOBAL'] = str(headers)
+                    if not f.git('config', '--default=', '--get', 'http.extraHeader'):
+                        self.skipTest('This Git does not honor GIT_CONFIG_GLOBAL')
+                    if variant == 'local-only':
+                        f.git('config', '--file', str(local), 'core.ignoreCase', 'true')
+                    else:
+                        if variant == 'include-order':
+                            sources = ('A', 'B')
+                            policies = ('one.ignore', 'two.ignore')
+                            publication_order, local_order = sources[::-1], sources
+                        else:
+                            sources = ('source\rfile', 'source\nfile')
+                            policies = ('policy\rignore', 'policy\nignore')
+                            publication_order, local_order = sources[:1], sources[1:]
+                            try:
+                                for source, policy in zip(sources, policies):
+                                    (f.root / source).touch(exist_ok=False)
+                                    (f.repo / policy).touch(exist_ok=False)
+                            except OSError as exc:
+                                self.skipTest('Fixture volume needs distinct CR and LF names: ' + str(exc))
+                        for source, policy in zip(sources, policies):
+                            f.git('config', '--file', str(f.root / source), 'core.excludesFile', policy)
+                        for config, order in ((headers, publication_order), (local, local_order)):
+                            for source in order:
+                                f.git('config', '--file', str(config), '--add', 'include.path', source)
+                        (f.repo / policies[0]).write_text('')
+                        (f.repo / policies[1]).write_text('AGENTS.md\n')
+                        (f.repo / 'AGENTS.md').write_text('Local policy.\n')
+                        args = ('ls-files', '--others', '--exclude-standard', '--', 'AGENTS.md')
+                        self.assertEqual(f.git(*args), 'AGENTS.md')
+                        self.assertEqual(f.b.local_read(*args), b'')
+                    self.assert_protected_config_refused(f, GIT_CONFIG_GLOBAL=str(headers))
+                self.fixture(check)
+
+    def test_preparation_pins_one_publication_listing(self):
+        def check(f):
+            f.git('config', 'hook.fixture.event', 'pre-push')
+            f.git('config', 'fixture.note', 'literal\rvalue')
+            pin_env = boundary.config_env()
+            expected = subprocess.check_output([f.real, '-C', str(f.repo), 'config', '--null', '--list'],
+                                               env=pin_env, timeout=10)
+            self.assertIn(b'fixture.note\nliteral\rvalue\0', expected)
+            with patch.object(boundary.subprocess, 'run', wraps=subprocess.run) as calls:
+                self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            listings = [call for call in calls.call_args_list
+                        if 'config' in call.args[0] and '--list' in call.args[0]]
+            publication = [call.args[0][3:] for call in listings if call.kwargs['env'] == pin_env]
+            self.assertEqual(publication, [['config', '--null', '--show-origin', '--list']])
+            self.assertEqual(len(listings), 2)
+            pin = f.b.load_pin()
+            self.assertEqual(pin['transport_config'].encode('utf-8'), expected)
+            with f.b.transport_context(pin) as (command, env):
+                self.assertEqual(subprocess.check_output([*command, 'config', '--get', 'hook.fixture.enabled'],
+                                                         env=env, timeout=10), b'false\n')
+        self.fixture(check)
+
+    def test_config_listing_shape(self):
+        with self.subTest(variant='empty'):
+            self.assertEqual(boundary.parse_config_listing(b''), [])
+        row = b'file:config\0core.bare\0'
+        self.assertEqual(boundary.parse_config_listing(row + b'file:config\0core.bare\n\0'),
+                         [(b'file:config', b'core.bare', b''), (b'file:config', b'core.bare', b'\n')])
+        for raw in (row + b' ', row + b'file:other\0', row + b'\0', row[:-1], b'\0key\0', b'origin\0\nvalue\0'):
+            with self.subTest(raw=raw):
+                with self.assertRaisesRegex(boundary.BoundaryError, '^Invalid Git configuration listing$') as error:
+                    boundary.parse_config_listing(raw)
+                self.assertEqual(error.exception.code, 24)
+
+    def test_preparation_refuses_non_utf8_transport_config(self):
+        def check(f):
+            with (f.repo / '.git/config').open('ab') as config:
+                config.write(b'[fixture]\n\tnote = \xff\n')
+            with self.assertRaisesRegex(boundary.BoundaryError, '^Invalid Git configuration listing$') as error:
+                f.b.begin('ticket', 'main', '', f.snapshot, 'preparation')
+            self.assertEqual(error.exception.code, 24)
+            self.assertFalse(f.snapshot.exists())
+        self.fixture(check)
+
     def test_preparation_refuses_split_local_configuration(self):
         for variant in ('common-dir', 'excludes', 'missing-parent', 'sparse', 'worktree'):
             with self.subTest(variant=variant):
