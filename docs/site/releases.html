@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="1a25f424d8a14ff52bc7aa05c9884a64f8bef7446092ba9ad41cc23acaf46a7b">
+<meta name="bureau-source-sha256" content="57bb145560e7cc403a7923acbdc4d5b71bccc451563a9f11dd8a4b31896b012a">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -24,14 +24,19 @@ update and an adopting-repository resync are separate steps, so a
 release must document both the changes and the required operator
 actions.</p>
 <h2 id="current-release-status">Current release status</h2>
-<p><strong>Release preparation.</strong> This source tree prepares
-<strong>Bureau v3.13.1</strong>, planned for
-<strong>2026-12-19</strong>, a patch release on v3.13.0 with source tag
-<code>v3.13.1</code> once published. Tagging and publication remain
-separate maintainer operations. The title is "Bureau v3.13.1 — local Git
-checks run without GitHub tokens". The <a
-href="release-notes.html">release notes</a> cover both PRs in first-parent
-merge order through main <code>34f2305</code>. The <a
+<p>This source tree contains <strong>Bureau v3.13.1</strong>, published
+<strong>2026-12-19</strong>, a patch release on v3.13.0. The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.13.1">GitHub
+Release</a>, "Bureau v3.13.1 — local Git checks run without GitHub
+tokens", was published on 2026-12-19 and marked latest. Annotated tag
+<code>v3.13.1</code> (tag object
+<code>1ef82d605b8025560588ff54f65fd94fb38b976c</code>) points at merge
+commit <code>dcea9db678901567a33b2bb1e950a02b8a5f0851</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/230">#230</a>, merged on
+2026-12-19. The <a href="release-notes.html">release notes</a> cover <a
+href="https://github.com/KaiaK808/bureau/pull/229">#229</a> and <a
+href="https://github.com/KaiaK808/bureau/pull/228">#228</a> in
+first-parent merge order through main <code>34f2305</code>. The <a
 href="https://github.com/KaiaK808/bureau/blob/v3.13.1/CHANGELOG.md#3131---2026-12-19">changelog</a> includes both
 fragments. There are no fragmentless merges.</p>
 <p>The publication boundary removes all four GitHub token variables and
@@ -42,26 +47,29 @@ The boundary resolves the destination from the Git configuration it
 pins. Preparation stops with exit 24 if filtering changes repository
 discovery or the two configurations disagree on any of seven protected
 settings. The release also records the publication of v3.13.0.</p>
-<p>From v3.13.0, once this patch is published, pause dispatch, drain
-drivers and preserve work. Select the source, compare installed script
-drift, resync the complete scripts scope, run diagnostics and restart
-drivers with fresh stage sessions. No Bureau configuration key, default,
-protocol value or dependency changes. No interfaces, CI or workflows
-resync is needed. The publication record itself requires only a source
-checkout update. See <a href="migration.html#upgrade-from-v3130">Upgrade
-from v3.13.0</a> for exit 24 recovery, Git header placement and
-rollback. From v3.12.x or earlier, follow the <a
-href="migration.html#upgrade-from-v3123">v3.13.0 upgrade</a> first. You
-can resync once to v3.13.1 without installing v3.13.0 separately if you
-complete every v3.13.0 step.</p>
+<p>From v3.13.0, pause dispatch, drain and stop drivers, and preserve
+work. Select the source, compare installed script drift, resync the
+complete scripts scope and run diagnostics. Qualify one eligible ticket
+through review in a fresh session without merging. Inspect and accept
+the result before restarting drivers and resuming dispatch. No Bureau
+configuration key, default, protocol value or dependency changes. No
+interfaces, CI or workflows resync is needed. The publication record
+itself requires only a source checkout update. See <a
+href="migration.html#upgrade-from-v3130">Upgrade from v3.13.0</a> for exit
+24 recovery, Git header placement and rollback. From v3.12.x or earlier,
+follow the <a href="migration.html#upgrade-from-v3123">v3.13.0 upgrade</a>
+first. You can resync once to v3.13.1 without installing v3.13.0
+separately if you complete every v3.13.0 step.</p>
 <h3 id="v3131-validation-record">v3.13.1 validation record</h3>
 <p>The merged content baseline is main <code>34f2305</code>. The
 security fix was checked with local Git filters and disposable file
 remotes using dummy tokens. Live GitHub authentication was not tested.
-The maintainer will record the release branch's own results below. This
-preparation changes documentation only. The <code>templates/</code>,
-<code>tests/</code> and <code>scripts/</code> trees must remain
-identical to that baseline.</p>
+The maintainer supplied the independent review, gate suite results, CI
+records, tree comparisons and pre-flight results below. Both full gate
+suites ran on <code>e12f3ed</code>, the fix head of <a
+href="https://github.com/KaiaK808/bureau/pull/228">#228</a>. The release
+PR <a href="https://github.com/KaiaK808/bureau/pull/230">#230</a>
+changed documentation only.</p>
 <table>
 <thead>
 <tr>
@@ -72,51 +80,119 @@ identical to that baseline.</p>
 <tbody>
 <tr>
 <td>Independent release review rounds</td>
-<td>TBD</td>
+<td>Six independent read-only rounds on <a
+href="https://github.com/KaiaK808/bureau/pull/230">#230</a>. Every round
+cited file and line evidence. From round 4 onward, review covered only
+the fix diff. All findings concerned the qualification recipe in <a
+href="migration.html#upgrade-from-v3130"><code>docs/migration.md</code></a>.
+No round reported a P1. Round 1 on <code>dd3b611</code> found two P2
+issues. Normal dispatch resumed before qualification and the combined
+upgrade could misread qualification results. Commit <code>e8e2008</code>
+fixed both. Round 2 on <code>e8e2008</code> found that the invalidation
+diagnostic could be invisible to the operator (one P2). Commit
+<code>d90bfae</code> fixed it. Round 3 on <code>d90bfae</code> found
+that failed boundary reads could still pass qualification (one P2).
+Commit <code>74d78b1</code> fixed it. Round 4 on <code>74d78b1</code>
+found one P2 and two P3 issues. Malformed states could still pass
+qualification (P2). Invalidation took precedence over a human hold (P3),
+and unreadable records bypassed the message that qualification was
+incomplete (P3). Commit <code>5ab2312</code> fixed all three. Round 5 on
+<code>5ab2312</code> found that malformed events could still pass
+qualification (one P3). Commit <code>e8b2efc</code> fixed it. Round 6 on
+<code>e8b2efc</code> approved the release PR with no findings.</td>
 </tr>
 <tr>
 <td>macOS gate suite and tested ref</td>
-<td>TBD</td>
+<td>The full macOS suite ran on exact SHA <code>e12f3ed</code> on
+2026-12-19. Each of the two shards reported 107 passed (214 of 214 in
+total). There were no reruns.</td>
 </tr>
 <tr>
 <td>Remote gate suite and tested ref</td>
-<td>TBD</td>
+<td>The remote Linux suite host ran the full suite on exact SHA
+<code>e12f3ed</code> on 2026-12-19. The two shards reported 106 passed
+and 1 failed, and 105 passed and 2 failed. All three failures were known
+timeouts under parallel load. Each passed a direct serial rerun on the
+same checkout (<code>test_inline_merge_result</code> in 601 s,
+<code>test_insight_comment_privacy</code> in 606 s and
+<code>test_judged_stage_results</code> in 677 s). The suite counts as
+green after those reruns.</td>
 </tr>
 <tr>
 <td>Release PR CI jobs, runs and results</td>
-<td>TBD</td>
+<td>Pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50512600249">run
+50512600249</a> for <a
+href="https://github.com/KaiaK808/bureau/pull/230">#230</a> on
+<code>e8b2efc</code> succeeded on attempt 1.</td>
 </tr>
 <tr>
 <td>Release-branch and main push CI jobs, runs and results</td>
-<td>TBD</td>
+<td>Release-branch push <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50512594658">run
+50512594658</a> on <code>e8b2efc</code> succeeded on attempt 1. Each new
+push cancelled the runs on the previous release-branch head. For main
+push test <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50535158492">run
+50535158492</a> on merge commit <code>dcea9db</code>, the result and any
+reruns remain TBD. The Pages <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50535158618">run
+50535158618</a> on <code>dcea9db</code> succeeded.</td>
 </tr>
 <tr>
 <td>Tag CI jobs, run and result</td>
-<td>TBD</td>
+<td>For tag push test <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50535174413">run
+50535174413</a> on <code>v3.13.1</code> (peeled <code>dcea9db</code>),
+the result and any reruns remain TBD.</td>
 </tr>
 <tr>
 <td>Final candidate/tag tested-tree comparison
 (<code>release_verify</code>)</td>
-<td>TBD</td>
+<td>Both <code>python3 scripts/release_verify.py e12f3ed e8b2efc</code>
+and <code>python3 scripts/release_verify.py e12f3ed v3.13.1</code>
+passed. The <code>templates/</code>, <code>tests/</code> and
+<code>scripts/</code> trees at the release head and tag are identical to
+those at tested head <code>e12f3ed</code>.</td>
 </tr>
 <tr>
 <td>Published-text pre-flight (<code>release_preflight</code>)</td>
-<td>TBD</td>
+<td>With generic rules, <code>scripts/release_preflight.py</code>
+reported 0 hits on <code>e8b2efc</code> and 0 on tag
+<code>v3.13.1</code> (644 text files). Private terms were not
+configured.</td>
 </tr>
 <tr>
 <td>Tag object and merge commit</td>
-<td>TBD</td>
+<td>Annotated tag <code>v3.13.1</code> (tag object
+<code>1ef82d605b8025560588ff54f65fd94fb38b976c</code>) points at merge
+commit <code>dcea9db678901567a33b2bb1e950a02b8a5f0851</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/230">#230</a>, merged on
+2026-12-19.</td>
 </tr>
 <tr>
 <td>Publication date</td>
-<td>TBD</td>
+<td>The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.13.1">GitHub
+Release</a>, "Bureau v3.13.1 — local Git checks run without GitHub
+tokens", was published on 2026-12-19 and marked latest.</td>
 </tr>
 <tr>
 <td>Manual live injection sample and adopter qualification</td>
-<td>TBD</td>
+<td>The manual live injection sample was not run. Adopter qualification
+remains pending. The maintained adopter is resyncing directly from
+v3.12.3 to v3.13.1, skipping v3.13.0. It will qualify the resync on its
+next eligible ticket using the <a
+href="migration.html#upgrade-from-v3130">qualification recipe</a>. A
+second adopting repository will stay on an earlier release until its
+next change.</td>
 </tr>
 </tbody>
 </table>
+<p>This publication record follows the tag on main. The manual was
+regenerated with
+<code>python3 -B scripts/render_docs.py --ref v3.13.1</code> to keep
+repository links pinned to the release tag.</p>
 <p>See <a href="release-notes.html#validation">release validation</a>, <a
 href="release-notes.html#known-limitations">known limitations</a>, <a
 href="#verify-the-tested-release-trees">release tree verification</a>
@@ -129,8 +205,8 @@ v3.13.1.</p>
 <strong>2026-12-18</strong>, is a minor release on v3.12.3. The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.13.0">GitHub
 Release</a>, "Bureau v3.13.0 — The agent boundary covers GitHub and
-protected paths", remains the latest published release until v3.13.1 is
-published. Annotated tag <code>v3.13.0</code> (tag object
+protected paths", is now the previous stable release. Annotated tag
+<code>v3.13.0</code> (tag object
 <code>5889e6a2942323f3d447c59712a948f5eca341e8</code>) points at merge
 commit <code>90eb18fcc0e341507723a5c16f935e26a7151c8a</code> of <a
 href="https://github.com/KaiaK808/bureau/pull/227">#227</a>, merged on
@@ -310,7 +386,7 @@ v3.13.0.</p>
 compatible fixes only. The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.3">GitHub
 Release</a>, "Bureau v3.12.3 — Claude Code's file-system watcher no
-longer holds a stage", is now the previous stable release, with <a
+longer holds a stage", is an earlier stable release, with <a
 href="https://github.com/KaiaK808/bureau/blob/v3.12.3/docs/release-notes.md"><code>docs/release-notes.md</code>
 at the tag</a> as its body. Annotated tag <code>v3.12.3</code> (tag
 object <code>9a7ac66f37be243a430b76a429ee1c9862460306</code>) points at

@@ -32,7 +32,7 @@ See [setup prerequisites](references/setup.md) and [provider configuration](docs
 
 ## Install
 
-Keep one source clone at the selected release tag (`v3.13.1` once published) and expose it to the assistants you use. See [release status](docs/releases.md#current-release-status) for validation and limitations.
+Keep one source clone at the published release tag `v3.13.1` and expose it to the assistants you use. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.1) was published on 2026-12-19 and marked latest. See [release status](docs/releases.md#current-release-status) for validation and limitations.
 
 ```sh
 git clone --branch v3.13.1 --single-branch https://github.com/KaiaK808/bureau.git "$HOME/bureau-init"
