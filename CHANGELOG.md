@@ -8,6 +8,16 @@ Refreshing installed assets requires **updating the source skill and resyncing e
 
 Pending changes are recorded in [changes/unreleased/](changes/unreleased/).
 
+## [3.13.1] - 2026-12-19
+
+### Security
+
+- The publication boundary now removes all four GitHub token variables and copies of their values before running local Git checks that can execute branch code. A clean filter triggered by a worktree diff can no longer read those tokens from its environment. The agent Git wrapper applies the same rule to the local Git commands it runs for the agent. The boundary resolves the publication destination from the same Git configuration it pins, including entries supplied alongside token copies. Remote Git operations and `gh` keep the GitHub token variables. **Upgrade:** Compare installed scripts, resync scripts and restart drivers. Preparation stops with exit 24 if filtering changes repository discovery or if the local read and the publication environment see different configurations for any of the seven protected settings (`core.ignoreCase`, `core.precomposeUnicode`, `core.sparseCheckout`, `core.sparseCheckoutCone`, `core.bare`, `core.excludesFile` and `core.worktree`). Both configurations must list these settings in the same order, with the same origin and value for each occurrence and the same number of occurrences. A difference in either direction stops preparation. For example, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_GLOBAL` can add a setting only the publication environment sees, or a header-only `GIT_CONFIG_GLOBAL` can hide a global setting the local read still sees. Make both configurations agree by moving the setting into repository configuration or including the original global configuration from the header file. Then prepare a fresh stage because retries of the same stage still return 24. Move any `http.extraHeader` set only via `GIT_CONFIG` to global or repository configuration. Validation covers local Git filters and disposable file remotes with dummy tokens. Live GitHub authentication was not tested.
+
+### Documentation
+
+- Record the published v3.13.0 tag and merge commit, the GitHub Release, four independent review rounds, both full gate suites including the three successful serial reruns on Linux, release CI and the tested-tree comparisons. Refresh the install and upgrade markers and regenerate the static manual for `main` after the tag. This documentation change requires only a source checkout update and has no separate adopter resync or compatibility impact. Validated with `python3 -B scripts/changelog.py check`, `python3 -B scripts/render_docs.py`, `git diff --check`, `tests/test_docs.sh` and `tests/test_no_internal_refs.sh`. The maintainer supplied the release and CI facts. The main push test run succeeded on attempt 1, and the tag push test run succeeded on attempt 2 after one rerun of a macOS job that failed on a test timeout. The manual live injection sample was not run and no adopting repository has resynced to v3.13.0 yet.
+
 ## [3.13.0] - 2026-12-18
 
 ### Changed
@@ -1107,7 +1117,10 @@ The following history predates versioned releases. It does not assign release nu
 
 For changes since the public initial snapshot, `git log --oneline main` is authoritative.
 
-[Unreleased]: https://github.com/KaiaK808/bureau/compare/v3.12.2...main
+[Unreleased]: https://github.com/KaiaK808/bureau/compare/v3.13.1...main
+[3.13.1]: https://github.com/KaiaK808/bureau/compare/v3.13.0...v3.13.1
+[3.13.0]: https://github.com/KaiaK808/bureau/compare/v3.12.3...v3.13.0
+[3.12.3]: https://github.com/KaiaK808/bureau/compare/v3.12.2...v3.12.3
 [3.12.2]: https://github.com/KaiaK808/bureau/compare/v3.12.1...v3.12.2
 [3.12.1]: https://github.com/KaiaK808/bureau/compare/v3.12.0...v3.12.1
 [3.12.0]: https://github.com/KaiaK808/bureau/compare/v3.11.0...v3.12.0

@@ -4,7 +4,37 @@ Bureau ships a source skill and templates that are copied into adopting reposito
 
 ## Current release status
 
-This source tree contains **Bureau v3.13.0**, published **2026-12-18**, a minor release on v3.12.3. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.0), "Bureau v3.13.0 — The agent boundary covers GitHub and protected paths", was published on 2026-12-18 and marked latest. Annotated tag `v3.13.0` (tag object `5889e6a2942323f3d447c59712a948f5eca341e8`) points at merge commit `90eb18fcc0e341507723a5c16f935e26a7151c8a` of [#227](https://github.com/KaiaK808/bureau/pull/227), merged on 2026-12-18. The merge has parents `d84ffe2` and `04c8064`. Its tree equals the tree of release head `04c8064`. The [release notes](release-notes.md) cover all thirteen PRs in first-parent merge order through main `d84ffe2`. The [changelog](../CHANGELOG.md#3130---2026-12-18) includes all fifteen release fragments and a separate entry for the privacy-fixture test merge #220. The notes link the previously released maintenance-line fixes.
+**Release preparation.** This source tree prepares **Bureau v3.13.1**, planned for **2026-12-19**, a patch release on v3.13.0 with source tag `v3.13.1` once published. Tagging and publication remain separate maintainer operations. The title is "Bureau v3.13.1 — local Git checks run without GitHub tokens". The [release notes](release-notes.md) cover both PRs in first-parent merge order through main `34f2305`. The [changelog](../CHANGELOG.md#3131---2026-12-19) includes both fragments. There are no fragmentless merges.
+
+The publication boundary removes all four GitHub token variables and copies of their values before local Git checks that can execute branch code. The agent Git wrapper does the same for local commands. Remote Git operations and trusted `gh` calls retain the token variables. The boundary resolves the destination from the Git configuration it pins. Preparation stops with exit 24 if filtering changes repository discovery or the two configurations disagree on any of seven protected settings. The release also records the publication of v3.13.0.
+
+From v3.13.0, once this patch is published, pause dispatch, drain drivers and preserve work. Select the source, compare installed script drift, resync the complete scripts scope, run diagnostics and restart drivers with fresh stage sessions. No Bureau configuration key, default, protocol value or dependency changes. No interfaces, CI or workflows resync is needed. The publication record itself requires only a source checkout update. See [Upgrade from v3.13.0](migration.md#upgrade-from-v3130) for exit 24 recovery, Git header placement and rollback. From v3.12.x or earlier, follow the [v3.13.0 upgrade](migration.md#upgrade-from-v3123) first. You can resync once to v3.13.1 without installing v3.13.0 separately if you complete every v3.13.0 step.
+
+### v3.13.1 validation record
+
+The merged content baseline is main `34f2305`. The security fix was checked with local Git filters and disposable file remotes using dummy tokens. Live GitHub authentication was not tested. The maintainer will record the release branch's own results below. This preparation changes documentation only. The `templates/`, `tests/` and `scripts/` trees must remain identical to that baseline.
+
+| Release check | Result / reference |
+|---|---|
+| Independent release review rounds | TBD |
+| macOS gate suite and tested ref | TBD |
+| Remote gate suite and tested ref | TBD |
+| Release PR CI jobs, runs and results | TBD |
+| Release-branch and main push CI jobs, runs and results | TBD |
+| Tag CI jobs, run and result | TBD |
+| Final candidate/tag tested-tree comparison (`release_verify`) | TBD |
+| Published-text pre-flight (`release_preflight`) | TBD |
+| Tag object and merge commit | TBD |
+| Publication date | TBD |
+| Manual live injection sample and adopter qualification | TBD |
+
+See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.13.0 validation below does not validate v3.13.1.
+
+## Previous stable releases
+
+### v3.13.0
+
+**Bureau v3.13.0**, published **2026-12-18**, is a minor release on v3.12.3. The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.0), "Bureau v3.13.0 — The agent boundary covers GitHub and protected paths", remains the latest published release until v3.13.1 is published. Annotated tag `v3.13.0` (tag object `5889e6a2942323f3d447c59712a948f5eca341e8`) points at merge commit `90eb18fcc0e341507723a5c16f935e26a7151c8a` of [#227](https://github.com/KaiaK808/bureau/pull/227), merged on 2026-12-18. The merge has parents `d84ffe2` and `04c8064`. Its tree equals the tree of release head `04c8064`. The [release notes](release-notes-v3.13.0.md) cover all thirteen PRs in first-parent merge order through main `d84ffe2`. The [changelog](../CHANGELOG.md#3130---2026-12-18) includes all fifteen release fragments and a separate entry for the privacy-fixture test merge #220. The notes link the previously released maintenance-line fixes.
 
 The release denies agent GitHub CLI calls, snapshots known PRs before/after agent stages, validates boundary state and holds protected instruction, configuration and enforcement-runtime changes before staging/publication and automatic merge. Automatic merge requires trusted publication proof for the exact head, independent of charter enrollment. Agent Git neutralises `core.alternateRefsCommand`. A read-only recovery report, optional pinned history deadlines/session stores, process-state row tolerance, deterministic privacy testing and the historical publication records complete the release.
 
@@ -30,9 +60,7 @@ The merged content baseline is main `d84ffe2`. Individual fragments record check
 
 This publication record follows the tag on main. The manual was regenerated with `python3 -B scripts/render_docs.py`, which defaults to `--ref main` for repository links.
 
-See [release validation](release-notes.md#validation), [known limitations](release-notes.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.12.3 validation below does not validate v3.13.0.
-
-## Previous stable releases
+See [release validation](release-notes-v3.13.0.md#validation), [known limitations](release-notes-v3.13.0.md#known-limitations), [release tree verification](#verify-the-tested-release-trees) and [published-text pre-flight](#pre-flight-the-published-text). Historical v3.12.3 validation below does not validate v3.13.0.
 
 ### v3.12.3
 
