@@ -9,7 +9,7 @@ Review comments must carry the exact issue heading and an unambiguous reserved h
 
 An upgrade that refreshes installed assets has two steps: update the **Bureau source skill**, then resync its assets into **each adopting repository**. Updating the source clone alone leaves installed scripts and commands unchanged. `/bureau-init --update` edits configuration; it does not upgrade installed assets.
 
-This guide upgrades installations from the official [KaiaK808/bureau](https://github.com/KaiaK808/bureau) source: legacy untagged installations, v2.0.0 installations, the v3 release candidates, v3.0.0, v3.0.1, v3.0.2, the v3.1 release candidates, v3.1.0, the v3.2 release candidate, v3.2.0, v3.2.1, the v3.3 release candidates, v3.3.0, v3.4.0, v3.4.1, v3.5.0, v3.5.1, v3.6.0, v3.7.0, v3.8.0, v3.9.0, v3.9.2, v3.10.0, v3.11.0, v3.12.0, v3.12.1, v3.12.2 and v3.12.3 to **Bureau v3.13.0**, published on 2026-12-18 as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.0). The commands below require the selected release's source skill. See the [v3.13.0 release notes](release-notes.md), the previous stable [v3.12.3 release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.3) and its [release notes](release-notes-v3.12.3.md), the earlier [v3.12.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.2) and its [release notes](release-notes-v3.12.2.md), the earlier [v3.12.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.1) and its [release notes](release-notes-v3.12.1.md), the earlier [v3.12.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.0) and its [release notes](release-notes-v3.12.0.md), the earlier [v3.11.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0) and its [release notes](release-notes-v3.11.0.md), the earlier [v3.10.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0) and its [release notes](release-notes-v3.10.0.md), the earlier [v3.9.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.2) and its [release notes](release-notes-v3.9.2.md), the earlier [v3.9.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.0) and its [release notes](release-notes-v3.9.0.md), the earlier [v3.8.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.8.0) and its [release notes](release-notes-v3.8.0.md), the earlier [v3.7.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.7.0) and its [release notes](release-notes-v3.7.0.md), the earlier [v3.6.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.6.0) and its [release notes](release-notes-v3.6.0.md), the earlier [v3.5.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.1) and its [release notes](release-notes-v3.5.1.md), the earlier [v3.5.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.0) and its [release notes](release-notes-v3.5.0.md), the earlier [v3.4.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.1) and its [release notes](release-notes-v3.4.1.md), the earlier [v3.4.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.0) and its [release notes](release-notes-v3.4.0.md), the [v3.3.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.3.0) and its [release notes](release-notes-v3.3.0.md) (the candidates: [v3.3.0-rc.2](release-notes-v3.3.0-rc.2.md), [v3.3.0-rc.1](release-notes-v3.3.0-rc.1.md)), the [v3.2.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.1) and its [release notes](release-notes-v3.2.1.md), the [v3.2.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.0) and its [release notes](release-notes-v3.2.0.md) (the candidate: [v3.2.0-rc.1](release-notes-v3.2.0-rc.1.md)), the [v3.1.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.1.0) and its [release notes](release-notes-v3.1.0.md) (the candidates: [v3.1.0-rc.2](release-notes-v3.1.0-rc.2.md), [v3.1.0-rc.1](release-notes-v3.1.0-rc.1.md)), the [v3.0.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.0.2) and its [release notes](release-notes-v3.0.2.md), the [v3.0.1 release notes](release-notes-v3.0.1.md), the [v3.0.0 release notes](release-notes-v3.0.0.md) (the candidates: [v3.0.0-rc.2](release-notes-v3.0.0-rc.2.md), [v3.0.0-rc.1](release-notes-v3.0.0-rc.1.md)), the previous major [v2.0.0 release](https://github.com/KaiaK808/bureau/releases/tag/v2.0.0) and its [release notes](release-notes-v2.0.0.md), the [changelog](../CHANGELOG.md) and the [release process](releases.md). A Bureau major version marks operational changes (v2.0.0: explicit worker ownership; v3: the exit-code contract, see [Upgrade to v3](#upgrade-to-v3)); it does not require configuration schema v2. v3.1 through v3.4 keep that contract; v3.5 adds quiet waits 28/29 and v3.7 adds human holds 30/31, requiring coordinated consumers; see [Upgrade to v3.1](#upgrade-to-v31), [Upgrade to v3.2](#upgrade-to-v32), [Upgrade to v3.3](#upgrade-to-v33), [Upgrade to v3.4](#upgrade-to-v34), [Upgrade to v3.4.1](#upgrade-to-v341), [Upgrade to v3.5](#upgrade-to-v35), [Upgrade to v3.5.1](#upgrade-to-v351), [Upgrade to v3.6](#upgrade-to-v36), [Upgrade to v3.7](#upgrade-to-v37), [Upgrade to v3.8](#upgrade-to-v38), [Upgrade to v3.9](#upgrade-to-v39), [Upgrade to v3.9.2](#upgrade-to-v392), [Upgrade from v3.9.2](#upgrade-from-v392), [Upgrade from v3.10.0](#upgrade-from-v3100), [Upgrade from v3.11.0](#upgrade-from-v3110), [Upgrade from v3.12.0](#upgrade-from-v3120), [Upgrade from v3.12.1](#upgrade-from-v3121), [Upgrade from v3.12.2](#upgrade-from-v3122) and [Upgrade from v3.12.3](#upgrade-from-v3123).
+This guide upgrades installations from the official [KaiaK808/bureau](https://github.com/KaiaK808/bureau) source: legacy untagged installations, v2.0.0 installations, the v3 release candidates, v3.0.0, v3.0.1, v3.0.2, the v3.1 release candidates, v3.1.0, the v3.2 release candidate, v3.2.0, v3.2.1, the v3.3 release candidates, v3.3.0, v3.4.0, v3.4.1, v3.5.0, v3.5.1, v3.6.0, v3.7.0, v3.8.0, v3.9.0, v3.9.2, v3.10.0, v3.11.0, v3.12.0, v3.12.1, v3.12.2, v3.12.3 and v3.13.0 to **Bureau v3.13.1**, planned for 2026-12-19, in release preparation. Tagging and publication remain separate maintainer operations. The commands below require the selected release's source skill. See the [v3.13.1 release notes](release-notes.md), the previous stable [v3.13.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.0) and its [release notes](release-notes-v3.13.0.md), the earlier [v3.12.3 release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.3) and its [release notes](release-notes-v3.12.3.md), the earlier [v3.12.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.2) and its [release notes](release-notes-v3.12.2.md), the earlier [v3.12.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.1) and its [release notes](release-notes-v3.12.1.md), the earlier [v3.12.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.12.0) and its [release notes](release-notes-v3.12.0.md), the earlier [v3.11.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.11.0) and its [release notes](release-notes-v3.11.0.md), the earlier [v3.10.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.10.0) and its [release notes](release-notes-v3.10.0.md), the earlier [v3.9.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.2) and its [release notes](release-notes-v3.9.2.md), the earlier [v3.9.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.9.0) and its [release notes](release-notes-v3.9.0.md), the earlier [v3.8.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.8.0) and its [release notes](release-notes-v3.8.0.md), the earlier [v3.7.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.7.0) and its [release notes](release-notes-v3.7.0.md), the earlier [v3.6.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.6.0) and its [release notes](release-notes-v3.6.0.md), the earlier [v3.5.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.1) and its [release notes](release-notes-v3.5.1.md), the earlier [v3.5.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.5.0) and its [release notes](release-notes-v3.5.0.md), the earlier [v3.4.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.1) and its [release notes](release-notes-v3.4.1.md), the earlier [v3.4.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.4.0) and its [release notes](release-notes-v3.4.0.md), the [v3.3.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.3.0) and its [release notes](release-notes-v3.3.0.md) (the candidates: [v3.3.0-rc.2](release-notes-v3.3.0-rc.2.md), [v3.3.0-rc.1](release-notes-v3.3.0-rc.1.md)), the [v3.2.1 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.1) and its [release notes](release-notes-v3.2.1.md), the [v3.2.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.2.0) and its [release notes](release-notes-v3.2.0.md) (the candidate: [v3.2.0-rc.1](release-notes-v3.2.0-rc.1.md)), the [v3.1.0 release](https://github.com/KaiaK808/bureau/releases/tag/v3.1.0) and its [release notes](release-notes-v3.1.0.md) (the candidates: [v3.1.0-rc.2](release-notes-v3.1.0-rc.2.md), [v3.1.0-rc.1](release-notes-v3.1.0-rc.1.md)), the [v3.0.2 release](https://github.com/KaiaK808/bureau/releases/tag/v3.0.2) and its [release notes](release-notes-v3.0.2.md), the [v3.0.1 release notes](release-notes-v3.0.1.md), the [v3.0.0 release notes](release-notes-v3.0.0.md) (the candidates: [v3.0.0-rc.2](release-notes-v3.0.0-rc.2.md), [v3.0.0-rc.1](release-notes-v3.0.0-rc.1.md)), the previous major [v2.0.0 release](https://github.com/KaiaK808/bureau/releases/tag/v2.0.0) and its [release notes](release-notes-v2.0.0.md), the [changelog](../CHANGELOG.md) and the [release process](releases.md). A Bureau major version marks operational changes (v2.0.0: explicit worker ownership; v3: the exit-code contract, see [Upgrade to v3](#upgrade-to-v3)); it does not require configuration schema v2. v3.1 through v3.4 keep that contract; v3.5 adds quiet waits 28/29 and v3.7 adds human holds 30/31, requiring coordinated consumers; see [Upgrade to v3.1](#upgrade-to-v31), [Upgrade to v3.2](#upgrade-to-v32), [Upgrade to v3.3](#upgrade-to-v33), [Upgrade to v3.4](#upgrade-to-v34), [Upgrade to v3.4.1](#upgrade-to-v341), [Upgrade to v3.5](#upgrade-to-v35), [Upgrade to v3.5.1](#upgrade-to-v351), [Upgrade to v3.6](#upgrade-to-v36), [Upgrade to v3.7](#upgrade-to-v37), [Upgrade to v3.8](#upgrade-to-v38), [Upgrade to v3.9](#upgrade-to-v39), [Upgrade to v3.9.2](#upgrade-to-v392), [Upgrade from v3.9.2](#upgrade-from-v392), [Upgrade from v3.10.0](#upgrade-from-v3100), [Upgrade from v3.11.0](#upgrade-from-v3110), [Upgrade from v3.12.0](#upgrade-from-v3120), [Upgrade from v3.12.1](#upgrade-from-v3121), [Upgrade from v3.12.2](#upgrade-from-v3122), [Upgrade from v3.12.3](#upgrade-from-v3123) and [Upgrade from v3.13.0](#upgrade-from-v3130).
 
 ## Implementation decision holds
 
@@ -59,10 +59,10 @@ git -C "$BUREAU_SOURCE" rev-parse HEAD
 
 For a Codex-only install, the entry point may be `~/.agents/skills/bureau-init` or a configured skill directory. Follow its link to the actual source clone. Record the previous commit and branch/tag privately for rollback; `describe` alone may name a nearby tag instead of the installed commit.
 
-Confirm that `origin` identifies the official `KaiaK808/bureau` repository (HTTPS or SSH). Preserve local source changes before continuing; do not reset the skill clone. Use a clean checkout to select the published release's exact tag (`v3.13.0` for this release, `v3.12.3` for the previous stable release, `v3.12.2`, `v3.12.1`, `v3.12.0`, `v3.11.0`, `v3.10.0`, `v3.9.2`, `v3.9.0`, `v3.8.0`, `v3.7.0`, `v3.6.0`, `v3.5.1`, `v3.5.0`, `v3.4.1`, `v3.4.0`, `v3.3.0`, `v3.2.1`, `v3.2.0`, `v3.1.0`, `v3.0.2`, `v3.0.1`, `v3.0.0` or `v2.0.0` for an earlier one):
+Confirm that `origin` identifies the official `KaiaK808/bureau` repository (HTTPS or SSH). Preserve local source changes before continuing; do not reset the skill clone. Use a clean checkout to select the published release's exact tag (`v3.13.1` once published for this release, `v3.13.0` for the previous stable release, `v3.12.3`, `v3.12.2`, `v3.12.1`, `v3.12.0`, `v3.11.0`, `v3.10.0`, `v3.9.2`, `v3.9.0`, `v3.8.0`, `v3.7.0`, `v3.6.0`, `v3.5.1`, `v3.5.0`, `v3.4.1`, `v3.4.0`, `v3.3.0`, `v3.2.1`, `v3.2.0`, `v3.1.0`, `v3.0.2`, `v3.0.1`, `v3.0.0` or `v2.0.0` for an earlier one):
 
 ```sh
-BUREAU_RELEASE=v3.13.0 # or v3.12.3, v3.12.2, v3.12.1, v3.12.0, v3.11.0, v3.10.0, v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0
+BUREAU_RELEASE=v3.13.1 # once published, or v3.13.0, v3.12.3, v3.12.2, v3.12.1, v3.12.0, v3.11.0, v3.10.0, v3.9.2, v3.9.0, v3.8.0, v3.7.0, v3.6.0, v3.5.1, v3.5.0, v3.4.1, v3.4.0, v3.3.0, v3.2.1, v3.2.0, v3.1.0, v3.0.2, v3.0.1, v3.0.0, v2.0.0
 git -C "$BUREAU_SOURCE" fetch origin tag "$BUREAU_RELEASE" &&
 git -C "$BUREAU_SOURCE" switch --detach "refs/tags/$BUREAU_RELEASE" &&
 git -C "$BUREAU_SOURCE" rev-parse HEAD
@@ -72,9 +72,162 @@ Stop if fetching fails, especially if an existing local tag conflicts with the r
 
 An intentionally `main`-tracking installation can instead use `git pull --ff-only` when its checkout is clean and its upstream is the official `origin/main`. This follows ongoing development rather than pinning a release. If the source is an archive-origin checkout, an unrelated history or a plain copied directory, keep it intact and install a separate official clone from the [installation guide](../README.md#install); review how the loaded skill entry point should move before replacing any link. Do not merge unrelated histories or change the old checkout's remote as an upgrade shortcut.
 
+## Upgrade from v3.13.0
+
+**v3.13.1**, planned for **2026-12-19**, is a patch release on v3.13.0, in release preparation. Its [release notes](release-notes.md) describe compatible fixes only. No Bureau configuration key, default, protocol value or dependency changes. Configuration schema versions 1 and 2, the v3 exit vocabulary, Spec Kit 1.2.2 and the current-workspace prepare/finish protocol remain unchanged. Apply this procedure once v3.13.1 is published.
+
+**From v3.12.x or earlier.** Follow the [v3.13.0 upgrade](#upgrade-from-v3123) and its cumulative prerequisites first. You can resync once to v3.13.1 without installing v3.13.0 separately if you complete every v3.13.0 step. For that combined upgrade, select v3.13.1 for the drift comparison. Move custom agent `gh` calls to trusted shell steps, review open PRs and check history requirements before the resync. Use the complete v3.13.1 scripts for step 6 of the v3.13.0 procedure, apply the Git guidance below and finish that procedure's diagnostics, recovery, qualification and restart with fresh sessions.
+
+1. **Pause, drain and preserve work.** From each adopting repository root, pause dispatch and inspect active owners.
+
+   ```sh
+   python3 -B scripts/bureau-runtime.py pause
+   python3 -B scripts/bureau-runtime.py status
+   git worktree list
+   ```
+
+   Let active stages finish, then stop the existing launcher, scheduler, shepherds, queue loops, dispatchers and supervisors through their normal controls. For the standard tmux launcher, run `tmux list-sessions`, set `BUREAU_SESSION` to the actual session and run `tmux kill-session -t "$BUREAU_SESSION"`. Run runtime status again and confirm that all workers and providers exited. Follow the [private inventory and backup recipe](#before-changing-an-adopting-repository). Preserve unfinished work, untracked and ignored files, local commits, customized scripts, installer records, user instructions, Spec Kit assets and constitution, shared holds and evidence. Keep drivers stopped until step 5.
+
+2. **Select the source and compare installed script drift first.** Follow [source selection](#select-the-source-release) to record the previous source commit, select published `v3.13.1` in the actual loaded source skill and refresh assistant discovery. With `BUREAU_SOURCE` set to that clone, run the comparison from the adopting repository root before any resync.
+
+   ```sh
+   git -C "$BUREAU_SOURCE" describe --tags --always --dirty
+   diff -ru "$BUREAU_SOURCE/templates/scripts" scripts
+   ```
+
+   A diff exit of 1 means there are differences to review. Reconcile installation-specific fixes before replacement and preserve them in the upgraded scripts. The [v3.13.0 publication record](release-notes-v3.13.0.md) itself needs only the source checkout update, with no separate adopter resync or compatibility change.
+
+3. **Preview and apply the complete scripts scope as one set.** Use `/bureau-init --resync-scripts` (`$bureau-init --resync-scripts` in Codex). For an explicit preview, set `BUREAU_TARGET` to the installed target (`claude`, `codex` or `both`).
+
+   ```sh
+   BUREAU_TARGET=claude # replace with the installed target
+   python3 -B "$BUREAU_SOURCE/scripts/bureau_install.py" assets \
+     --repo "$PWD" --target "$BUREAU_TARGET" --scope scripts
+   ```
+
+   Review conflicts against the drift comparison and private backup. For each individually approved replacement, add its path-specific option, such as `--overwrite scripts/bureau-boundary.py`, to both preview and apply. Preview again with the exact selected options and resolve every conflict before applying.
+
+   ```sh
+   python3 -B "$BUREAU_SOURCE/scripts/bureau_install.py" assets \
+     --repo "$PWD" --target "$BUREAU_TARGET" --scope scripts --apply
+   ```
+
+   Install `bureau-boundary.py` and `bureau-review-config.py` together with the rest of the scripts. No interfaces, CI or workflows resync is required. `/bureau-init --update` remains configuration-only and cannot install this fix.
+
+4. **Keep the Bureau configuration and check the Git environment.** No `.bureau.json` change or dependency installation is required. Existing optional features remain opt-in. Move any `http.extraHeader` set only via `GIT_CONFIG` to global or repository configuration. Only `git config` honors that file override. Preparation ignores it when resolving the destination, pinning the transport configuration and inspecting askpass.
+
+   **Exit 24 during preparation.** Filtering GitHub tokens and copies of their values must preserve repository discovery. If filtering changes which repository Git finds, correct the launch environment so the local read and publication use the same repository. Preparation also stops with 24 if the two configurations differ in either direction for any of the seven protected settings (`core.ignoreCase`, `core.precomposeUnicode`, `core.sparseCheckout`, `core.sparseCheckoutCone`, `core.bare`, `core.excludesFile` and `core.worktree`). Both configurations must list these settings in the same order, with the same origin and literal value for each occurrence and the same number of occurrences. Even an overridden entry counts.
+
+   `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_GLOBAL` can add a setting only the publication environment sees. A header-only `GIT_CONFIG_GLOBAL` can hide a global setting the local read still sees. Make both configurations agree by moving the setting into repository configuration or including the original global configuration from the header file. Then prepare a fresh stage because retries of the same stage still return 24.
+
+   Run diagnostics for the mode you use from the trusted launch environment. Keep the output private and remove credentials before sharing it. These checks do not prove live GitHub authentication.
+
+   ```sh
+   bash scripts/bureau-status.sh --config
+   python3 -B scripts/bureau-doctor.py --mode background
+   # App-only alternative
+   python3 -B scripts/bureau-doctor.py --mode app
+   python3 -B scripts/bureau-runtime.py status
+   ```
+
+5. **Qualify one ticket before restarting dispatch.** Resolve holds through their owning recovery procedures and confirm every old driver and provider has stopped. Keep schedulers and recurring automation stopped. Select one representative ticket and use a fresh session for the installed mode. Never reuse a pre-upgrade stage pin.
+
+   **Background.** Set `ISSUE` to an eligible ticket that still needs review. The shepherd checks the pause flag on each loop and exits 25 if set. With all schedulers stopped, unpause only for this foreground run, then pause again before inspection. `--respect-config` honors the same stage settings as normal dispatch.
+
+   Run the block from the repository root. Keep other Bureau runs stopped across all worktrees sharing the Git common directory. The command creates a private marker and waits one second before launch so the run has a later timestamp even on filesystems with one-second resolution. After the run it lists the boundary files modified since the marker and flags invalidations. Keep these records private.
+
+   ```sh
+   (
+     set -e
+     : "${ISSUE:?Set the representative eligible ticket identifier}"
+     marker=$(mktemp)
+     trap 'rm -f "$marker"' EXIT
+     sleep 1
+     python3 -B scripts/bureau-runtime.py unpause
+     BUREAU_QUALIFY_RC=0
+     bash scripts/shepherd.sh --no-tmux --no-merge --respect-config "$ISSUE" || BUREAU_QUALIFY_RC=$?
+     python3 -B scripts/bureau-runtime.py pause
+     python3 -B scripts/bureau-runtime.py status
+     printf 'Representative run exit: %s\n' "$BUREAU_QUALIFY_RC"
+     common=$(git rev-parse --git-common-dir)
+     python3 -I -B - "$marker" "$common/bureau/agent-boundaries" <<'PY'
+   import json, sys
+   from pathlib import Path
+
+   def strict(pairs):
+       value = {}
+       for key, item in pairs:
+           if key in value:
+               raise ValueError("duplicate field")
+           value[key] = item
+       return value
+
+   def constant(name):
+       raise ValueError("non-standard constant " + name)
+
+   def classify(path):
+       text = path.read_text(encoding="utf-8")
+       if path.name.endswith(".events.jsonl"):
+           for line in text.splitlines():
+               event = json.loads(line, object_pairs_hook=strict, parse_constant=constant)
+               if type(event) is not dict or type(event.get("operation", "")) is not str:
+                   return "incomplete"
+               if event.get("operation") == "remote_changed":
+                   return "invalidated"
+           return ""
+       state = json.loads(text, object_pairs_hook=strict, parse_constant=constant)
+       blocked = state.get("blocked") if type(state) is dict else None
+       if type(blocked) is not int:
+           return "incomplete"
+       return {0: "", 20: "invalidated", 25: "held"}.get(blocked, "incomplete")
+
+   marker, root = map(Path, sys.argv[1:])
+   saw_state = False
+   kinds = set()
+   try:
+       start = marker.stat().st_mtime_ns
+       paths = sorted(root.iterdir())
+   except OSError:
+       sys.exit("Qualification incomplete; prepare a fresh stage and qualify again")
+   for path in paths:
+       try:
+           if not path.name.endswith((".json", ".events.jsonl")) or path.stat().st_mtime_ns <= start:
+               continue
+           saw_state = saw_state or path.suffix == ".json"
+           kind = classify(path)
+       except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+           kind = "incomplete"
+       print(path, kind or "ok")
+       kinds.add(kind)
+   if "held" in kinds:
+       sys.exit("Reject run because the boundary holds for a human")
+   if "invalidated" in kinds:
+       sys.exit("Reject run because preparation was invalidated")
+   if "incomplete" in kinds or not saw_state:
+       sys.exit("Qualification incomplete; prepare a fresh stage and qualify again")
+   PY
+   )
+   ```
+
+   **Check the review stop.** Exit 20 alone is ambiguous. Require both exit 20 and a fresh `APPROVE` from this run for the open PR's current head and target. In automatic merge mode, the ticket stays in `Build Review` and the review prints `Review complete; stopped before merge.` In manual merge mode, approval moves the ticket to `Merge` and the shepherd reports `halting per --no-merge`. Inspect the GitHub and ref snapshots, verify the intended destination and protected-path result, and match the [trusted publication proof](configuration.md#protected-publication-validation) to the exact PR head.
+
+   **Invalidated preparation.** If the configured repository base advances during shadow verification, the PR head and target can stay unchanged. Review can still produce a fresh `APPROVE` and exit 20. Require the boundary check above to succeed. Under `<git common dir>/bureau/agent-boundaries/`, accept the run only if every changed `<key>.json` state has the integer `"blocked": 0` and no event in a changed `<key>.events.jsonl` has `"operation": "remote_changed"`. A state with `"blocked": 20` or a `remote_changed` event means invalidated preparation. A state with `"blocked": 25` is a hold for a human and takes precedence; resolve it through its recovery procedure before anything else. Any other value, such as 18 after a failed remote or GitHub read, duplicate fields, `NaN` or `Infinity`, an event operation that is not a string, missing fresh state, a missing boundary directory or unreadable records leave qualification incomplete; prepare a fresh stage and qualify again. The check reads the run outcome from these records and does not repeat Bureau's full validation of the state; private-state tampering stays outside the boundary, as the [known limitations](release-notes.md#known-limitations) state. Session cleanup and holds preserve both files when present. A clean run may have no event file.
+
+   **Additional diagnostics.** Watch stderr and the temporary merge gate report (`bureau-merge-gate.*`) during the run. The shepherd deletes the report on exit. The review pipeline redirects stderr to `correctness.stderr`, `security.stderr`, `performance.stderr`, `*.late.stderr`, `merge.stderr` and `verifier-*.prompt.stderr` in its temporary directory (`$REVIEW_TMP`). On review exit 20, look for the path after `Specialist outputs preserved at`. On review exits 0, 2 and 29, the pipeline removes that directory. Also reject the run if any stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`. After invalidation, prepare a fresh stage against the current base and qualify again.
+
+   **Disabled stage.** A disabled stage hands off with exit 20 and leaves review qualification incomplete. Its dispatch message starts with `[shepherd] $STAGE is disabled` and ends with `handing off (exit 20)`. Starting in `Build` with `implement` disabled or reaching `Spec` with `spec` disabled returns 20 without that message. Follow the configured handoff and qualify again through review. Keep dispatch paused while investigating any other stop.
+
+   **App only.** Leave dispatch paused and recurring automation stopped. In a fresh stage session, follow the [app prepare/finish recipe](stage-protocol.md#app-stages) for the selected ticket through `code_review` without `--allow-merge`. Confirm that `finish` recorded `complete` and `APPROVE` at the prepared HEAD and that the ticket remains in `Build Review`.
+
+   **Restart only after accepting the result.** Resolve outstanding holds and record what you observed separately from [release validation](release-notes.md#validation). While dispatch is paused, restart the existing launcher or scheduler with the complete script set and fresh sessions. Use `bash scripts/start-agents.sh` for the standard background launcher. For app-only operation, resume the existing automation with a fresh stage session.
+
+   After a successful restart, run `python3 -B scripts/bureau-runtime.py unpause` and `python3 -B scripts/bureau-runtime.py status`.
+
+**Rollback to v3.13.0.** Pause dispatch, drain and stop drivers as in step 1. Follow [restore the pre-upgrade installation](#restore-the-pre-upgrade-installation) with the recorded previous source commit, complete asset set and installer records. Preserve later work, shared holds and evidence. No Bureau configuration reversal or dependency downgrade is required. Reconcile ownership and remote refs, run the restored diagnostics and restart with fresh sessions before resuming dispatch. Returning to v3.13.0 can expose GitHub tokens to local Git filters again. Rollback cannot undo a credential disclosure or remote write.
+
 ## Upgrade from v3.12.3
 
-**v3.13.0** is a minor release on v3.12.3, published on **2026-12-18** as the latest [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.0). The GitHub CLI boundary, protected-path validation and exact-head publication-proof merge gate become mandatory after scripts resync. Only `repo.boundary_history` adds optional configuration overrides; no other configuration change or new dependency is required. Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. See the [release notes](release-notes.md) for change-level validation limits.
+**v3.13.0** is a minor release on v3.12.3, published on **2026-12-18** as a [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.0). The GitHub CLI boundary, protected-path validation and exact-head publication-proof merge gate become mandatory after scripts resync. Only `repo.boundary_history` adds optional configuration overrides; no other configuration change or new dependency is required. Configuration schema versions 1 and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace prepare/finish protocol remain. See the [release notes](release-notes-v3.13.0.md) for change-level validation limits.
 
 Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.1 upgrade](#upgrade-from-v3120), [v3.12.2 upgrade](#upgrade-from-v3121) and [v3.12.3 upgrade](#upgrade-from-v3122) sections as applicable, then this procedure.
 
@@ -207,31 +360,106 @@ Operators still on v3.12.0, v3.12.1 or v3.12.2 first follow the existing [v3.12.
 
    Treat diagnostic output as private and redact credentials before sharing. The report is optional, read-only and local, takes no lock and adds no startup gate. A printed report returns 0 even with leftovers; usage/repository errors return nonzero. Save partial work, including untracked and ignored files, confirm all writers stopped and inspect the report in hold, lease, merge commit, worktree order. It never signals a process or clears ownership and prints no command that moves, removes or resets a folder. Split-index checkouts skip status, so check uncommitted, untracked and ignored files by hand. Malformed/unreadable records and uncertain owners require inspection. Follow [recovery guidance](troubleshooting.md#sigkill-left-a-process-hold-at-restart), preserve evidence and resolve holds through their owning procedure before releasing or reusing anything; resync does not clear holds. Stricter state validation now rejects malformed/unknown fields and missing pins, with 24 for establishment and 18 for unusable remote/PR state; known human holds stay 25. Narrow legacy no-PR snapshot normalization does not authorize stale-session reuse.
 
-8. **Start fresh boundary sessions, qualify one ticket, then restart drivers and dispatch.** Confirm every old driver/provider has stopped and the complete script set is installed. Keep schedulers stopped while qualifying one selected ticket in a fresh session so frozen validators, private checksums and history stores agree. For background operation, set `ISSUE` to the representative eligible ticket and run through review without automatic merge:
+8. **Qualify one ticket before restarting dispatch.** Confirm every old driver and provider has stopped and the complete script set is installed. Keep schedulers and recurring automation stopped. Select one representative ticket and use a fresh session so frozen validators, private checksums and history stores agree.
+
+   **Background.** Set `ISSUE` to an eligible ticket that still needs review. The shepherd checks the pause flag on each loop and exits 25 if set. With all schedulers stopped, unpause only for this foreground run, then pause again before inspection. `--respect-config` honors the same stage settings as normal dispatch.
+
+   Run the block from the repository root. Keep other Bureau runs stopped across all worktrees sharing the Git common directory. The command creates a private marker and waits one second before launch so the run has a later timestamp even on filesystems with one-second resolution. After the run it lists the boundary files modified since the marker and flags invalidations. Keep these records private.
 
    ```sh
-   : "${ISSUE:?Set the representative eligible ticket identifier}"
-   python3 -B scripts/bureau-runtime.py unpause
-   BUREAU_QUALIFY_RC=0
-   bash scripts/shepherd.sh --no-tmux --no-merge "$ISSUE" || BUREAU_QUALIFY_RC=$?
-   python3 -B scripts/bureau-runtime.py pause
-   python3 -B scripts/bureau-runtime.py status
-   printf 'Representative run exit: %s\n' "$BUREAU_QUALIFY_RC"
+   (
+     set -e
+     : "${ISSUE:?Set the representative eligible ticket identifier}"
+     marker=$(mktemp)
+     trap 'rm -f "$marker"' EXIT
+     sleep 1
+     python3 -B scripts/bureau-runtime.py unpause
+     BUREAU_QUALIFY_RC=0
+     bash scripts/shepherd.sh --no-tmux --no-merge --respect-config "$ISSUE" || BUREAU_QUALIFY_RC=$?
+     python3 -B scripts/bureau-runtime.py pause
+     python3 -B scripts/bureau-runtime.py status
+     printf 'Representative run exit: %s\n' "$BUREAU_QUALIFY_RC"
+     common=$(git rev-parse --git-common-dir)
+     python3 -I -B - "$marker" "$common/bureau/agent-boundaries" <<'PY'
+   import json, sys
+   from pathlib import Path
+
+   def strict(pairs):
+       value = {}
+       for key, item in pairs:
+           if key in value:
+               raise ValueError("duplicate field")
+           value[key] = item
+       return value
+
+   def constant(name):
+       raise ValueError("non-standard constant " + name)
+
+   def classify(path):
+       text = path.read_text(encoding="utf-8")
+       if path.name.endswith(".events.jsonl"):
+           for line in text.splitlines():
+               event = json.loads(line, object_pairs_hook=strict, parse_constant=constant)
+               if type(event) is not dict or type(event.get("operation", "")) is not str:
+                   return "incomplete"
+               if event.get("operation") == "remote_changed":
+                   return "invalidated"
+           return ""
+       state = json.loads(text, object_pairs_hook=strict, parse_constant=constant)
+       blocked = state.get("blocked") if type(state) is dict else None
+       if type(blocked) is not int:
+           return "incomplete"
+       return {0: "", 20: "invalidated", 25: "held"}.get(blocked, "incomplete")
+
+   marker, root = map(Path, sys.argv[1:])
+   saw_state = False
+   kinds = set()
+   try:
+       start = marker.stat().st_mtime_ns
+       paths = sorted(root.iterdir())
+   except OSError:
+       sys.exit("Qualification incomplete; prepare a fresh stage and qualify again")
+   for path in paths:
+       try:
+           if not path.name.endswith((".json", ".events.jsonl")) or path.stat().st_mtime_ns <= start:
+               continue
+           saw_state = saw_state or path.suffix == ".json"
+           kind = classify(path)
+       except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+           kind = "incomplete"
+       print(path, kind or "ok")
+       kinds.add(kind)
+   if "held" in kinds:
+       sys.exit("Reject run because the boundary holds for a human")
+   if "invalidated" in kinds:
+       sys.exit("Reject run because preparation was invalidated")
+   if "incomplete" in kinds or not saw_state:
+       sys.exit("Qualification incomplete; prepare a fresh stage and qualify again")
+   PY
+   )
    ```
 
-   Exit 20 is the requested stop before merge, not a completed merge; inspect any other stop before continuing. Inspect the ticket's GitHub/ref snapshots, protected-path result and exact-head publication proof, obtain fresh review and resolve outstanding holds before unattended dispatch. For app-only operation, unpause and qualify the selected ticket through review in the current assistant's fresh stage session with recurring automation stopped, then pause and inspect status as above. These paths qualify only what was actually observed. Record the result separately from diagnostics and the [v3.13.0 release validation](release-notes.md#validation).
+   **Check the review stop.** Exit 20 alone is ambiguous. Require both exit 20 and a fresh `APPROVE` from this run for the open PR's current head and target. In automatic merge mode, the ticket stays in `Build Review` and the review prints `Review complete; stopped before merge.` In manual merge mode, approval moves the ticket to `Merge` and the shepherd reports `halting per --no-merge`. Inspect the GitHub and ref snapshots, verify the intended destination and protected-path result, and match the [trusted publication proof](configuration.md#protected-publication-validation) to the exact PR head.
 
-   Once the representative result is accepted, restart the installation's existing launcher/scheduler with fresh sessions. For the standard background launcher, while still paused:
+   **Invalidated preparation.** If the configured repository base advances during shadow verification, the PR head and target can stay unchanged. Review can still produce a fresh `APPROVE` and exit 20. Require the boundary check above to succeed. Under `<git common dir>/bureau/agent-boundaries/`, accept the run only if every changed `<key>.json` state has the integer `"blocked": 0` and no event in a changed `<key>.events.jsonl` has `"operation": "remote_changed"`. A state with `"blocked": 20` or a `remote_changed` event means invalidated preparation. A state with `"blocked": 25` is a hold for a human and takes precedence; resolve it through its recovery procedure before anything else. Any other value, such as 18 after a failed remote or GitHub read, duplicate fields, `NaN` or `Infinity`, an event operation that is not a string, missing fresh state, a missing boundary directory or unreadable records leave qualification incomplete; prepare a fresh stage and qualify again. The check reads the run outcome from these records and does not repeat Bureau's full validation of the state; private-state tampering stays outside the boundary, as the [known limitations](release-notes.md#known-limitations) state. Session cleanup and holds preserve both files when present. A clean run may have no event file.
+
+   **Additional diagnostics.** Watch stderr and the temporary merge gate report (`bureau-merge-gate.*`) during the run. The shepherd deletes the report on exit. The review pipeline redirects stderr to `correctness.stderr`, `security.stderr`, `performance.stderr`, `*.late.stderr`, `merge.stderr` and `verifier-*.prompt.stderr` in its temporary directory (`$REVIEW_TMP`). On review exit 20, look for the path after `Specialist outputs preserved at`. On review exits 0, 2 and 29, the pipeline removes that directory. Also reject the run if any stderr contains `Remote base changed independently during the agent stage; publication stopped` or the report starts with `preparation-invalidated`. After invalidation, prepare a fresh stage against the current base and qualify again.
+
+   **Disabled stage.** A disabled stage hands off with exit 20 and leaves review qualification incomplete. Its dispatch message starts with `[shepherd] $STAGE is disabled` and ends with `handing off (exit 20)`. Starting in `Build` with `implement` disabled or reaching `Spec` with `spec` disabled returns 20 without that message. Follow the configured handoff and qualify again through review. Keep dispatch paused while investigating any other stop.
+
+   **App only.** Leave dispatch paused and recurring automation stopped. In a fresh stage session, follow the [app prepare/finish recipe](stage-protocol.md#app-stages) for the selected ticket through `code_review` without `--allow-merge`. Confirm that `finish` recorded `complete` and `APPROVE` at the prepared HEAD and that the ticket remains in `Build Review`.
+
+   **Restart only after accepting the result.** Resolve outstanding holds and record what you observed separately from diagnostics and the [v3.13.0 release validation](release-notes-v3.13.0.md#validation). While dispatch is paused, restart the existing launcher or scheduler with the complete script set and fresh sessions. For the standard background launcher, run the following commands.
 
    ```sh
-   bash scripts/start-agents.sh
-   python3 -B scripts/bureau-runtime.py status
-   python3 -B scripts/bureau-runtime.py unpause
+   bash scripts/start-agents.sh &&
+     python3 -B scripts/bureau-runtime.py unpause &&
+     python3 -B scripts/bureau-runtime.py status
    ```
 
    For app-only operation, resume the existing automation with a fresh stage session instead of starting background agents, then run `python3 -B scripts/bureau-runtime.py unpause` and `python3 -B scripts/bureau-runtime.py status`. Running loops source helpers at startup; resync alone cannot refresh them. Preserve held checkouts in full. Session history is removed on holds and after the last publication/confirmation, including EXIT preservation; dead-owner stores older than 24 hours are pruned on later preparation. Abnormal termination, removal failures, locked stores and live/reused owner PIDs may delay cleanup; do not delete private state to grant permission.
 
-   The [v3.13.0 release validation](release-notes.md#validation) records both full gate suites and the available CI results. No adopting repository has resynced to v3.13.0. The maintained adopter has the resync steps from v3.12.3 and will resync after its maintainer gives the go-ahead. It will qualify the resync on its next Claude QA stage. A second adopting repository will stay on an earlier release until its next change.
+   The [v3.13.0 release validation](release-notes-v3.13.0.md#validation) records both full gate suites and the available CI results. No adopting repository has resynced to v3.13.0. The maintained adopter has the resync steps from v3.12.3 and will resync after its maintainer gives the go-ahead. It will qualify the resync on its next Claude QA stage. A second adopting repository will stay on an earlier release until its next change.
 
 **Source-repository maintainers only.** This publication record follows the tag on main. The manual was regenerated with `python3 -B scripts/render_docs.py`, which defaults to `--ref main` for repository links. The Pages [run 50301720817](https://github.com/KaiaK808/bureau/actions/runs/50301720817) on `90eb18f` succeeded. Adopters need no Pages or workflow action. The publication record itself requires only a source checkout update. The scripts resync in step 6 applies to the release.
 
