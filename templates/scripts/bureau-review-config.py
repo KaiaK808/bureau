@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 import posixpath
 import re
 import subprocess
+import time
 
 INSTRUCTIONS = {'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'AGENTS.override.md'}
 DIRECTORIES = {'.claude', '.codex', '.agents'}
@@ -96,10 +97,11 @@ def imported_from(path, text, entries=(), repo=None):
 
 
 class Blobs:
-    def __init__(self, commit, repo, import_root=None, env=None):
+    def __init__(self, commit, repo, import_root=None, env=None, *, deadline=None):
         if not isinstance(commit, str) or not re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', commit):
             raise ValueError('a pinned base commit is required')
         self.repo = repo
+        self.deadline = deadline
         self.env = os.environ if env is None else env
         self.import_root = import_root or repo
         self.entries = {}
@@ -109,8 +111,10 @@ class Blobs:
                 self.entries[os.fsdecode(name)] = meta.decode('ascii').split()
 
     def git(self, *args):
+        timeout = 10 if self.deadline is None else self.deadline - time.monotonic()
+        if timeout <= 0: raise TimeoutError('budget exhausted')
         return subprocess.check_output(['git', '--no-replace-objects', '-C', str(self.repo), *args],
-                                       stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                                       stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout,
                                        env={**self.env, 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0'})
 
     def read(self, path):

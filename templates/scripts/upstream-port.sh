@@ -100,6 +100,7 @@ fi
 # shellcheck source=scripts/bureau-config.sh
 # shellcheck disable=SC1091
 source "$BUREAU_CONFIG_SH"
+bureau_test_wrapper_init || exit 24
 
 # Ephemeral tempfiles. Registered for cleanup on EXIT regardless of which path
 # the script exits through (success, guard failure, conflict, build/test fail).
@@ -111,6 +112,7 @@ _upstream_cleanup() {
   local rc=$?
   bureau_boundary_session_ending
   bureau_boundary_session_cleanup
+  bureau_test_wrapper_cleanup
   rm -f "$TMP_DIFF" "$TMP_BUILD_LOG" "$TMP_TEST_LOG" || true
   return "$rc"
 }
@@ -689,8 +691,15 @@ bureau_untrusted_env --check || on_failure "$EXIT_GH_FAILED" "untrusted_env"
 # Step 10 — release build.
 # --------------------------------------------------------------------------
 log_step "$PORT_BUILD_CMD"
-if ! (cd "$PORT_WORK_DIR" && bureau_untrusted_env bash --noprofile --norc -o pipefail -c "$PORT_BUILD_CMD") \
-    >"$TMP_BUILD_LOG" 2>&1; then
+PORT_BUILD_RC=0
+if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+  bureau_wrapper_begin || exit 24
+  (cd "$PORT_WORK_DIR" && _BUREAU_WRAPPER_PREPARED=1 bureau_wrapped_test "" bash --noprofile --norc -o pipefail -c "$PORT_BUILD_CMD") >"$TMP_BUILD_LOG" 2>&1 || PORT_BUILD_RC=$?
+  if bureau_wrapper_stopped; then cat "$TMP_BUILD_LOG" >&2; exit "$PORT_BUILD_RC"; fi
+else
+  (cd "$PORT_WORK_DIR" && bureau_untrusted_env bash --noprofile --norc -o pipefail -c "$PORT_BUILD_CMD") >"$TMP_BUILD_LOG" 2>&1 || PORT_BUILD_RC=$?
+fi
+if [ "$PORT_BUILD_RC" != 0 ]; then
   echo "==> build failed ($PORT_BUILD_CMD)" >&2
   echo "--- last 40 lines of build output ---" >&2
   tail -n 40 "$TMP_BUILD_LOG" >&2
@@ -701,8 +710,15 @@ fi
 # Step 11 — full workspace test suite.
 # --------------------------------------------------------------------------
 log_step "$PORT_TEST_CMD"
-if ! (cd "$PORT_WORK_DIR" && bureau_untrusted_env bash --noprofile --norc -o pipefail -c "$PORT_TEST_CMD") \
-    >"$TMP_TEST_LOG" 2>&1; then
+PORT_TEST_RC=0
+if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+  bureau_wrapper_begin || exit 24
+  (cd "$PORT_WORK_DIR" && _BUREAU_WRAPPER_PREPARED=1 bureau_wrapped_test "" bash --noprofile --norc -o pipefail -c "$PORT_TEST_CMD") >"$TMP_TEST_LOG" 2>&1 || PORT_TEST_RC=$?
+  if bureau_wrapper_stopped; then cat "$TMP_TEST_LOG" >&2; exit "$PORT_TEST_RC"; fi
+else
+  (cd "$PORT_WORK_DIR" && bureau_untrusted_env bash --noprofile --norc -o pipefail -c "$PORT_TEST_CMD") >"$TMP_TEST_LOG" 2>&1 || PORT_TEST_RC=$?
+fi
+if [ "$PORT_TEST_RC" != 0 ]; then
   echo "==> tests failed ($PORT_TEST_CMD)" >&2
   echo "failing tests:" >&2
   # `cargo test` prints `test <crate>::<name> ... FAILED` lines for failures;

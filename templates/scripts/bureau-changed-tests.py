@@ -128,15 +128,32 @@ def sweep(parent, deadline):
 
 @git_context()
 def measure(repo, pinned, config, template, started=None, head=None):
-    deadline = (time.monotonic() if started is None else started) + g.qa_timeout()
+    started = time.monotonic() if started is None else started
+    allowance = g.qa_timeout()
+    try:
+        deadline = started + allowance
+        if deadline <= time.monotonic(): raise TimeoutError('budget exhausted')
+        route = p.test_routing({}, repo, trusted_base=pinned, deadline=deadline)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        record = measurement_record(head, template); record['reason'] = 'budget exhausted'
+        return record
+    except p.UntrustedEnvError as exc:
+        failure = p.GateExecutionError(exc, (24, 'wrapper-policy-unavailable'))
+        failure.reason = 'wrapper-policy-unavailable'
+        failure.record = measurement_record(head, template)
+        failure.record['reason'] = failure.reason
+        raise failure from exc
+    now = route.clock.charged if route else time.monotonic
+    budget_start = route.clock.charged(started) if route else started
+    deadline = budget_start + allowance
     if head is None:
-        remaining = deadline - time.monotonic()
+        remaining = deadline - now()
         if remaining <= 0: raise TimeoutError('budget exhausted')
         command = ['git', '-C', str(repo), 'rev-parse', '--verify', 'HEAD']
         head = subprocess.check_output(command, env=p.process_env(command),
                                        timeout=remaining).decode().strip()
     record = measurement_record(head, template)
-    previous = {}; trees = []; directory = None; lock = None; options = {}; interrupted = False; failure = None
+    previous = {}; trees = []; directory = None; lock = None; options = {"_test_routing": route}; interrupted = False; failure = None
 
     def cancel():
         if directory: deregister(directory)
@@ -146,14 +163,14 @@ def measure(repo, pinned, config, template, started=None, head=None):
         finally: raise Interrupted()
 
     def git(where, *args):
-        remaining = deadline - time.monotonic()
+        remaining = deadline - now()
         if remaining <= 0: raise TimeoutError('budget exhausted')
         command = ['git', '-C', str(where), '--literal-pathspecs', *args]
         return subprocess.check_output(command, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                        env=p.process_env(command), timeout=remaining)
 
     def execute(tree, command, log):
-        remaining = deadline - time.monotonic()
+        remaining = deadline - now()
         if remaining <= 0: raise TimeoutError('budget exhausted')
         options['timeout'] = remaining
         run = os.environ.get('BUREAU_RUN_ID')
@@ -176,8 +193,13 @@ def measure(repo, pinned, config, template, started=None, head=None):
                 outcome = (exc.code, exc.abort) if isinstance(exc, p.GateExecutionError) else (
                     (130, 'kill') if options.get('_gate_cancelled') else (22, None))
                 raise p.GateExecutionError(exc, outcome, uncertain=True) from exc
+            if route and isinstance(exc, p.GateExecutionError): raise
             if options.get('_gate_cancelled'): raise Interrupted()
             raise OSError('execution unavailable')
+        if route and abort and code in (24, 25, 124, 130):
+            failure = p.GateExecutionError(ValueError(abort), (code, abort))
+            failure.reason = abort
+            raise failure
         if options.get('_gate_cancelled') or abort == 'kill': raise Interrupted()
         if abort or code >= 124 or code < 0:
             raise TimeoutError('budget exhausted') if abort == 'timeout' or code == 124 else OSError('execution unavailable')
@@ -218,7 +240,9 @@ def measure(repo, pinned, config, template, started=None, head=None):
         common = (repo / os.fsdecode(git(repo, 'rev-parse', '--git-common-dir')).strip()).resolve()
         root = common / 'bureau'
         parent = root / 'changed-tests'
-        sweep(parent, min(deadline, time.monotonic() + CLEANUP_SECONDS))
+        sweep_deadline = (min(time.monotonic() + deadline - now(), time.monotonic() + CLEANUP_SECONDS) if route
+                          else min(deadline, time.monotonic() + CLEANUP_SECONDS))
+        sweep(parent, sweep_deadline)
         parent.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix='run-', dir=parent))
         lock = (directory / 'lock').open('x'); fcntl.flock(lock, fcntl.LOCK_EX)
@@ -245,7 +269,7 @@ def measure(repo, pinned, config, template, started=None, head=None):
         for index, row in enumerate(usable):
             if interrupted:
                 unmeasured(row, 'interrupted'); continue
-            if time.monotonic() >= deadline:
+            if now() >= deadline:
                 unmeasured(row, 'budget exhausted'); continue
             path = row['path']
             if any((tree / path).is_symlink() or not (tree / path).is_file() for tree in trees):

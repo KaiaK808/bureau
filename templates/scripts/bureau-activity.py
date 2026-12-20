@@ -21,9 +21,10 @@ OWNER_ENV = 'BUREAU_ACTIVITY_OWNER'
 
 
 class Activity:
-    def __init__(self, runner, seconds, child_seconds, clock=time.monotonic):
+    def __init__(self, runner, seconds, child_seconds, clock=time.monotonic, paused=None):
         self.runner, self.seconds, self.child_seconds = runner, seconds, child_seconds
         self.clock = clock
+        self.paused = paused
         self.last = clock()
         self.tools = {}
         self.background = set()
@@ -101,6 +102,7 @@ class Activity:
             if useful: self.last = self.clock()
 
     def expired(self, processes):
+        if self.paused is not None and self.paused(): return False
         with self.lock:
             # Bind once to birth identities, then follow exec and descendants.
             # Sample every tool, including those after an already-live tool.
