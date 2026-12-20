@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="3c0bf056dde4f2f0cd3db849ba21157220cee5ec1592ec7b0b370fad33bc66d4">
+<meta name="bureau-source-sha256" content="7ba1eda0e0454cc97c14e319cfb49a80d04dc5a41778957d2cef50407ec24274">
 <title>stage-protocol · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -446,11 +446,13 @@ origin/HEAD fallback applies only to merge-only reuse resolution.</p>
 2.36+ because the boundary lists worktrees with
 <code>git worktree list --porcelain -z</code>. Earlier docs incorrectly
 listed Git 2.26 as the runtime minimum. The full test suite needs Git
-2.38+ because a merge-only worker test uses
-<code>git merge-tree --write-tree</code>. The fixtures themselves need
-Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
-reuse still requires Git 2.38+. All worktree and preservation rules
-still apply.</p>
+2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+. All
+worktree and preservation rules still apply.</p>
 <p>Pin HEAD and origin's issue tip alongside the base; require origin's
 issue tip to be an ancestor of HEAD. Inspect exactly
 <code>git rev-list &lt;issue-tip&gt;..&lt;HEAD&gt; --not &lt;base-tip&gt;</code>.

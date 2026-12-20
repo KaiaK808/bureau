@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="637373fef02ab7e3fd7614546101b0f11c9844a1572d0d988edc44e762908f5a">
+<meta name="bureau-source-sha256" content="a32594c37300d9a48960292fbc850a31e36f437f5ff44900275b08ddfcd42508">
 <title>troubleshooting · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -188,16 +188,20 @@ states</h3>
 <p>The spec pipeline installs an EXIT trap that routes back to Triage on
 crash. If an issue is genuinely stuck:</p>
 <ol type="1">
-<li>Check <code>logs/escalations.log</code> and the latest issue
-comment. Background escalation sites log after a successful human-label
-update.
-<code>grep ESCALATED logs/escalations.log | grep "$ISSUE"</code>.</li>
-<li>Check <code>logs/queue-&lt;stage&gt;.log</code> for the last
-error.</li>
-<li>Check <code>logs/supervisor-&lt;stage&gt;.log</code> if you're using
-<code>queue-loop-supervised.sh</code>.</li>
-<li>Inspect <code>bureau-runtime.py status</code> and the saved run
-before reconciling state; stale results cannot safely advance it.</li>
+<li><p>Set <code>ISSUE</code> to the full issue identifier and compare
+the latest issue comment with the matching entries in
+<code>logs/escalations.log</code>. Background stages log escalations
+after a successful human-label update. The command checks the event type
+and matches the third tab-separated field exactly.</p>
+<div class="sourceCode" id="cb5"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="fu">awk</span> <span class="at">-F</span> <span class="st">&#39;\t&#39;</span> <span class="at">-v</span> issue=<span class="st">&quot;</span><span class="va">${ISSUE</span><span class="op">:?</span>Set ISSUE to the full issue identifier<span class="va">}</span><span class="st">&quot;</span> <span class="st">&#39;$2 == &quot;ESCALATED&quot; &amp;&amp; $3 == issue&#39;</span> logs/escalations.log</span></code></pre></div></li>
+<li><p>Check <code>logs/queue-&lt;stage&gt;.log</code> for the last
+error.</p></li>
+<li><p>Check <code>logs/supervisor-&lt;stage&gt;.log</code> if you're
+using <code>queue-loop-supervised.sh</code>.</p></li>
+<li><p>Inspect <code>bureau-runtime.py status</code> and the saved run
+before reconciling state; stale results cannot safely advance
+it.</p></li>
 </ol>
 <p>If the issue was in Build and crashed, the worktree under
 <code>.worktrees/queue-implement/</code> may have uncommitted work.
@@ -315,10 +319,10 @@ id="exit-11-worktree-dirty--uncommitted-changes-block-progression">Exit
 11 (worktree-dirty) · uncommitted changes block progression</h3>
 <p>The stage requires a clean checkout but finds local changes, possibly
 preserved from an interruption.</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> scripts/bureau-runtime.py status</span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> worktree list</span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Inspect the exact workspace reported by the run:</span></span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_WORKSPACE</span><span class="st">&quot;</span> status <span class="at">--short</span></span></code></pre></div>
+<div class="sourceCode" id="cb6"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> scripts/bureau-runtime.py status</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> worktree list</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Inspect the exact workspace reported by the run:</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> <span class="at">-C</span> <span class="st">&quot;</span><span class="va">$BUREAU_WORKSPACE</span><span class="st">&quot;</span> status <span class="at">--short</span></span></code></pre></div>
 <p>Inspect the owner and save the work before deciding how to resume.
 Existing unregistered workers and app checkouts cannot be made
 disposable by clearing files. Do not reset, clean, forcibly remove or
@@ -576,9 +580,9 @@ origin and its open PR before claiming ownership or writing to Linear. A
 missing pushed branch or open PR ends with <code>31</code>, prints the
 reason and the commands to recover, and runs no stage. Push any
 unpublished fixes, then run the printed command:</p>
-<div class="sourceCode" id="cb6"><pre
-class="sourceCode bash"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">gh</span> pr create <span class="at">--head</span> <span class="op">&lt;</span>branch<span class="op">&gt;</span> --base <span class="op">&lt;</span>configured-base<span class="op">&gt;</span> --draft <span class="at">--fill</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="ex">scripts/shepherd.sh</span> <span class="at">--no-tmux</span> <span class="at">--from-stage</span> qa <span class="op">&lt;</span>ISSUE<span class="op">&gt;</span></span></code></pre></div>
+<div class="sourceCode" id="cb7"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">gh</span> pr create <span class="at">--head</span> <span class="op">&lt;</span>branch<span class="op">&gt;</span> --base <span class="op">&lt;</span>configured-base<span class="op">&gt;</span> --draft <span class="at">--fill</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="ex">scripts/shepherd.sh</span> <span class="at">--no-tmux</span> <span class="at">--from-stage</span> qa <span class="op">&lt;</span>ISSUE<span class="op">&gt;</span></span></code></pre></div>
 <p>The base is <code>repo.base_branch</code>, default <code>main</code>;
 the printed restart command preserves your original flags. An origin or
 GitHub lookup failure is <code>18</code>, not a missing-PR hold. The PR
@@ -712,8 +716,8 @@ provider evidence is empty after a Claude timeout, because
 the end. Since v3.2 the adapter starts every Claude call with its own
 <code>--session-id</code>, and <code>result.json</code> records it with
 the transcript Claude writes while it works:</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="ex">jq</span> <span class="st">&#39;{outcome, session_id, transcript, transcript_found}&#39;</span> logs/provider-runs/RUN/result.json</span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="fu">tail</span> <span class="at">-n</span> 20 <span class="st">&quot;</span><span class="va">$(</span><span class="ex">jq</span> <span class="at">-r</span> .transcript logs/provider-runs/RUN/result.json<span class="va">)</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-c</span> <span class="st">&#39;.message.content? // .&#39;</span></span></code></pre></div>
+<div class="sourceCode" id="cb8"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="ex">jq</span> <span class="st">&#39;{outcome, session_id, transcript, transcript_found}&#39;</span> logs/provider-runs/RUN/result.json</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="fu">tail</span> <span class="at">-n</span> 20 <span class="st">&quot;</span><span class="va">$(</span><span class="ex">jq</span> <span class="at">-r</span> .transcript logs/provider-runs/RUN/result.json<span class="va">)</span><span class="st">&quot;</span> <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-c</span> <span class="st">&#39;.message.content? // .&#39;</span></span></code></pre></div>
 <p>The stage log names the same path in a line
 <code>Bureau provider transcript: …</code> next to
 <code>Bureau provider evidence: …</code>. A Claude CLI that does not
@@ -924,52 +928,56 @@ leases, unpublished local merge commits and unregistered worktree
 directories. Existing unregistered-worktree, local-commit and stale
 ownership or release refusals point to this command. No new admission
 gate or exit code is added.</p>
-<p>The report writes nothing and takes no lock. Every inventory Git call
-disables global and system configuration, hooks, fsmonitor, optional
-locks and lazy fetching (<code>GIT_NO_LAZY_FETCH=1</code>).
-Repository-local configuration still applies: <code>git status</code>
-may run filter drivers configured by the operator. In a split-index
-checkout (<code>core.splitIndex</code> true or unreadable, or a
-<code>sharedindex.*</code> file in the checkout's Git directory) the
-report skips <code>git status</code>, because any Git command that reads
-a split index refreshes the shared index's modification time. The
-folder's guidance then says that status was skipped; check it for
-uncommitted, untracked and ignored files by hand. Its cleanliness stays
-unproven, so a review checkpoint in such a checkout is listed for
-inspection. A printed report exits 0 even when leftovers exist; usage
-and repository errors return nonzero. Independent evidence collection
-continues after malformed or unreadable records, invalid paths,
-out-of-range process identities and unexpected errors within a record or
-workspace, with the affected path and inspection guidance. Record and
-worker-marker reads accept only regular files of at most 1 MiB;
-symlinks, FIFOs, devices, oversized files and deeply nested JSON receive
-inspection guidance. Unsafe or unresolvable paths, including NULs and
-symlink loops, receive inspection guidance. Out-of-range process or
-group IDs remain uncertain. Display text escapes terminal controls, and
-commands containing control characters use Bash ANSI-C quoting on a
-single line. Records whose ticket identity cannot be read are listed as
-uncertain; valid records for other tickets are excluded. Live or
-uncertain owners are never classified as stale, current workspace
-ownership takes precedence over historical notes, and a validated clean
-review checkpoint with no hold or lease remains an ordinary
-checkpoint.</p>
+<p>The report takes no lock and leaves Bureau records unchanged. Every
+inventory Git call sets <code>GIT_NO_LAZY_FETCH=1</code> and disables
+global and system Git configuration, hooks, fsmonitor and optional
+locks. In a partial clone with a promisor remote, read-only recovery
+requires Git 2.45 or later. Older Git versions ignore
+<code>GIT_NO_LAZY_FETCH</code> and may fetch missing objects lazily. A
+lazy fetch can start a Git child process and write objects to the
+repository. Repository-local configuration still applies, so
+<code>git status</code> may run filter drivers configured by the
+operator.</p>
+<p>In a split-index checkout (<code>core.splitIndex</code> true or
+unreadable, or a <code>sharedindex.*</code> file in the checkout's Git
+directory) the report skips <code>git status</code>, because any Git
+command that reads a split index refreshes the shared index's
+modification time. The folder's guidance then says that status was
+skipped; check it for uncommitted, untracked and ignored files by hand.
+Its cleanliness stays unproven, so a review checkpoint in such a
+checkout is listed for inspection. A printed report exits 0 even when
+leftovers exist; usage and repository errors return nonzero. Independent
+evidence collection continues after malformed or unreadable records,
+invalid paths, out-of-range process identities and unexpected errors
+within a record or workspace, with the affected path and inspection
+guidance. Record and worker-marker reads accept only regular files of at
+most 1 MiB; symlinks, FIFOs, devices, oversized files and deeply nested
+JSON receive inspection guidance. Unsafe or unresolvable paths,
+including NULs and symlink loops, receive inspection guidance.
+Out-of-range process or group IDs remain uncertain. Display text escapes
+terminal controls, and commands containing control characters use Bash
+ANSI-C quoting on a single line. Records whose ticket identity cannot be
+read are listed as uncertain; valid records for other tickets are
+excluded. Live or uncertain owners are never classified as stale,
+current workspace ownership takes precedence over historical notes, and
+a validated clean review checkpoint with no hold or lease remains an
+ordinary checkpoint.</p>
 <p>Inspect and stop all writers manually, then follow the report in
-order: hold, lease, merge commit, worktree. The report is read-only,
-takes no lock and cannot prove that detached descendants stopped;
-recheck every suggested command before use. Corrupt or unreadable
-records receive inspection guidance, without removal commands. The
-existing <code>release</code> command retains its owner and
-process-group checks. Save and publish the listed merge SHAs before
-reconciling directories. Every leftover folder receives an escaped,
-quoted path, the available checkout or ownership information, and advice
-to save partial work, including untracked and ignored files, then move
-or remove the folder by hand after inspection. This applies to linked
-worktrees, primary and foreign checkouts, enclosed directories and
-directories outside a checkout. The report prints no command that moves,
-removes or resets a folder, and performs no index queries to prove a
-folder safe to move. Choose a different unused branch if a suggested
-recovery branch exists. The report never signals a process or clears
-ownership automatically.</p>
+order: hold, lease, merge commit, worktree. The report cannot prove that
+detached descendants stopped. Recheck every suggested command before
+use. Corrupt or unreadable records receive inspection guidance, without
+removal commands. The existing <code>release</code> command retains its
+owner and process-group checks. Save and publish the listed merge SHAs
+before reconciling directories. Every leftover folder receives an
+escaped, quoted path, the available checkout or ownership information,
+and advice to save partial work, including untracked and ignored files,
+then move or remove the folder by hand after inspection. This applies to
+linked worktrees, primary and foreign checkouts, enclosed directories
+and directories outside a checkout. The report prints no command that
+moves, removes or resets a folder, and performs no index queries to
+prove a folder safe to move. Choose a different unused branch if a
+suggested recovery branch exists. The report never signals a process or
+clears ownership automatically.</p>
 <h3
 id="shepherdsh-bailed-mid-run--how-to-resume"><code>shepherd.sh</code>
 bailed mid-run · how to resume</h3>
@@ -1109,11 +1117,11 @@ stops at its first nonzero result, including review-stop 20 and
 human-attention 25. Dependent tickets are not complete merely because
 their predecessor reached review.</p>
 <p>To recover:</p>
-<div class="sourceCode" id="cb8"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co"># See lane status</span></span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./scripts/bureau-status.sh</span></span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Rerun a specific lane</span></span>
-<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="ex">./scripts/shepherd.sh</span> <span class="at">--no-tmux</span> <span class="at">--no-merge</span> TEAM-9 <span class="at">--worktree</span> .worktrees/shepherd-lane-2</span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co"># See lane status</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="ex">./scripts/bureau-status.sh</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Rerun a specific lane</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="ex">./scripts/shepherd.sh</span> <span class="at">--no-tmux</span> <span class="at">--no-merge</span> TEAM-9 <span class="at">--worktree</span> .worktrees/shepherd-lane-2</span></code></pre></div>
 <p>Inspect that lane's saved work and ownership before reuse. After
 resolving the blocker, recheck the schedule and current ticket states;
 completed tickets are skipped, but preserved workers are not
@@ -1161,8 +1169,9 @@ PR head, the current PR base, GitHub's <code>mergeStateStatus</code>,
 the latest Code Review v2 approval and its head/target binding, hold
 labels and unresolved threads. Every gate must pass.</p>
 <p>To diagnose:</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="ex">gh</span> pr view <span class="op">&lt;</span>N<span class="op">&gt;</span> --json statusCheckRollup,baseRefName,baseRefOid,mergeStateStatus</span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> fetch origin <span class="kw">&amp;&amp;</span> <span class="fu">git</span> rev-parse <span class="st">&quot;origin/&lt;baseRefName&gt;&quot;</span></span></code></pre></div>
+<div class="sourceCode" id="cb10"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="ex">gh</span> pr view <span class="op">&lt;</span>N<span class="op">&gt;</span> --json statusCheckRollup,baseRefName,baseRefOid,mergeStateStatus</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> fetch origin <span class="kw">&amp;&amp;</span> <span class="fu">git</span> rev-parse <span class="st">&quot;origin/&lt;baseRefName&gt;&quot;</span></span></code></pre></div>
 <ul>
 <li><strong><code>mergeStateStatus</code> isn't CLEAN</strong>: usually
 <code>BEHIND</code> (need to rebase) or <code>BLOCKED</code> (missing
@@ -1603,9 +1612,9 @@ with exit 21.</p>
 <p>QA parks a ticket with <code>needs-human</code> when it can't decide
 whether a failure is legitimate (test genuinely fails) or spurious (env
 issue, flaky test, missing service).</p>
-<div class="sourceCode" id="cb12"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co"># See what QA saw</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="fu">grep</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span> logs/events.jsonl <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-r</span> <span class="st">&#39;select(.event==&quot;qa_verdict&quot;)&#39;</span></span></code></pre></div>
+<div class="sourceCode" id="cb13"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co"># See what QA saw</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="fu">grep</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span> logs/events.jsonl <span class="kw">|</span> <span class="ex">jq</span> <span class="at">-r</span> <span class="st">&#39;select(.event==&quot;qa_verdict&quot;)&#39;</span></span></code></pre></div>
 <p>Typically: pull the branch locally, run the tests yourself, and
 either fix the code or mark the test as skip/ignore with a
 rationale.</p>
@@ -1726,12 +1735,14 @@ off.</p>
 listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+
 because the boundary lists worktrees with
 <code>git worktree list --porcelain -z</code>. The full test suite needs
-Git 2.38+ because a merge-only worker test uses
-<code>git merge-tree --write-tree</code>. The fixtures themselves need
-Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
-reuse still requires Git 2.38+. Git 2.54 introduced
-configuration-defined hooks. Git 2.55 added per-event controls alongside
-the per-name controls.</p>
+Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+. Git 2.54
+introduced configuration-defined hooks. Git 2.55 added per-event
+controls alongside the per-name controls.</p>
 <p>With <code>repo.remote_git_runs_hooks: true</code>, git recurses into
 submodules as configured, and on some git versions a
 <code>reference-transaction</code> hook that reads standard input inside
@@ -1792,9 +1803,9 @@ resuming.</p>
 <code>BUREAU_DRY_RUN</code> to debug a specific stage</h3>
 <p>Use a queue preview for one stage or a named-ticket shepherd
 preview:</p>
-<div class="sourceCode" id="cb13"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_DRY_RUN</span><span class="op">=</span>1 <span class="fu">bash</span> scripts/queue-loop.sh code-review 1</span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_DRY_RUN</span><span class="op">=</span>1 <span class="fu">bash</span> scripts/shepherd.sh <span class="at">--no-tmux</span> <span class="at">--no-merge</span> TEAM-123</span></code></pre></div>
+<div class="sourceCode" id="cb14"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_DRY_RUN</span><span class="op">=</span>1 <span class="fu">bash</span> scripts/queue-loop.sh code-review 1</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="va">BUREAU_DRY_RUN</span><span class="op">=</span>1 <span class="fu">bash</span> scripts/shepherd.sh <span class="at">--no-tmux</span> <span class="at">--no-merge</span> TEAM-123</span></code></pre></div>
 <p>The queue example continues polling until stopped; <code>1</code> is
 its interval in minutes. Previews can read Linear, but do not invoke
 creative work or reset workers. Calling a background pipeline directly
@@ -1821,9 +1832,9 @@ after <code>headroom_wrap: true</code></h3>
 <p>The flag is read live; turning it on doesn't auto-install Headroom.
 Install on the host running the pipeline (typically the operator's local
 box, not the CI runner):</p>
-<div class="sourceCode" id="cb14"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="ex">pip</span> install <span class="st">&quot;headroom-ai[all]&quot;</span></span>
-<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="ex">headroom</span> <span class="at">--version</span>    <span class="co"># confirm</span></span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="ex">pip</span> install <span class="st">&quot;headroom-ai[all]&quot;</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="ex">headroom</span> <span class="at">--version</span>    <span class="co"># confirm</span></span></code></pre></div>
 <p>If <code>pip</code> resolves to a Python that doesn't have user-level
 installs on PATH, prefer <code>pip install --user</code> and add
 <code>~/.local/bin</code> to PATH, or use a venv. The provider adapter
@@ -1918,9 +1929,9 @@ permissions bypass as a diagnostic shortcut.</p>
 <h3 id="speckit-phases-produce-empty-tasksmd">Speckit phases produce
 empty <code>tasks.md</code></h3>
 <p>The spec pipeline routes back to Triage automatically. To debug:</p>
-<div class="sourceCode" id="cb15"><pre
-class="sourceCode sh"><code class="sourceCode bash"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ls</span> <span class="at">-la</span> specs/<span class="op">&lt;</span>NNN-feature<span class="op">&gt;</span>/</span>
-<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> logs/queue-spec.log <span class="kw">|</span> <span class="fu">tail</span> <span class="at">-100</span></span></code></pre></div>
+<div class="sourceCode" id="cb16"><pre
+class="sourceCode sh"><code class="sourceCode bash"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">ls</span> <span class="at">-la</span> specs/<span class="op">&lt;</span>NNN-feature<span class="op">&gt;</span>/</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> logs/queue-spec.log <span class="kw">|</span> <span class="fu">tail</span> <span class="at">-100</span></span></code></pre></div>
 <p>Most common cause: the Linear issue description was too thin for
 <code>/speckit-tasks</code> to extract anything. Add acceptance criteria
 to the description and re-trigger.</p>

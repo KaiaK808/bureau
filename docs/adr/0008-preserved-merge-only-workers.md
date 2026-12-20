@@ -27,7 +27,7 @@ A clean working tree alone says nothing about the meaning of unpublished commits
 
 ## Consequences
 
-In production, merge-only worker reuse still needs Git 2.38+ to verify the merge tree. The runtime needs Git 2.36+ because the boundary lists worktrees with `git worktree list --porcelain -z`. Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The full test suite needs Git 2.38+ because a merge-only worker test uses `git merge-tree --write-tree`. The fixtures themselves need Git 2.28+ for `git init -b`.
+In production, merge-only worker reuse still needs Git 2.38+ to verify the merge tree. The runtime needs Git 2.36+ because the boundary lists worktrees with `git worktree list --porcelain -z`. Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The full test suite needs Git 2.45+ because the SIGKILL recovery test relies on `GIT_NO_LAZY_FETCH` to prevent downloads of missing objects. Git first honored this setting in 2.45. A merge-only worker test uses `git merge-tree --write-tree`, added in Git 2.38. The fixtures themselves need Git 2.28+ for `git init -b`.
 
 The worker must still meet all reuse conditions. Reuse must target the original worktree path; a different path cannot take a branch still held there. Legacy records without exit codes, timeouts and unknown failures require inspected recovery. Failing implementation still attempts its normal merge-only push, which can produce a CI run. Resync shared config, worker and implement scripts together.
 

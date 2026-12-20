@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="33ee70d384bae468c2dd167cd216c70474d0539c634a67548171fb2b6ee4f9c6">
+<meta name="bureau-source-sha256" content="80d37c8bd40c43b012fdd1cb70e5ff00515b70dbbb585927e80b25ba79fe22e0">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2962,12 +2962,14 @@ for the credential helper. <strong>Current Git requirements.</strong>
 Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The
 runtime needs Git 2.36+ because the boundary lists worktrees with
 <code>git worktree list --porcelain -z</code>. The full test suite needs
-Git 2.38+ because a merge-only worker test uses
-<code>git merge-tree --write-tree</code>. The fixtures themselves need
-Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
-reuse still requires Git 2.38+. Since v3.2 the allowed commands run with
-<code>-c core.hooksPath=/dev/null</code> and, for the hooks the
-configuration defines (Git 2.54 and later),
+Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+. Since v3.2
+the allowed commands run with <code>-c core.hooksPath=/dev/null</code>
+and, for the hooks the configuration defines (Git 2.54 and later),
 <code>hook.&lt;name&gt;.enabled=false</code> for every configured hook
 name and <code>hook.&lt;event&gt;.enabled=false</code> for every hook
 event (effective from Git 2.55) (the <code>git</code> function in
@@ -4988,10 +4990,12 @@ command settings. Earlier docs incorrectly listed Git 2.26, which
 introduced that option, as the runtime minimum. The runtime needs Git
 2.36+ because the boundary lists worktrees with
 <code>git worktree list --porcelain -z</code>. The full test suite needs
-Git 2.38+ because a merge-only worker test uses
-<code>git merge-tree --write-tree</code>. The fixtures themselves need
-Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
-reuse still requires Git 2.38+.</p>
+Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+.</p>
 <p>At initial boundary preparation, Bureau captures
 <code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> and, when set,
 <code>SSH_ASKPASS_REQUIRE</code> from its trusted shell environment. It

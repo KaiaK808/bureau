@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="c8139184c2ca22e79f8ec044256689223018e69063aa1866a3b489c6d0b8495b">
+<meta name="bureau-source-sha256" content="2f0a4a81b7821304e8e2cb117c2bbc5e44b31b520fe668c09140b59508825529">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -225,10 +225,12 @@ instruction, configuration and enforcement-runtime changes before
 staging/publication and automatic merge. Automatic merge requires
 trusted publication proof for the exact head, independent of charter
 enrollment. Agent Git neutralises
-<code>core.alternateRefsCommand</code>. A read-only recovery report,
-optional pinned history deadlines/session stores, process-state row
-tolerance, deterministic privacy testing and the historical publication
-records complete the release.</p>
+<code>core.alternateRefsCommand</code>. A recovery report, optional
+pinned history deadlines/session stores, process-state row tolerance,
+deterministic privacy testing and the historical publication records
+complete the release. In a partial clone with a promisor remote,
+read-only recovery requires Git 2.45 or later. Older Git versions ignore
+<code>GIT_NO_LAZY_FETCH</code> and may fetch missing objects lazily.</p>
 <p>From v3.12.3, pause/drain and preserve work, select the source and
 compare installed script drift, move custom agent <code>gh</code> calls
 into trusted shell steps, inspect open PRs, optionally set
@@ -981,10 +983,12 @@ uses <code>git config --show-scope</code>, available since Git 2.26.
 Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The
 runtime needs Git 2.36+ because the boundary lists worktrees with
 <code>git worktree list --porcelain -z</code>. The full test suite needs
-Git 2.38+ because a merge-only worker test uses
-<code>git merge-tree --write-tree</code>. The fixtures themselves need
-Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
-reuse still requires Git 2.38+.</p>
+Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+.</p>
 <p>The new trusted boolean
 <code>agents.&lt;stage&gt;.advisor_enabled</code> defaults false for
 Claude; no other configuration change or adopter interfaces/CI/workflows

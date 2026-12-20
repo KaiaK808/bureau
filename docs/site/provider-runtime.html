@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="ed82390c5822e31c7d2b6a784139ca5d3d5bb7f6d4a62d083d0d350ad56e9eef">
+<meta name="bureau-source-sha256" content="99893c12be5576bf63dbcb41e3c2e855be7e144b2fa55e885723b331a2049943">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -614,9 +614,12 @@ detaching the branch or removing registration, while preserving its
 original exit. This remains durable when later writes fail. A failed
 initial hold write prevents launch. The explicit operator command
 <code>bureau-runtime.py recovery-report --repo &lt;repository&gt; --ticket &lt;ticket-id&gt;</code>
-prints ordered inspection and recovery commands without writing records
-or taking locks. Existing stop diagnostics point to it; no automatic
-startup inventory is added. See <a
+prints ordered inspection and recovery commands without writing Bureau
+records or taking locks. In a partial clone with a promisor remote,
+read-only recovery requires Git 2.45 or later. Older Git versions ignore
+<code>GIT_NO_LAZY_FETCH</code> and may fetch missing objects lazily.
+Existing stop diagnostics point to it; no automatic startup inventory is
+added. See <a
 href="troubleshooting.html#sigkill-left-a-process-hold-at-restart">recovery
 report</a>. Existing <code>dispatch-termination.json</code> holds still
 require explicit removal. Stored IDs are never signalled during release
