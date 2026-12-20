@@ -30,7 +30,9 @@ This patch adds no runtime file. The manual retains the [v3.12.3 archive](releas
 
 No Bureau configuration key, default, protocol value or dependency changes in v3.13.1. The new preparation checks reuse [exit 24](exit-codes.md) for a blocked environment. Configuration schema versions 1 and 2, Spec Kit 1.2.2 and the current-workspace prepare/finish protocol remain unchanged. `agents.merge_mode` still defaults to `auto`. The unattended Claude advisor remains off unless explicitly enabled.
 
-Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required. Merge-only worker reuse needs Git 2.38+ and the shared scheduler needs Node 18+. Existing provider and GitHub CLI authentication requirements remain. Semgrep, Trivy, merge-charter enrollment, acceptance declarations and local log scan/export stay optional. Test-wrapper stage routing stays dormant.
+**Current Git requirements.** The runtime requires Git 2.26+. The test suite requires Git 2.28+ because its fixtures use `git init -b` to create temporary repositories on `main`. Merge-only worker reuse needs Git 2.38+.
+
+Bash 3.2+, Python 3.9+, jq and curl remain required. The shared scheduler needs Node 18+. Existing provider and GitHub CLI authentication requirements remain. Semgrep, Trivy, merge-charter enrollment, acceptance declarations and local log scan/export stay optional. Test-wrapper stage routing stays dormant.
 
 ## Upgrade an existing installation
 
@@ -80,7 +82,7 @@ See [release tree verification](releases.md#verify-the-tested-release-trees) and
 ## Known limitations
 
 - Validation of the fix used local Git filters and disposable file remotes with dummy tokens. Live GitHub authentication was not tested.
-- The protected-settings check reads `git config --null --show-origin --list`. Support on the documented minimum Git 2.26 is based on Git's version history. Only a current Git version was executed.
+- The protected-settings check reads `git config --null --show-origin --list`. Support at the runtime minimum is based on Git's version history. Only a current Git version was executed. **Current Git requirements.** The runtime requires Git 2.26+. The test suite requires Git 2.28+ because its fixtures use `git init -b`.
 - Command mediation, normal-login isolation and publication holds cannot contain arbitrary code running as the same user. Absolute executables, direct API calls, accessible credentials, replaced wrappers and private-state tampering remain outside the boundary. Keep agent credentials separate from merge authority and prevent direct base pushes on the server.
 - PR and ref snapshots can detect some persistent changes after completion. They cannot undo merges or other remote writes. Transient changes, other refs and other clones may escape detection. A bypass base push indistinguishable from an independent advance still returns 20.
 - Protected-path enforcement blocks subsequent Bureau publication and automatic merge. Local writes remain possible and held checkouts require human reconciliation. There are no protected-path exemptions. Unimported source templates, `SPEC.md` and CI workflows retain their separate policies.

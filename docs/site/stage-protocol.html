@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="6510faa68c7afa8138e8e3c21c403cc269d16db1c33a4a0022bbe6f3ce43169c">
+<meta name="bureau-source-sha256" content="6f619c9bf104a730542ab4fe0e04f502277db899bec37b0b50e5a131fdda9509">
 <title>stage-protocol · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -442,6 +442,11 @@ merge-only rule; other stages' reset/merge policies keep their existing
 behavior. A base name the publication boundary cannot pin (an invalid or
 unpinnable base) stops with 24 or 18 before the provider starts, and the
 origin/HEAD fallback applies only to merge-only reuse resolution.</p>
+<p><strong>Current Git requirements.</strong> The shared runtime
+requires Git 2.26+. The test suite requires Git 2.28+ because its
+fixtures use <code>git init -b</code>. Merge-only worker reuse requires
+Git 2.38+ for merge-tree verification. All worktree and preservation
+rules still apply.</p>
 <p>Pin HEAD and origin's issue tip alongside the base; require origin's
 issue tip to be an ancestor of HEAD. Inspect exactly
 <code>git rev-list &lt;issue-tip&gt;..&lt;HEAD&gt; --not &lt;base-tip&gt;</code>.

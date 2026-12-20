@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="3dd67d098bd3c274a709a2a5b3d54fb4d9c026bea6b7358263b4ac2ac91f1a46">
+<meta name="bureau-source-sha256" content="c47dbc2c753c6a7079c779748fb8152f3bc542999e0a44e0196cae1b37946a66">
 <title>README · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -64,9 +64,11 @@ unfinished work are preserved. App tasks use their current checkout. See
 <tbody>
 <tr>
 <td>Python 3.9+, Bash 3.2+, Git 2.26+, jq, curl</td>
-<td>Installation and shared runtime. The shell filter needs Python on
-the system default PATH and <code>env</code> with <code>-0</code>;
-merge-only worker reuse needs Git 2.38+</td>
+<td>Installation and shared runtime. The test suite requires Git 2.28+
+because its fixtures use <code>git init -b</code> to create temporary
+repositories on <code>main</code>. Merge-only worker reuse needs Git
+2.38+. The shell filter needs Python on the system default PATH and
+<code>env</code> with <code>-0</code>.</td>
 </tr>
 <tr>
 <td><code>specify-cli</code> 1.2.2

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="8f623354c5a6d514529ab8107fa0b7df262c0f04ce91c991afadc99ad43915d2">
+<meta name="bureau-source-sha256" content="a6a0a0b94e5f470eddac464b0ea3d8b538d4372a49942efcf77e7cc6f234b8f1">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2956,9 +2956,12 @@ existing credential environment.</td>
 <code>push</code>, <code>fetch</code>, <code>pull</code>,
 <code>ls-remote</code>, <code>clone</code>, <code>remote</code>,
 <code>submodule</code>, all of which keep the GitHub token variables for
-the credential helper — run the repository's hooks. Since v3.2 the
-allowed commands run with <code>-c core.hooksPath=/dev/null</code> and,
-for the hooks the configuration defines (git 2.54 and later),
+the credential helper — run the repository's hooks. <strong>Current Git
+requirements.</strong> The shared runtime requires Git 2.26+. The test
+suite requires Git 2.28+ because its fixtures use
+<code>git init -b</code>. Since v3.2 the allowed commands run with
+<code>-c core.hooksPath=/dev/null</code> and, for the hooks the
+configuration defines (git 2.54 and later),
 <code>hook.&lt;event&gt;.enabled=false</code> for every hook event and
 <code>hook.&lt;name&gt;.enabled=false</code> for every configured hook
 name (the <code>git</code> function in
@@ -4973,6 +4976,11 @@ failed publication. Spec, Spec Review, UX, Copy, implementation, QA,
 review conflict refresh, merge base refresh, rebase and upstream port
 all use this publisher, including implementation preservation and EXIT
 paths.</p>
+<p>The runtime requires Git 2.26+ for scoped askpass discovery. It uses
+<code>git config --show-scope</code> to distinguish system and global
+settings from repository, worktree and command settings. The test suite
+requires Git 2.28+ because its fixtures use
+<code>git init -b</code>.</p>
 <p>At initial boundary preparation, Bureau captures
 <code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> and, when set,
 <code>SSH_ASKPASS_REQUIRE</code> from its trusted shell environment. It
@@ -4985,9 +4993,8 @@ settings; Git reads the XDG global file before
 <code>~/.gitconfig</code>, so the last setting in
 <code>~/.gitconfig</code> wins when both define it. Missing
 <code>HOME</code> or absent global files leave global askpass unset
-without preventing boundary preparation. This requires
-<code>--show-scope</code>, available since Git 2.26; repository,
-worktree and command scopes cannot select this fallback. Values from
+without preventing boundary preparation. Repository, worktree and
+command scopes cannot select this fallback. Values from
 <code>include</code> and <code>includeIf</code> files are ignored,
 including <code>gitdir</code>, <code>gitdir/i</code>,
 <code>onbranch</code> and <code>hasconfig</code> conditions. Include

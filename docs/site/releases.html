@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="647390c003f8c39555819c6883348dcf55ea6b2eb34001ff2df4950bcd757879">
+<meta name="bureau-source-sha256" content="82da93705cc52722435cb417cff1667f07d2524e5e99aefe1720ae0f9381bd23">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -975,8 +975,12 @@ restart every driver with fresh stage sessions. Custom stages move
 publication into the trusted shell and required commit-hook validation
 into shell checks or CI. Askpass helpers must be selected by the trusted
 environment or a direct system/global setting outside worktrees/Git
-directories/temp roots; older pins latch 24 and need a fresh stage. Git
-2.26+ is required for scoped askpass discovery. The new trusted boolean
+directories/temp roots; older pins latch 24 and need a fresh stage.</p>
+<p><strong>Current Git requirements.</strong> The runtime requires Git
+2.26+ for scoped askpass discovery with
+<code>git config --show-scope</code>. The test suite requires Git 2.28+
+because its fixtures use <code>git init -b</code>.</p>
+<p>The new trusted boolean
 <code>agents.&lt;stage&gt;.advisor_enabled</code> defaults false for
 Claude; no other configuration change or adopter interfaces/CI/workflows
 resync is required. Existing optional features remain opt-in. Pages

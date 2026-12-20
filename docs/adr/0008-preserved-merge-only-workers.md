@@ -27,7 +27,7 @@ A clean working tree alone says nothing about the meaning of unpublished commits
 
 ## Consequences
 
-Git 2.38 or later is needed for merge-tree verification. Reuse must target the original worktree path; a different path cannot take a branch still held there. Legacy records without exit codes, timeouts and unknown failures require inspected recovery. Failing implementation still attempts its normal merge-only push, which can produce a CI run. Resync shared config, worker and implement scripts together.
+**Current Git requirements.** The shared runtime requires Git 2.26+. The test suite requires Git 2.28+ because its fixtures use `git init -b`. Git 2.38 or later is needed for merge-tree verification. The worker must still meet all reuse conditions. Reuse must target the original worktree path; a different path cannot take a branch still held there. Legacy records without exit codes, timeouts and unknown failures require inspected recovery. Failing implementation still attempts its normal merge-only push, which can produce a CI run. Resync shared config, worker and implement scripts together.
 
 ## Known limits
 

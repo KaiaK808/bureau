@@ -15,7 +15,7 @@ Do NOT file public issues for security vulnerabilities — see [SECURITY.md](SEC
 ## Send a PR
 
 - **Branch from `main`.** No forks-of-forks tangles.
-- **Run the tests before you push.** `bash tests/run.sh` must pass. See `AGENTS.md` for the harness structure and the CI coverage below. On a local machine, `python3 tests/run_suite.py --out DIR --tag TAG --project KEY` runs the same suite and reruns eligible failed files once, serially; see [the harness documentation](tests/README.md#local-full-suite-and-serial-reruns). Hosted CI and direct `tests/run.sh` calls never retry.
+- **Run the tests before you push.** The shared runtime requires Git 2.26+. The test suite requires Git 2.28+ because its fixtures use `git init -b` to create temporary repositories on `main`. With an older Git, setup can fail before the tests run. `bash tests/run.sh` must pass. See `AGENTS.md` for the harness structure and the CI coverage below. On a local machine, `python3 tests/run_suite.py --out DIR --tag TAG --project KEY` runs the same suite and reruns eligible failed files once, serially; see [the harness documentation](tests/README.md#local-full-suite-and-serial-reruns). Hosted CI and direct `tests/run.sh` calls never retry.
 - **One focused change per PR.** Rebrand + genericize + hero image was three PRs, not one. This is the norm.
 - **PR body follows the existing recent pattern** — Summary, What changed, Test plan, After merge. Look at any of the merged PRs for the shape.
 - **No new dependencies without a plan.** The shared runtime uses Bash, stdlib Python and a small JavaScript scheduler; keep dependencies explicit and minimal.
@@ -80,7 +80,9 @@ Receipt calls written by `bureau-provider.py:run` retain their provider stage an
 
 ### Measurement limits
 
-Provider calls without retained receipts are not fully measured, so retained cost estimates can undercount. Manifests the report cannot validate can leave PR-linked measurements missing. Commits whose attribution it cannot verify are not counted as verified autonomous work; plain base merges require local objects and base refs plus Git 2.38+ to verify their parentage and automatic merge tree in a separate temporary store.
+Provider calls without retained receipts are not fully measured, so retained cost estimates can undercount. Manifests the report cannot validate can leave PR-linked measurements missing. Commits whose attribution it cannot verify are not counted as verified autonomous work.
+
+**Current Git requirements.** The shared runtime requires Git 2.26+. The test suite requires Git 2.28+ because its fixtures use `git init -b`. For plain base merges, the report needs Git 2.38+, local objects and base refs to verify parentage and the automatic merge tree in a separate temporary store.
 
 ## What's out of scope
 

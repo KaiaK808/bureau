@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="d94973469822bb1f4d8677cd331bbd0a4e3810b0d0a45ef5c4d2f2acb1d6f1ac">
+<meta name="bureau-source-sha256" content="630e269f69519376b94e83b28025b9fe74107c1c715be726c8a40c32d74b7f51">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -112,12 +112,15 @@ Configuration schema versions 1 and 2, Spec Kit 1.2.2 and the
 current-workspace prepare/finish protocol remain unchanged.
 <code>agents.merge_mode</code> still defaults to <code>auto</code>. The
 unattended Claude advisor remains off unless explicitly enabled.</p>
-<p>Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required.
-Merge-only worker reuse needs Git 2.38+ and the shared scheduler needs
-Node 18+. Existing provider and GitHub CLI authentication requirements
-remain. Semgrep, Trivy, merge-charter enrollment, acceptance
-declarations and local log scan/export stay optional. Test-wrapper stage
-routing stays dormant.</p>
+<p><strong>Current Git requirements.</strong> The runtime requires Git
+2.26+. The test suite requires Git 2.28+ because its fixtures use
+<code>git init -b</code> to create temporary repositories on
+<code>main</code>. Merge-only worker reuse needs Git 2.38+.</p>
+<p>Bash 3.2+, Python 3.9+, jq and curl remain required. The shared
+scheduler needs Node 18+. Existing provider and GitHub CLI
+authentication requirements remain. Semgrep, Trivy, merge-charter
+enrollment, acceptance declarations and local log scan/export stay
+optional. Test-wrapper stage routing stays dormant.</p>
 <h2 id="upgrade-an-existing-installation">Upgrade an existing
 installation</h2>
 <p><strong>From v3.13.0.</strong> Follow <a
@@ -342,9 +345,11 @@ remains a separate release-checklist item.</p>
 remotes with dummy tokens. Live GitHub authentication was not
 tested.</li>
 <li>The protected-settings check reads
-<code>git config --null --show-origin --list</code>. Support on the
-documented minimum Git 2.26 is based on Git's version history. Only a
-current Git version was executed.</li>
+<code>git config --null --show-origin --list</code>. Support at the
+runtime minimum is based on Git's version history. Only a current Git
+version was executed. <strong>Current Git requirements.</strong> The
+runtime requires Git 2.26+. The test suite requires Git 2.28+ because
+its fixtures use <code>git init -b</code>.</li>
 <li>Command mediation, normal-login isolation and publication holds
 cannot contain arbitrary code running as the same user. Absolute
 executables, direct API calls, accessible credentials, replaced wrappers

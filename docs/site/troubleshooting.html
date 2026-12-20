@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="5ff1c998909cec833daacab0f9cb5184092b3f7639f10b7598b3e43db56744dc">
+<meta name="bureau-source-sha256" content="e4ca9c18da72b946b44ce59f5b04ea4635e5c4cc1c9c1b200a153eb62168cbe8">
 <title>troubleshooting · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1712,6 +1712,10 @@ hooks directory; commands outside a repository keep the hooks off, and
 key is <code>true</code>. Doctor warns when the value is neither a JSON
 boolean nor <code>"operator"</code>; other values keep the hooks
 off.</p>
+<p><strong>Current Git requirements.</strong> The shared runtime
+requires Git 2.26+. The test suite requires Git 2.28+ because its
+fixtures use <code>git init -b</code>. The Git 2.54 threshold applies to
+hooks defined in configuration.</p>
 <p>With <code>repo.remote_git_runs_hooks: true</code>, git recurses into
 submodules as configured, and on some git versions a
 <code>reference-transaction</code> hook that reads standard input inside

@@ -162,7 +162,11 @@ See [release validation](release-notes-v3.12.1.md#validation), [known limitation
 
 The release adds mandatory agent Git command/publication boundaries and pinned askpass authentication, defaults the advisor off in unattended Claude stages, and records CI-caused, code-caused or unknown evidence per red acceptance check without changing merge gates. Admission snapshots avoid remote-tracking ref locks. Test fixtures, the GitHub Pages field manual, adopter helper-test guidance and the v3.11.0 publication record complete the release.
 
-From v3.11.0, pause/drain drivers, preserve work and shared records, compare installed script drift, resync the complete scripts scope and restart every driver with fresh stage sessions. Custom stages move publication into the trusted shell and required commit-hook validation into shell checks or CI. Askpass helpers must be selected by the trusted environment or a direct system/global setting outside worktrees/Git directories/temp roots; older pins latch 24 and need a fresh stage. Git 2.26+ is required for scoped askpass discovery. The new trusted boolean `agents.<stage>.advisor_enabled` defaults false for Claude; no other configuration change or adopter interfaces/CI/workflows resync is required. Existing optional features remain opt-in. Pages setup is for this repository's maintainers only. Follow [Upgrade from v3.11.0](migration.md#upgrade-from-v3110) for the ordered operator procedure and runnable recipes.
+From v3.11.0, pause/drain drivers, preserve work and shared records, compare installed script drift, resync the complete scripts scope and restart every driver with fresh stage sessions. Custom stages move publication into the trusted shell and required commit-hook validation into shell checks or CI. Askpass helpers must be selected by the trusted environment or a direct system/global setting outside worktrees/Git directories/temp roots; older pins latch 24 and need a fresh stage.
+
+**Current Git requirements.** The runtime requires Git 2.26+ for scoped askpass discovery with `git config --show-scope`. The test suite requires Git 2.28+ because its fixtures use `git init -b`.
+
+The new trusted boolean `agents.<stage>.advisor_enabled` defaults false for Claude; no other configuration change or adopter interfaces/CI/workflows resync is required. Existing optional features remain opt-in. Pages setup is for this repository's maintainers only. Follow [Upgrade from v3.11.0](migration.md#upgrade-from-v3110) for the ordered operator procedure and runnable recipes.
 
 ### v3.12.0 validation record
 
