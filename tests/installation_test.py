@@ -61,8 +61,6 @@ class InstallationTests(unittest.TestCase):
                 if p.is_file() and ".git" not in p.relative_to(self.repo).parts}
 
     def test_worker_stage_matches_template(self):
-        template = (ROOT / "templates/scripts/bureau-stage.md").read_bytes()
-
         def check_copy(path):
             self.assertEqual(path.read_bytes(), template,
                              "Update scripts/bureau-stage.md from templates/scripts/bureau-stage.md in the same change. "
@@ -74,6 +72,7 @@ class InstallationTests(unittest.TestCase):
             self.assertFalse(path.is_symlink(), f"{path.relative_to(ROOT)} must be a regular file, not a link")
             self.assertTrue(path.is_file(), f"{path.relative_to(ROOT)} must be a regular file")
         self.assertFalse(os.path.samefile(source, worker), "scripts/bureau-stage.md must be an independent copy")
+        template = source.read_bytes()
         check_copy(worker)
         changed = bytearray(worker.read_bytes())
         changed[0] ^= 1
