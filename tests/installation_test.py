@@ -60,6 +60,23 @@ class InstallationTests(unittest.TestCase):
         return {str(p.relative_to(self.repo)): p.read_bytes() for p in self.repo.rglob("*")
                 if p.is_file() and ".git" not in p.relative_to(self.repo).parts}
 
+    def test_worker_stage_matches_template(self):
+        template = (ROOT / "templates/scripts/bureau-stage.md").read_bytes()
+
+        def check_copy(path):
+            self.assertEqual(path.read_bytes(), template,
+                             "Update scripts/bureau-stage.md from templates/scripts/bureau-stage.md. "
+                             "If workers should receive the change only after release, update the copy in the release PR.")
+
+        worker = ROOT / "scripts/bureau-stage.md"
+        check_copy(worker)
+        changed = bytearray(worker.read_bytes())
+        changed[0] ^= 1
+        stale = self.root / "bureau-stage.md"
+        stale.write_bytes(changed)
+        with self.assertRaisesRegex(AssertionError, "release PR"):
+            check_copy(stale)
+
     def test_install_matrix_and_repeat(self):
         for target in ("claude", "codex", "both"):
             with self.subTest(target=target):
