@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="7ba1eda0e0454cc97c14e319cfb49a80d04dc5a41778957d2cef50407ec24274">
+<meta name="bureau-source-sha256" content="3a60b646dd1651a4c7437c5608c4db9247ef3f990185b763cef31db1b42e9570">
 <title>stage-protocol · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1135,7 +1135,9 @@ Every supplied anchor is checked against the immutable base/head Git
 tree, never the checkout or a local validation merge. The pipeline
 invokes the helper through <code>bureau_without_secrets</code>; local
 Git reads disable lazy fetching and replacement objects and have a
-10-second limit. A line anchor is
+10-second limit. Lazy-fetch suppression needs Git 2.45 or later; in a
+partial clone with a promisor remote, older Git can still fetch a
+missing blob. A line anchor is
 <code>{side: "base"|"head", path: "relative/file", blob: "FULL_GIT_BLOB_ID", start_line: 1, end_line: 2, sha256: "LOWERCASE_SHA256"}</code>;
 finding file/line/line_end must match. Hash exact cited bytes,
 preserving CRLF and the final newline (or its absence). Deleted code can

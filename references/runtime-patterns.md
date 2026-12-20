@@ -107,9 +107,10 @@ The fix is a marker comment that the **spec pipeline** posts along with the spec
 
 ```markdown
 <!-- bureau-branch: 001-automated-tests -->
-**Spec Artifacts for <issue>**
 ...
 ```
+
+The digest heading that follows the marker is written by the spec pipeline and matched exactly on retries, including its U+2014 dash, so copy it from the pipeline output instead of retyping it when you rebuild a missing digest comment.
 
 The marker renders invisibly in Linear (HTML comment) but is parsed by `get_issue_branch()` on the way back. Every downstream pipeline (spec-review, ux, implement, code-review) resolves the branch from this marker, not from `branchName`. When the marker is missing or points at a branch that no longer exists, pipelines **fail loud** with stage-specific diagnostics, routing and a non-zero result. No silent fresh-from-main fallback, no 1300-line implementation runs on the wrong base.
 
