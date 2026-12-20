@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 python3 -B "$ROOT/scripts/changelog.py" check
-python3 -B - "$ROOT" <<'PY'
+python3 -B - "$ROOT" "$@" <<'PY'
 import hashlib, importlib.util, os, pathlib, re, shutil, subprocess, sys, tempfile
 from functools import lru_cache
 from html.parser import HTMLParser
@@ -11,8 +11,12 @@ root=pathlib.Path(sys.argv[1]).resolve()
 sys.path.insert(0,str(root/'tests'))
 import git_maintenance
 
-if not shutil.which('pandoc'):
-    sys.exit('The docs check requires Pandoc on PATH to render the manual.')
+have_pandoc=shutil.which('pandoc') is not None
+if not have_pandoc:
+    if os.environ.get('CI')=='true' or os.environ.get('GITHUB_ACTIONS')=='true':
+        sys.exit('The docs check requires Pandoc on PATH to render the manual.')
+    print('SKIP fresh manual and fixture renders, Markdown links and anchors, release pin comparison '
+          'and CLI renders for staged, unstaged and intent-to-add paths (Pandoc missing from PATH)')
 
 
 def git(repository,*args):
@@ -149,20 +153,25 @@ def check_pages(repository,site,tree):
             for path,page in parsed.items()}
 
 
-def check_manual(repository,env):
-    release,tag=snapshot_policy(repository,env)
-    tree=index_tree(repository)
+def render_manual(repository,ref,tree):
     with tempfile.TemporaryDirectory(prefix='bureau-manual-') as temporary:
         output=pathlib.Path(temporary).resolve()/'fresh site'
         result=subprocess.run([sys.executable,'-B',str(repository/'scripts/render_docs.py'),
-                               '--ref',tag or 'main','--output-dir',str(output)],
+                               '--ref',ref,'--output-dir',str(output)],
                               capture_output=True,text=True,timeout=30)
         assert result.returncode==0,result.stderr
-        fresh=check_pages(repository,output,tree)
-        if release:
-            snapshot=check_pages(repository,repository/'docs/site',tree)
-            if tag:
-                assert snapshot==fresh,f'Regenerate docs/site with --ref {tag} to pin the release links'
+        return check_pages(repository,output,tree)
+
+
+def check_manual(repository,env):
+    release,tag=snapshot_policy(repository,env)
+    tree=index_tree(repository)
+    if have_pandoc:
+        fresh=render_manual(repository,tag or 'main',tree)
+    if release:
+        snapshot=check_pages(repository,repository/'docs/site',tree)
+        if tag and have_pandoc:
+            assert snapshot==fresh,f'Regenerate docs/site with --ref {tag} to pin the release links'
 
 
 def check_workflow(content):
@@ -201,7 +210,10 @@ rejects('render after upload',lambda:check_workflow(before+after+render))
 spec=importlib.util.spec_from_file_location('render_docs',root/'scripts/render_docs.py')
 renderer=importlib.util.module_from_spec(spec);spec.loader.exec_module(renderer)
 check_manual(root,os.environ)
-print('PASS fresh manual, release snapshot policy and main-only Pages render before upload')
+if have_pandoc:
+    print('PASS fresh manual, release snapshot policy and main-only Pages render before upload')
+else:
+    print('PASS release snapshot policy and main-only Pages workflow')
 assert renderer.tracked_tree()==tracked,'Renderer must read the exact index inventory'
 for ref in ('main','v3.10.0'):renderer.validate_ref(ref)
 for ref in ('..','.','release/../main','release//main','feature/topic','release candidate','main?view=1','main%2Fother','main..next','main.lock','-main',''):
@@ -249,6 +261,8 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-') as temporary:
     assert renderer.rewrite_link('../LICENSE',source,target,mapped,'main',tree=tracked)==renderer.REPOSITORY+'/blob/main/LICENSE'
     assert renderer.rewrite_link('assets/workflow.svg',source,target,mapped,'main','src',tracked)==raw
     assert renderer.rewrite_link(raw.removesuffix('?raw=true'),source,target,mapped,'main','src',tracked)==raw
+    if not have_pandoc:
+        print('PASS renderer refs, invalid CLI ref, site links and link rewriting')
 
 # A small real repository keeps the branch and clone tests independent of the
 # last published pages, which may refer to sources removed since the release.
@@ -275,7 +289,16 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     codes.write_text(original)
     fixture_git('add','.')
     tag='v1.2.3-rc.1'
-    subprocess.run([sys.executable,'-B',str(cli),'--ref',tag],check=True,capture_output=True,timeout=10)
+    if have_pandoc:
+        subprocess.run([sys.executable,'-B',str(cli),'--ref',tag],check=True,capture_output=True,timeout=10)
+    else:
+        # Two static pages keep the snapshot and clone checks independent of rendering.
+        template=(seed/'scripts/docs-page.html').read_text()
+        for source,target,body in (
+            (seed/'README.md',site/'index.html',f'<a href="exit-codes.html#codes">Codes</a><img src="{renderer.REPOSITORY}/blob/{tag}/image.svg?raw=true">'),
+            (codes,site/'exit-codes.html','<h1 id="codes">Codes</h1><table><tr><td><code>25</code></td></tr></table>')):
+            digest=hashlib.sha256(source.read_bytes()).hexdigest()
+            target.write_text(template.replace('$sourcehash$',digest).replace('$body$',body))
     fixture_git('add','docs/site')
     fixture_git('commit','-qm','Baseline manual')
     fixture_git('tag','-a',tag,'-m','Candidate')
@@ -287,10 +310,11 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     check_manual(seed,{})
     check_manual(seed,{'GITHUB_REF':'refs/heads/main'})
     assert not git(seed,'status','--porcelain','--','docs/site'),'A docs check modified the release snapshot'
-    for link,reason in [('missing.md','Invalid repository link'),('#missing','missing site anchor')]:
-        codes.write_text(original+'\n[Broken]('+link+')\n')
-        rejects('fresh Markdown '+link,lambda:check_manual(seed,{}),reason)
-    codes.write_text(original+'\nA clarification.\n')
+    if have_pandoc:
+        for link,reason in [('missing.md','Invalid repository link'),('#missing','missing site anchor')]:
+            codes.write_text(original+'\n[Broken]('+link+')\n')
+            rejects('fresh Markdown '+link,lambda:check_manual(seed,{}),reason)
+        codes.write_text(original+'\nA clarification.\n')
     fixture_git('checkout','-qb','release/'+tag)
     fixture_git('commit','-qam','Edit source without refreshing the release snapshot')
     rejects('stale release branch',lambda:check_manual(seed,{}),'Stale exit-codes.html')
@@ -306,11 +330,15 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     record={'GITHUB_HEAD_REF':'docs/'+tag+'-release-record','GITHUB_REF':'refs/pull/2/merge'}
     page=site/'index.html'
     pinned=page.read_text()
-    page.write_text(pinned.replace('/blob/'+tag+'/','/blob/main/'))
-    rejects('publication record pinned to main',lambda:check_manual(seed,record),'pin the release links')
-    page.write_text(pinned)
+    if have_pandoc:
+        page.write_text(pinned.replace('/blob/'+tag+'/','/blob/main/'))
+        rejects('publication record pinned to main',lambda:check_manual(seed,record),'pin the release links')
+        page.write_text(pinned)
     check_manual(seed,record)
-    print('PASS editing Markdown alone, broken links and anchors, stale release PR/branch/tag and publication record pins')
+    if have_pandoc:
+        print('PASS editing Markdown alone, broken links and anchors, stale release PR/branch/tag and publication record pins')
+    else:
+        print('PASS editing Markdown alone and stale release PR/branch/tag checks')
 
     fixture_git('checkout','-q','feat/manual')
     def rejects_site_edit(label,env):
@@ -372,17 +400,49 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     check_site(renderer.SITE,tracked)
     target.write_text(original_page+'<a href="'+renderer.REPOSITORY+'/blob/main/docs/unstaged-guide.md">Unstaged guide</a>')
     rejects('untracked site target',lambda:check_site(renderer.SITE,tracked))
-    cli=clone/'scripts/render_docs.py'
-    result=subprocess.run([sys.executable,'-B',str(cli)],capture_output=True,text=True,timeout=20)
-    assert result.returncode==0,result.stderr
-    assert 'href="new-guide.html"' in target.read_text(),'CLI must render a link to a staged new page'
-    check_site(renderer.SITE,tracked)
-    staged_source=source.read_text()
-    for path in ('docs/pending-assets/note.txt','docs/pending-assets/','docs/unstaged-guide.md'):
-        source.write_text(staged_source+'\n[Pending asset]('+path+')\n')
+    if have_pandoc:
+        cli=clone/'scripts/render_docs.py'
         result=subprocess.run([sys.executable,'-B',str(cli)],capture_output=True,text=True,timeout=20)
-        assert result.returncode!=0 and 'Invalid repository link in README.md: '+path in result.stderr,'CLI must reject unstaged and intent-to-add paths'
-    print('PASS real renderer CLI renders a staged page and rejects unstaged and intent-to-add targets')
+        assert result.returncode==0,result.stderr
+        assert 'href="new-guide.html"' in target.read_text(),'CLI must render a link to a staged new page'
+        check_site(renderer.SITE,tracked)
+        staged_source=source.read_text()
+        for path in ('docs/pending-assets/note.txt','docs/pending-assets/','docs/unstaged-guide.md'):
+            source.write_text(staged_source+'\n[Pending asset]('+path+')\n')
+            result=subprocess.run([sys.executable,'-B',str(cli)],capture_output=True,text=True,timeout=20)
+            assert result.returncode!=0 and 'Invalid repository link in README.md: '+path in result.stderr,'CLI must reject unstaged and intent-to-add paths'
+        print('PASS real renderer CLI renders a staged page and rejects unstaged and intent-to-add targets')
 
-print('PASS source hashes, exact index paths/kinds, site anchors/indexes, raw embeds and negative controls')
+    print('PASS source hashes, exact index paths/kinds, site anchors/indexes, raw embeds and negative controls')
+
+# Run the controls on every host. Only the probes themselves omit the recursive call.
+if sys.argv[2:]!=['--pandoc-probe']:
+    with tempfile.TemporaryDirectory(prefix='bureau-no-pandoc-') as tools:
+        # Pandoc can share a directory with Git or Python.
+        for name in ('bash','dirname','git'):
+            (pathlib.Path(tools)/name).symlink_to(os.path.abspath(shutil.which(name)))
+        (pathlib.Path(tools)/'python3').symlink_to(sys.executable)
+        env=dict(os.environ,PATH=tools)
+        env.pop('CI',None)
+        env.pop('GITHUB_ACTIONS',None)
+        def without_pandoc(**flags):
+            return subprocess.run(['bash',str(root/'tests/test_docs.sh'),'--pandoc-probe'],
+                                  env=dict(env,**flags),capture_output=True,text=True,timeout=60)
+        for flag in ('CI','GITHUB_ACTIONS'):
+            result=without_pandoc(**{flag:'true'})
+            assert result.returncode==1,(flag,result)
+            assert result.stderr.strip()=='The docs check requires Pandoc on PATH to render the manual.',(flag,result)
+            assert 'SKIP' not in result.stdout,(flag,result.stdout)
+        result=without_pandoc()
+        assert result.returncode==0,result
+        lines=result.stdout.splitlines()
+        skips=[line for line in lines if line.startswith('SKIP')]
+        assert len(skips)==1,lines
+        for part in ('fresh manual','fixture renders','Markdown links and anchors','release pin comparison',
+                     'CLI renders','Pandoc missing from PATH'):
+            assert part in skips[0],skips
+        for check in ('changelog','release snapshot policy','renderer refs','editing Markdown alone and stale release',
+                      'feature snapshot changes','source hashes, exact index paths'):
+            assert any(line.startswith('PASS '+check) for line in lines),(check,lines)
+        assert not any(line.startswith(('PASS fresh manual','PASS real renderer CLI')) for line in lines),lines
 PY

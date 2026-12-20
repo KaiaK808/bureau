@@ -28,7 +28,9 @@ Run `bash tests/test_goldens.sh ChangeTests` to check additions and removals aga
 
 ## Edit the field manual
 
-Edit `README.md` or `docs/*.md` and stage new pages and linked files. With Pandoc on `PATH`, run `bash tests/test_docs.sh`. It renders into a temporary directory and checks the pages, links, anchors and embedded files. To keep a preview, run `python3 -B scripts/render_docs.py --ref main --output-dir "$PREVIEW"` with `PREVIEW` set to an empty directory outside the checkout.
+Edit `README.md` or `docs/*.md`, stage new pages and linked files, then run `bash tests/test_docs.sh`. With Pandoc on `PATH`, the check renders a temporary manual and verifies the pages, links, anchors and embedded files. Without Pandoc, local runs print one `SKIP` line for the rendering checks and still verify the Pages workflow, snapshot policy, link handling and Git index. CI requires Pandoc.
+
+To keep a preview, run `python3 -B scripts/render_docs.py --ref main --output-dir "$PREVIEW"` with Pandoc on `PATH` and `PREVIEW` set to an empty directory outside the checkout.
 
 Leave the release snapshot in `docs/site` unchanged on feature branches. Pages renders from `main` after a matching push. Only release PRs and publication records run `python3 -B scripts/render_docs.py --ref vX.Y.Z` with the actual tag and commit the rendered site. See [the release procedure](docs/releases.md#before-publishing).
 
