@@ -65,16 +65,18 @@ class InstallationTests(unittest.TestCase):
 
         def check_copy(path):
             self.assertEqual(path.read_bytes(), template,
-                             "Update scripts/bureau-stage.md from templates/scripts/bureau-stage.md. "
-                             "If workers should receive the change only after release, update the copy in the release PR.")
+                             "Update scripts/bureau-stage.md from templates/scripts/bureau-stage.md in the same change. "
+                             "scripts/ is a protected path, so a background run holds that change for the maintainer.")
 
         worker = ROOT / "scripts/bureau-stage.md"
+        self.assertFalse(worker.is_symlink(), "scripts/bureau-stage.md must be a regular file, not a link to the template")
+        self.assertTrue(worker.is_file(), "scripts/bureau-stage.md must be a regular file")
         check_copy(worker)
         changed = bytearray(worker.read_bytes())
         changed[0] ^= 1
         stale = self.root / "bureau-stage.md"
         stale.write_bytes(changed)
-        with self.assertRaisesRegex(AssertionError, "release PR"):
+        with self.assertRaisesRegex(AssertionError, "same change"):
             check_copy(stale)
 
     def test_install_matrix_and_repeat(self):
