@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="e51a8ab7f15d34573ddcdd01ffd1661ad241c57c0e8563826d23d5fe6ccd1dca">
+<meta name="bureau-source-sha256" content="d94973469822bb1f4d8677cd331bbd0a4e3810b0d0a45ef5c4d2f2acb1d6f1ac">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -18,10 +18,18 @@
 <main class="bhb-main"><h1
 id="bureau-v3131--local-git-checks-run-without-github-tokens">Bureau
 v3.13.1 — local Git checks run without GitHub tokens</h1>
-<p><strong>Release preparation · planned 2026-12-19 · source tag
-<code>v3.13.1</code> once published.</strong> v3.13.1 is a patch release
-on <a href="release-notes-v3.13.0.html">v3.13.0</a> with compatible fixes
-only. Tagging and publication remain separate maintainer operations.</p>
+<p><strong>Published release · 2026-12-19 · source tag
+<code>v3.13.1</code>.</strong> The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.13.1">GitHub
+Release</a>, "Bureau v3.13.1 — local Git checks run without GitHub
+tokens", was published on 2026-12-19 and marked latest. Annotated tag
+<code>v3.13.1</code> (tag object
+<code>1ef82d605b8025560588ff54f65fd94fb38b976c</code>) points at merge
+commit <code>dcea9db678901567a33b2bb1e950a02b8a5f0851</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/230">#230</a>, merged on
+2026-12-19. v3.13.1 is a patch release on <a
+href="release-notes-v3.13.0.html">v3.13.0</a> with compatible fixes
+only.</p>
 <p>The release includes <a
 href="https://github.com/KaiaK808/bureau/pull/229">#229</a> and <a
 href="https://github.com/KaiaK808/bureau/pull/228">#228</a> in
@@ -112,7 +120,7 @@ declarations and local log scan/export stay optional. Test-wrapper stage
 routing stays dormant.</p>
 <h2 id="upgrade-an-existing-installation">Upgrade an existing
 installation</h2>
-<p><strong>From v3.13.0, once v3.13.1 is published.</strong> Follow <a
+<p><strong>From v3.13.0.</strong> Follow <a
 href="migration.html#upgrade-from-v3130">Upgrade from v3.13.0</a> in
 order. Pause dispatch, drain and stop drivers, and preserve work. Select
 the published source and compare installed script drift before resyncing
@@ -194,8 +202,12 @@ record reports changelog, manual rendering, diff, documentation and
 internal-reference checks. Its maintainer-supplied release and CI
 results belong to v3.13.0. At that release, the manual live injection
 sample had not run and no adopting repository had resynced.</p>
-<p>The combined v3.13.1 release checks remain pending. The maintainer
-will record the tested refs and results below.</p>
+<p>The maintainer supplied the independent review, gate suite results,
+CI records, tree comparisons and pre-flight results below. Both full
+gate suites ran on <code>e12f3ed</code>, the fix head of <a
+href="https://github.com/KaiaK808/bureau/pull/228">#228</a>. The release
+PR <a href="https://github.com/KaiaK808/bureau/pull/230">#230</a>
+changed documentation only.</p>
 <table>
 <thead>
 <tr>
@@ -206,61 +218,124 @@ will record the tested refs and results below.</p>
 <tbody>
 <tr>
 <td>Independent release review rounds</td>
-<td>TBD</td>
+<td>Six independent read-only rounds on <a
+href="https://github.com/KaiaK808/bureau/pull/230">#230</a>. Every round
+cited file and line evidence. From round 4 onward, review covered only
+the fix diff. All findings concerned the qualification recipe in <a
+href="migration.html#upgrade-from-v3130"><code>docs/migration.md</code></a>.
+No round reported a P1. Round 1 on <code>dd3b611</code> found two P2
+issues. Normal dispatch resumed before qualification and the combined
+upgrade could misread qualification results. Commit <code>e8e2008</code>
+fixed both. Round 2 on <code>e8e2008</code> found that the invalidation
+diagnostic could be invisible to the operator (one P2). Commit
+<code>d90bfae</code> fixed it. Round 3 on <code>d90bfae</code> found
+that failed boundary reads could still pass qualification (one P2).
+Commit <code>74d78b1</code> fixed it. Round 4 on <code>74d78b1</code>
+found one P2 and two P3 issues. Malformed states could still pass
+qualification (P2). Invalidation took precedence over a human hold (P3),
+and unreadable records bypassed the message that qualification was
+incomplete (P3). Commit <code>5ab2312</code> fixed all three. Round 5 on
+<code>5ab2312</code> found that malformed events could still pass
+qualification (one P3). Commit <code>e8b2efc</code> fixed it. Round 6 on
+<code>e8b2efc</code> approved the release PR with no findings.</td>
 </tr>
 <tr>
 <td>macOS gate suite and tested ref</td>
-<td>TBD</td>
+<td>The full macOS suite ran on exact SHA <code>e12f3ed</code> on
+2026-12-19. Each of the two shards reported 107 passed (214 of 214 in
+total). There were no reruns.</td>
 </tr>
 <tr>
 <td>Remote gate suite and tested ref</td>
-<td>TBD</td>
+<td>The remote Linux suite host ran the full suite on exact SHA
+<code>e12f3ed</code> on 2026-12-19. The two shards reported 106 passed
+and 1 failed, and 105 passed and 2 failed. All three failures were known
+timeouts under parallel load. Each passed a direct serial rerun on the
+same checkout (<code>test_inline_merge_result</code> in 601 s,
+<code>test_insight_comment_privacy</code> in 606 s and
+<code>test_judged_stage_results</code> in 677 s). The suite counts as
+green after those reruns.</td>
 </tr>
 <tr>
 <td>Release PR CI jobs, runs and results</td>
-<td>TBD</td>
+<td>Pull-request <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50512600249">run
+50512600249</a> for <a
+href="https://github.com/KaiaK808/bureau/pull/230">#230</a> on
+<code>e8b2efc</code> succeeded on attempt 1.</td>
 </tr>
 <tr>
 <td>Release-branch and main push CI jobs, runs and results</td>
-<td>TBD</td>
+<td>Release-branch push <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50512594658">run
+50512594658</a> on <code>e8b2efc</code> succeeded on attempt 1. Each new
+push cancelled the runs on the previous release-branch head. Main push
+test <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50535158492">run
+50535158492</a> on merge commit <code>dcea9db</code> succeeded on
+attempt 1 with all 15 jobs passing, without reruns. The Pages <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50535158618">run
+50535158618</a> on <code>dcea9db</code> succeeded.</td>
 </tr>
 <tr>
 <td>Tag CI jobs, run and result</td>
-<td>TBD</td>
+<td>Tag push test <a
+href="https://github.com/KaiaK808/bureau/actions/runs/50535174413">run
+50535174413</a> on <code>v3.13.1</code> (peeled <code>dcea9db</code>)
+succeeded on attempt 1 with all 15 jobs passing, without reruns.</td>
 </tr>
 <tr>
 <td>Final candidate/tag tested-tree comparison
 (<code>release_verify</code>)</td>
-<td>TBD</td>
+<td>Both <code>python3 scripts/release_verify.py e12f3ed e8b2efc</code>
+and <code>python3 scripts/release_verify.py e12f3ed v3.13.1</code>
+passed. The <code>templates/</code>, <code>tests/</code> and
+<code>scripts/</code> trees at the release head and tag are identical to
+those at tested head <code>e12f3ed</code>.</td>
 </tr>
 <tr>
 <td>Published-text pre-flight (<code>release_preflight</code>)</td>
-<td>TBD</td>
+<td>With generic rules, <code>scripts/release_preflight.py</code>
+reported 0 hits on <code>e8b2efc</code> and 0 on tag
+<code>v3.13.1</code> (644 text files). Private terms were not
+configured.</td>
 </tr>
 <tr>
 <td>Tag object and merge commit</td>
-<td>TBD</td>
+<td>Annotated tag <code>v3.13.1</code> (tag object
+<code>1ef82d605b8025560588ff54f65fd94fb38b976c</code>) points at merge
+commit <code>dcea9db678901567a33b2bb1e950a02b8a5f0851</code> of <a
+href="https://github.com/KaiaK808/bureau/pull/230">#230</a>, merged on
+2026-12-19.</td>
 </tr>
 <tr>
 <td>Publication date</td>
-<td>TBD</td>
+<td>The <a
+href="https://github.com/KaiaK808/bureau/releases/tag/v3.13.1">GitHub
+Release</a>, "Bureau v3.13.1 — local Git checks run without GitHub
+tokens", was published on 2026-12-19 and marked latest.</td>
 </tr>
 <tr>
 <td>Manual live injection sample and adopter qualification</td>
-<td>TBD</td>
+<td>The manual live injection sample was not run. Adopter qualification
+remains pending. The maintained adopter is resyncing directly from
+v3.12.3 to v3.13.1, skipping v3.13.0. It will qualify the resync on its
+next eligible ticket using the <a
+href="migration.html#upgrade-from-v3130">qualification recipe</a>. A
+second adopting repository will stay on an earlier release until its
+next change.</td>
 </tr>
 </tbody>
 </table>
-<p>Before publication, record exact refs and results, run <a
-href="releases.html#verify-the-tested-release-trees">release tree
-verification</a> and complete the <a
+<p>This publication record follows the tag on main. The manual was
+regenerated with
+<code>python3 -B scripts/render_docs.py --ref v3.13.1</code> to keep
+repository links pinned to the release tag.</p>
+<p>See <a href="releases.html#verify-the-tested-release-trees">release
+tree verification</a> and the <a
 href="releases.html#pre-flight-the-published-text">published-text
-pre-flight</a>. This preparation changes documentation only. The
-<code>templates/</code>, <code>tests/</code> and <code>scripts/</code>
-trees must remain identical to <code>34f2305</code>. Rendering the
-manual with <code>python3 -B scripts/render_docs.py --ref v3.13.1</code>
-binds repository links to the planned tag without verifying the remote
-tag or deployment.</p>
+pre-flight</a> for the procedures. The manual live injection sample
+remains a separate release-checklist item.</p>
 <h2 id="known-limitations">Known limitations</h2>
 <ul>
 <li>Validation of the fix used local Git filters and disposable file
@@ -292,11 +367,10 @@ stores and removal failures can delay cleanup. Large-repository cost and
 durability on unwritable storage remain unqualified.</li>
 <li>Live Claude behavior with the forced nonessential-traffic guard was
 not tested.</li>
-<li>Focused offline checks and historical v3.13.0 results do not
-establish combined-release, live-provider, manual injection or adopter
-qualification. Existing askpass, redaction/scanner, merge-charter and
-acceptance-contract limits continue to apply. No merge gate is
-relaxed.</li>
+<li>The gate suites and focused offline checks do not establish
+live-provider, manual injection or adopter qualification. Existing
+askpass, redaction/scanner, merge-charter and acceptance-contract limits
+continue to apply. No merge gate is relaxed.</li>
 </ul></main>
 </div>
 </body>
