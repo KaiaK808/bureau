@@ -120,6 +120,6 @@ Read the [Bureau field manual](https://kaiak808.github.io/bureau/) on GitHub Pag
 | [Releases](docs/releases.md) | Release status, versioning and publication checklist |
 | [Acceptance record](docs/codex-acceptance.md) | Automated coverage and live adoption checks |
 
-The same documents are [available as styled HTML](docs/site/index.html). Contributions follow [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md); see them for source layout and validation.
+The [offline HTML manual](docs/site/index.html) reflects the last release or publication record. Pages follows `main`. See [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for source layout and validation.
 
 Built by [Kai Ebert](https://github.com/KaiaK808) / Brainhuggers under the [MIT license](LICENSE). See [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [NOTICE](NOTICE).

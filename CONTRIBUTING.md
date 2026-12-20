@@ -26,6 +26,12 @@ After an intentional prompt or acceptance brief change, run `BUREAU_UPDATE_GOLDE
 
 Run `bash tests/test_goldens.sh ChangeTests` to check additions and removals against offline captures of both template revisions with the same harness. The guard skips both passes only when the Git range and working tree leave every file under `templates/` and all six regenerable goldens untouched. The [test guide](tests/README.md#prompt-goldens) lists field ownership, timings and the complete test command.
 
+## Edit the field manual
+
+Edit `README.md` or `docs/*.md` and stage new pages and linked files. With Pandoc on `PATH`, run `bash tests/test_docs.sh`. It renders into a temporary directory and checks the pages, links, anchors and embedded files. To keep a preview, run `python3 -B scripts/render_docs.py --ref main --output-dir "$PREVIEW"` with `PREVIEW` set to an empty directory outside the checkout.
+
+Leave the release snapshot in `docs/site` unchanged on feature branches. Pages renders from `main` after a matching push. Only release PRs and publication records run `python3 -B scripts/render_docs.py --ref vX.Y.Z` with the actual tag and commit the rendered site. See [the release procedure](docs/releases.md#before-publishing).
+
 ## CI coverage
 
 Every new guard test must ship a negative control that fails on the unchanged code, and the pull request must name that control.

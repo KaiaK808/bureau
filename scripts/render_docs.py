@@ -6,11 +6,13 @@ import html
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 
 ROOT=Path(__file__).resolve().parents[1]
 SITE=ROOT/'docs/site'
+STYLESHEETS=('assets/colors_and_type.css','assets/docs.css')
 REPOSITORY='https://github.com/KaiaK808/bureau'
 
 
@@ -69,7 +71,7 @@ def rewrite_link(value, source, target, pages, ref, attribute='href', tree=None)
     path=unquote(url.path)
     query=url.query
     # Template navigation/assets are already site-relative.
-    if path in ('assets/colors_and_type.css','assets/docs.css') or path in {p.name for p in pages.values()}:
+    if path in STYLESHEETS or path in {p.name for p in pages.values()}:
         destination=target.parent/path
         if not destination.exists() and destination not in pages.values():
             raise ValueError('Missing site link: '+value)
@@ -96,6 +98,7 @@ def rewrite_link(value, source, target, pages, ref, attribute='href', tree=None)
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ref',default='main',help='GitHub ref for repository links (default: main)')
+    parser.add_argument('--output-dir',type=Path,default=SITE,help='Directory for HTML and stylesheets (default: docs/site)')
     args=parser.parse_args()
     try:
         validate_ref(args.ref)
@@ -103,6 +106,13 @@ def main():
         parser.error(str(error))
     pages=sources()
     tree=tracked_tree()
+    # Keep logical site paths for links such as README's docs/site/index.html.
+    # Only the write destination changes for a preview or Pages deployment.
+    output=args.output_dir.resolve()
+    if output!=SITE:
+        (output/'assets').mkdir(parents=True,exist_ok=True)
+        for sheet in STYLESHEETS:
+            shutil.copyfile(SITE/sheet,output/sheet)
     for source, target in pages.items():
         rendered=subprocess.check_output(['pandoc',str(source),'--from=gfm','--to=html5','--standalone',
             '--template',str(ROOT/'scripts/docs-page.html'),'--metadata','pagetitle='+source.stem,
@@ -112,8 +122,9 @@ def main():
             rewritten=rewrite_link(value,source,target,pages,args.ref,attribute,tree)
             return attribute+'="'+html.escape(rewritten,quote=True)+'"'
         rendered=re.sub(r'(href|src)="([^"]+)"',link,rendered)
-        target.write_text(rendered)
-        print(target.relative_to(ROOT))
+        destination=output/target.name
+        destination.write_text(rendered)
+        print(destination.relative_to(ROOT) if destination.is_relative_to(ROOT) else destination)
 
 
 if __name__=='__main__': main()

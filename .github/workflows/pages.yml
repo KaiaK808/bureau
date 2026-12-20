@@ -3,7 +3,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ['docs/site/**']
+    paths: ['README.md', 'docs/**', 'scripts/render_docs.py']
   workflow_dispatch: # The job guard permits manual deployment only from main.
 
 permissions: {}
@@ -31,11 +31,20 @@ jobs:
           persist-credentials: false
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      # Upload the static directory directly; no Jekyll build or .nojekyll file is needed.
+      - name: Install Pandoc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends pandoc
+      - name: Render field manual
+        id: render
+        run: |
+          site="$(mktemp -d "$RUNNER_TEMP/manual.XXXXXX")"
+          python3 -B scripts/render_docs.py --ref main --output-dir "$site"
+          echo "path=$site" >> "$GITHUB_OUTPUT"
       - name: Upload field manual
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: docs/site
+          path: ${{ steps.render.outputs.path }}
       - name: Deploy Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
