@@ -1,8 +1,3 @@
 section: Documentation
 
-- Clarify that the shared runtime requires Git 2.26+ and the test suite requires
-  Git 2.28+ because its fixtures use `git init -b` to create temporary repositories
-  on `main`. If you use an older Git, upgrade to Git 2.28 or later before running
-  the suite. This clarification requires no runtime upgrade or asset resync.
-  Validation covers the documentation, generated manual and changelog.
-  Execution on Git 2.26 remains unverified.
+- Corrected the stated minimums to Git 2.36 for the runtime and Git 2.38 for the full test suite. Earlier docs incorrectly listed Git 2.26 for the runtime. The boundary uses `git worktree list --porcelain -z` and a merge-only worker test uses `git merge-tree --write-tree`. Fixtures need Git 2.28 for `git init -b`. Operators on older Git should upgrade to at least 2.36, or 2.38 for production merge-only worker reuse. Contributors on older Git should upgrade to at least 2.38 before running the full suite. No asset resync is needed. Validation covered the docs, manual and changelog. No runs were made on Git 2.36 or 2.37.

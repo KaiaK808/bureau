@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="c47dbc2c753c6a7079c779748fb8152f3bc542999e0a44e0196cae1b37946a66">
+<meta name="bureau-source-sha256" content="506a1cce099ba2a1c3c5927214f16313ec4030f74784c3f38c03af87c01fa180">
 <title>README · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -63,12 +63,17 @@ unfinished work are preserved. App tasks use their current checkout. See
 </thead>
 <tbody>
 <tr>
-<td>Python 3.9+, Bash 3.2+, Git 2.26+, jq, curl</td>
-<td>Installation and shared runtime. The test suite requires Git 2.28+
-because its fixtures use <code>git init -b</code> to create temporary
-repositories on <code>main</code>. Merge-only worker reuse needs Git
-2.38+. The shell filter needs Python on the system default PATH and
-<code>env</code> with <code>-0</code>.</td>
+<td>Python 3.9+, Bash 3.2+, Git 2.36+, jq, curl</td>
+<td>Installation and shared runtime. The runtime needs Git 2.36+ because
+the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. In production, merge-only worker
+reuse still requires Git 2.38+. The full test suite needs Git 2.38+
+because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code> to create temporary repositories
+on <code>main</code>. The shell filter needs Python on the system
+default PATH and <code>env</code> with <code>-0</code>.</td>
 </tr>
 <tr>
 <td><code>specify-cli</code> 1.2.2

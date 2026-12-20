@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="f5a35f016fd9164ba84f0bdc7f07e4c5c805da2094dc16e7af3b62b820fecff0">
+<meta name="bureau-source-sha256" content="f1fec3b5be10434e5af9274738712a2aa9b529c58834883a741cf1a3d00e0d8e">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -702,10 +702,15 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb15-1"><a href="#
 <span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a><span class="fu">df</span> <span class="at">-h</span> <span class="st">&quot;</span><span class="va">$BUREAU_COMMON_DIR</span><span class="st">&quot;</span></span>
 <span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a><span class="fu">du</span> <span class="at">-sh</span> <span class="st">&quot;</span><span class="va">$BUREAU_COMMON_DIR</span><span class="st">/objects&quot;</span></span>
 <span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> rev-parse <span class="at">--is-shallow-repository</span></span></code></pre></div>
-<p><strong>Current Git requirements.</strong> The shared runtime
-requires Git 2.26+. The test suite requires Git 2.28+ because its
-fixtures use <code>git init -b</code>. Merge-only worker reuse needs Git
-2.38+.</p>
+<p><strong>Current Git requirements.</strong> Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+
+because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+. Upgrade Git on older hosts before
+restarting the drivers.</p>
 <p>Other dependencies remain Bash 3.2+, Python 3.9+, jq and curl. The
 shared scheduler needs Node 18+. Existing authenticated provider/GitHub
 CLI requirements remain. No package installation is added. Disk commands
@@ -1526,10 +1531,15 @@ and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace
 prepare/finish protocol remain. See the <a
 href="release-notes-v3.12.0.html">release notes</a> for change-level
 validation limits.</p>
-<p><strong>Current Git requirements.</strong> The runtime requires Git
-2.26+ for scoped askpass discovery with
-<code>git config --show-scope</code>. The test suite requires Git 2.28+
-because its fixtures use <code>git init -b</code>.</p>
+<p><strong>Current Git requirements.</strong> Scoped askpass discovery
+uses <code>git config --show-scope</code>, available since Git 2.26.
+Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The
+runtime needs Git 2.36+ because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+.</p>
 <ol type="1">
 <li><p><strong>Pause, drain and preserve work.</strong> From each
 adopting repository root, stop new dispatch and inspect owners:</p>
@@ -1611,17 +1621,21 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb48-1"><a href="#
 <span id="cb48-5"><a href="#cb48-5" aria-hidden="true" tabindex="-1"></a><span class="ex">jq</span> <span class="at">--version</span></span>
 <span id="cb48-6"><a href="#cb48-6" aria-hidden="true" tabindex="-1"></a><span class="ex">node</span> <span class="at">--version</span></span>
 <span id="cb48-7"><a href="#cb48-7" aria-hidden="true" tabindex="-1"></a><span class="ex">gh</span> auth status</span></code></pre></div>
-<p><strong>Current Git requirements.</strong> The runtime requires Git
-2.26+ for scoped askpass discovery with
-<code>git config --show-scope</code>. The test suite requires Git 2.28+
-because its fixtures use <code>git init -b</code>. A missing
-<code>core.askPass</code> returns 1 and is normal if none is selected.
-Other dependencies remain Bash 3.2+, Python 3.9+, jq, Node 18+ for the
-shared scheduler and authenticated <code>gh</code> for GitHub stages. No
-new package, scanner or provider is needed. The admission fix's empty
-<code>--refmap=</code> is accepted by supported Git versions; its
-recorded execution was on Git 2.50.1, and askpass execution on Git 2.26
-remains unverified.</p>
+<p><strong>Current Git requirements.</strong> Scoped askpass discovery
+uses <code>git config --show-scope</code>, available since Git 2.26.
+Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The
+runtime needs Git 2.36+ because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+. A missing <code>core.askPass</code>
+returns 1 and is normal if none is selected. Other dependencies remain
+Bash 3.2+, Python 3.9+, jq, Node 18+ for the shared scheduler and
+authenticated <code>gh</code> for GitHub stages. No new package, scanner
+or provider is needed. The admission fix's empty <code>--refmap=</code>
+is accepted by supported Git versions; its recorded execution was on Git
+2.50.1, and askpass execution on Git 2.26 remains unverified.</p>
 <p>Askpass-based push authentication keeps working through trusted-shell
 <code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> or a direct
 system/global <code>core.askPass</code>. Helpers must resolve to
@@ -2968,7 +2982,7 @@ then restart all drivers together. Qualify a representative ticket
 before unattended dispatch.</li>
 </ol>
 <pre class="text"><code>/bureau-init --resync-interfaces --resync-scripts --target both</code></pre>
-<p><strong>Exit 30 — <code>local-commits-held</code>:</strong> a stage
+<p><strong>Exit 30 (<code>local-commits-held</code>):</strong> a stage
 checkout or disposable-worker reset would discard commits reachable only
 from the target branch or its attached/detached HEAD. Other local
 branches and remote refs count as retained reachability. Inspect the
@@ -2985,7 +2999,7 @@ retain their established resume/stop behavior; author or commit-message
 resemblance is insufficient. See <a
 href="troubleshooting.html#exit-30-local-commits-held--unpublished-commits-before-a-reset">exit-30
 recovery</a>.</p>
-<p><strong>Exit 31 — <code>open-pr-required</code>:</strong> shepherd
+<p><strong>Exit 31 (<code>open-pr-required</code>):</strong> shepherd
 starts at QA, Build Review, Merge or Done require the ticket branch on
 origin and an open PR before any claim, label, state move or stage work.
 Push the branch if needed, use the printed PR creation command with
@@ -3322,16 +3336,20 @@ needs Python 3.9+ on the system default PATH from
 <code>/usr/bin/getconf PATH</code>, plus <code>/usr/bin/env -0</code>;
 custom-PATH Python alone is insufficient. Check out-of-range numeric
 settings and supervisor JSON values that now take effect.
-<strong>Current Git requirements.</strong> The shared runtime requires
-Git 2.26+. The test suite requires Git 2.28+ because its fixtures use
-<code>git init -b</code>. Git 2.38+ is needed only for the new
-merge-only implement reuse. Generated/append-only conflict strategies
-default to empty, model repair defaults off with one attempt when
-enabled, and provider silence defaults to 0/off. Review their full <a
-href="configuration.html">configuration</a> and qualify them before opting
-in. Unresolved rebase conflicts now hold and exit 17 even with model
-repair off. Configured repair needs explicit outside tests and external
-snapshot space for the full checkout.</li>
+<strong>Current Git requirements.</strong> Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+
+because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+. Generated/append-only conflict
+strategies default to empty, model repair defaults off with one attempt
+when enabled, and provider silence defaults to 0/off. Review their full
+<a href="configuration.html">configuration</a> and qualify them before
+opting in. Unresolved rebase conflicts now hold and exit 17 even with
+model repair off. Configured repair needs explicit outside tests and
+external snapshot space for the full checkout.</li>
 </ul>
 <p>Preserve
 <code>&lt;git common dir&gt;/bureau/spec-numbers.json</code>, checkpoint
@@ -3784,9 +3802,14 @@ the GitHub tokens. Local git hooks still run without the tokens as in
 v3.1. A configuration hook with an event but no command no longer stops
 Bureau's push, because its name is disabled too. (<a
 href="https://github.com/KaiaK808/bureau/pull/49">#49</a>)
-<strong>Current Git requirements.</strong> The shared runtime requires
-Git 2.26+. The test suite requires Git 2.28+ because its fixtures use
-<code>git init -b</code>.</li>
+<strong>Current Git requirements.</strong> Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+
+because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+.</li>
 <li><strong>Git wrappers:</strong> code that assumes git's first
 argument is its subcommand must skip the new leading
 <code>-c core.hooksPath=/dev/null</code>, 28
@@ -4008,12 +4031,14 @@ nothing. Timeouts appear as
 keeps the prefix
 <code>Provider pass failed with exit 124 (iter N timed out) and no pass is left: …</code>.
 (<a href="https://github.com/KaiaK808/bureau/pull/46">#46</a>)</li>
-<li><strong>Tick and feedback log watchers:</strong> accept
-<code>tick: TEAM-123 waits on its merge gate and is the only code_review ticket that can be picked — passed over while another stage has work</code>,
-<code>tick: no other stage has work — back to code_review</code>, and
-<code>pick: TEAM-123 taken although it waits on its merge gate — no other ticket of the stage can be picked</code>
-(the stage can also be merge); the come-back line describes the retry,
-whatever it picks. Tooling that matched
+<li><strong>Tick and feedback log watchers:</strong> look for
+<code>passed over while another stage has work</code>,
+<code>tick: no other stage has work</code> followed by
+<code>back to code_review</code>, and
+<code>taken although it waits on its merge gate</code> followed by
+<code>no other ticket of the stage can be picked</code>. The stage can
+also be <code>merge</code>. The return message describes the retry
+regardless of which ticket it picks. Tooling that matched
 <code>--- Code Review Feedback (PRIORITY) ---</code> must follow the new
 <code>--- Feedback to address (PRIORITY) ---</code> label. (<a
 href="https://github.com/KaiaK808/bureau/pull/54">#54</a>, <a
@@ -4196,7 +4221,7 @@ stage worktrees commits the resynced scripts to <code>main</code> first,
 then adds <code>"worktree_links": [".venv"]</code> under
 <code>repo</code> and lists <code>.venv</code> (without a trailing
 slash) in <code>.gitignore</code>; the link is the main checkout's own
-virtualenv, shared by every stage — see <a
+virtualenv, shared by every stage. See <a
 href="configuration.html#python-repositories">configuration</a> before
 enabling it.</p>
 <p><strong>From v3.0.0 or v3.0.0-rc.2:</strong> select tag
@@ -4494,9 +4519,14 @@ customizations.</p>
 <h2 id="before-changing-an-adopting-repository">Before changing an
 adopting repository</h2>
 <p>Check the <a href="index.html#install">dependencies</a> before
-using the new helper. The runtime requires Python 3.9+, Bash 3.2+, Git
-2.26+, jq and curl. The test suite requires Git 2.28+ because its
-fixtures use <code>git init -b</code>. Spec Kit refresh requires 1.2.2
+using the new helper. Earlier docs incorrectly listed Git 2.26 as the
+runtime minimum. The runtime needs Git 2.36+ because the boundary lists
+worktrees with <code>git worktree list --porcelain -z</code>. The full
+test suite needs Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+. The runtime also needs Python 3.9+, Bash
+3.2+, jq and curl. Spec Kit refresh requires 1.2.2
 (<code>uv tool install specify-cli==1.2.2</code>); the shared scheduler
 needs Node.js 18+. Background stages need their selected provider CLIs
 and GitHub operations need <code>gh</code>. Current Codex app tasks do
@@ -4661,10 +4691,10 @@ option.</p>
 <p>For instruction files, Bureau manages only the region from
 <code>&lt;!-- bureau-init:begin --&gt;</code> to
 <code>&lt;!-- bureau-init:end --&gt;</code>. Text outside it is
-preserved. An older generated section — opened by
+preserved. An older generated section (opened by
 <code>&lt;!-- bureau-init managed --&gt;</code> or a variant such as
 <code>&lt;!-- bureau-init managed: regenerate via … --&gt;</code>,
-closed by <code>&lt;!-- end bureau-init managed --&gt;</code> — must be
+closed by <code>&lt;!-- end bureau-init managed --&gt;</code>) must be
 identified and delimited manually without enclosing unrelated user
 guidance: put <code>&lt;!-- bureau-init:begin --&gt;</code> and
 <code>&lt;!-- bureau-init:end --&gt;</code> in place of its old markers.

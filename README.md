@@ -18,7 +18,7 @@ The diagram shows human-merge mode; Design and QA run when enabled. A `needs-hum
 
 | Dependency | Needed for |
 |---|---|
-| Python 3.9+, Bash 3.2+, Git 2.26+, jq, curl | Installation and shared runtime. The test suite requires Git 2.28+ because its fixtures use `git init -b` to create temporary repositories on `main`. Merge-only worker reuse needs Git 2.38+. The shell filter needs Python on the system default PATH and `env` with `-0`. |
+| Python 3.9+, Bash 3.2+, Git 2.36+, jq, curl | Installation and shared runtime. The runtime needs Git 2.36+ because the boundary lists worktrees with `git worktree list --porcelain -z`. Earlier docs incorrectly listed Git 2.26 as the runtime minimum. In production, merge-only worker reuse still requires Git 2.38+. The full test suite needs Git 2.38+ because a merge-only worker test uses `git merge-tree --write-tree`. The fixtures themselves need Git 2.28+ for `git init -b` to create temporary repositories on `main`. The shell filter needs Python on the system default PATH and `env` with `-0`. |
 | `specify-cli` 1.2.2 (`uv tool install specify-cli==1.2.2`) | Spec Kit initialization and resync, pinned by the installer |
 | Linear account and `LINEAR_API_KEY` in a secrets file outside the checkout: setup writes `~/.config/bureau/<repository directory name>.env` and records it in [`repo.env_file`](docs/configuration.md#repo); older installations may keep `.env` next to `.bureau.json` | Shared ticket reads and transitions |
 | GitHub CLI (`gh`), authenticated | PR creation and merge operations |

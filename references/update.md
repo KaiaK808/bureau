@@ -16,7 +16,7 @@ For a v3.12.1 upgrade from v3.12.0, once published, pause/drain drivers and pres
 
 For a v3.12.0 upgrade from v3.11.0, once published, pause/drain drivers, compare installed script drift, resync the complete scripts scope and restart drivers with fresh stage sessions. Install `bureau-boundary.py`, `bureau-config.sh`, the provider, admission, acceptance and conflict helpers, all stage publishers and the remaining scripts together. Custom stages must move publication into the trusted shell and required commit-hook validation into shell checks or CI. Askpass authentication must come from trusted `GIT_ASKPASS`, `SSH_ASKPASS` or direct system/global `core.askPass` with executable helpers outside worktrees, Git directories and temp roots; repository and included askpass selections are ignored. Older/malformed pins latch 24 and need a fresh stage.
 
-**Current Git requirements.** The runtime requires Git 2.26+ for scoped askpass discovery with `git config --show-scope`. The test suite requires Git 2.28+ because its fixtures use `git init -b`. The runtime upgrade needs no new package.
+**Current Git requirements.** Scoped askpass discovery uses `git config --show-scope`, available since Git 2.26. Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+ because the boundary lists worktrees with `git worktree list --porcelain -z`. The full test suite needs Git 2.38+ because a merge-only worker test uses `git merge-tree --write-tree`. The fixtures themselves need Git 2.28+ for `git init -b`. In production, merge-only worker reuse still requires Git 2.38+. Check `git --version` and upgrade Git first if needed. This documentation correction requires no asset resync.
 
 Unattended Claude now disables its advisor unless trusted `agents.<stage>.advisor_enabled: true` opts in; invalid values fail with 22, Codex is unchanged, and there is no other configuration change. CI cause evidence and private admission snapshots need no key changes. Existing scanners/charter enrollment and log commands remain opt-in; frozen briefs retain their bodies. No adopter interfaces/CI/workflows resync is required; Pages configuration is for this source repository's maintainers only. See [Upgrade from v3.11.0](../docs/migration.md#upgrade-from-v3110) for the ordered procedure, custom-stage recipe, askpass relocation/selection, advisor configuration, diagnostics, fresh-stage restart/dispatch and rollback. `--update` remains configuration-only.
 
@@ -31,14 +31,14 @@ For a v3.9.0 upgrade, remove `qa.trivy.image_archive_command` if present. See th
 1. **Show current effective config first.** Run `bash scripts/bureau-status.sh --config` and display the output. This surfaces both `.bureau.json` values and the env-only knobs (`BUREAU_IMPL_*`, `BUREAU_SUPERVISOR_*`, `LINEAR_API_KEY` set/unset, etc.) the user might want to change.
 
 2. Ask: "What would you like to change?" Present these option groups:
-   - **Linear** — teams, labels, states (`.bureau.json` → `.linear.*`)
-   - **Agents** — toggle on/off (`.bureau.json` → `.agents.<stage>`)
-   - **Tuning** — poll interval, max review cycles, concurrency cap, sampling threshold, merge strategy (`.bureau.json` → `.agents.*`)
-   - **Models** — provider defaults and per-stage overrides; select fields using the compatibility rules below
-   - **Repo** — branch prefix, commit prefix, specs dir (`.bureau.json` → `.repo.*`)
-   - **Retry loop** — `BUREAU_IMPL_MAX_ITER`, `BUREAU_IMPL_ITER_TIMEOUT`, `BUREAU_IMPL_TOTAL_TIMEOUT` (resolved secrets file, env-only)
-   - **Supervisor** — `supervisor.max_crashes`, `supervisor.stability_window` (`.bureau.json` OR resolved secrets file — env overrides; ask which surface)
-   - **Runtime** — `BUREAU_DRY_RUN`, `BUREAU_SESSION_NAME` (resolved secrets file, env-only)
+   - **Linear** · teams, labels, states (`.bureau.json` → `.linear.*`)
+   - **Agents** · toggle on/off (`.bureau.json` → `.agents.<stage>`)
+   - **Tuning** · poll interval, max review cycles, concurrency cap, sampling threshold, merge strategy (`.bureau.json` → `.agents.*`)
+   - **Models** · provider defaults and per-stage overrides; select fields using the compatibility rules below
+   - **Repo** · branch prefix, commit prefix, specs dir (`.bureau.json` → `.repo.*`)
+   - **Retry loop** · `BUREAU_IMPL_MAX_ITER`, `BUREAU_IMPL_ITER_TIMEOUT`, `BUREAU_IMPL_TOTAL_TIMEOUT` (resolved secrets file, env-only)
+   - **Supervisor** · `supervisor.max_crashes`, `supervisor.stability_window` (`.bureau.json` OR resolved secrets file, env overrides take precedence, ask which surface)
+   - **Runtime** · `BUREAU_DRY_RUN`, `BUREAU_SESSION_NAME` (resolved secrets file, env-only)
 
 3. **For the selected section, edit the right surface:**
    - JSON-backed values → modify `.bureau.json` in place. Preserve unrelated keys, preserve key ordering where possible.
@@ -58,16 +58,16 @@ For a v3.9.0 upgrade, remove `qa.trivy.image_archive_command` if present. See th
    # ── end bureau-init managed ──
    ```
 
-   When updating: locate the markers (or append the block at end of file if absent), rewrite ONLY the lines between them. Drop a line by setting it to its default value (the script reads `${VAR:-default}` style, so the line just exists as documentation in that case — or remove the line entirely; both are equivalent at runtime).
+   When updating: locate the markers (or append the block at end of file if absent), rewrite ONLY the lines between them. Drop a line by setting it to its default value (the script reads `${VAR:-default}` style, so the line just exists as documentation in that case). Removing the line entirely has the same effect at runtime.
 
 5. **Keep update config-only.** Do not regenerate scripts, interfaces or Spec Kit assets. Scripts read configuration at runtime; asset changes use the explicit resync modes.
 
 6. **Re-run `bash scripts/bureau-status.sh --config`** and show the diff between before/after. Summarize the applied changes and any remaining validation.
 
 **Source legend in the status output:**
-- `json` — value comes from `.bureau.json`
-- `env *` — env var is set and takes precedence over any `.bureau.json` value
-- `def` — value is the in-code default (env unset, no `.bureau.json` key)
+- `json` means the value comes from `.bureau.json`
+- `env *` means the env var is set and takes precedence over any `.bureau.json` value
+- `def` means the value is the in-code default (env unset, no `.bureau.json` key)
 
 
 For model choices, use the provider's available models or the current configured default. Do not hardcode pricing or assume a Claude model identifier works with Codex.

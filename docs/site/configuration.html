@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="a6a0a0b94e5f470eddac464b0ea3d8b538d4372a49942efcf77e7cc6f234b8f1">
+<meta name="bureau-source-sha256" content="33ee70d384bae468c2dd167cd216c70474d0539c634a67548171fb2b6ee4f9c6">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -17,14 +17,14 @@
 </nav></aside>
 <main class="bhb-main"><h1 id="configuration-reference">Configuration
 reference</h1>
-<p>Every knob bureau-init exposes — what it controls, where it lives,
-and what the default is. Two surfaces:</p>
+<p>This guide covers each bureau-init setting, its purpose, location and
+default. Settings come from two sources.</p>
 <ul>
-<li><strong><code>.bureau.json</code></strong> — written by
+<li><strong><code>.bureau.json</code></strong> is written by
 <code>/bureau-init</code> to the target repo's root. Normally
 gitignored. UUIDs + agent toggles; trusted merge policies require an
 explicitly published, sanitized default-branch copy.</li>
-<li><strong>Environment variables</strong> — runtime settings read by
+<li><strong>Environment variables</strong> are runtime settings read by
 the pipeline scripts, set inline
 (<code>BUREAU_DRY_RUN=1 ./scripts/queue-loop.sh ...</code>), exported in
 the operator's shell or read from the installation's
@@ -106,7 +106,7 @@ including when context is disabled.</p>
 <td><code>linear.teams[0].key</code></td>
 <td>string</td>
 <td>yes</td>
-<td>Team key (e.g. <code>EXP</code>) — used in issue identifiers</td>
+<td>Team key (e.g. <code>EXP</code>) used in issue identifiers</td>
 </tr>
 <tr>
 <td><code>linear.teams[0].name</code></td>
@@ -188,22 +188,22 @@ IDs as exit 26. Unconfigured inactive IDs still stop, with 25</td>
 <td><code>linear.labels.lane2.id</code></td>
 <td>UUID</td>
 <td>yes</td>
-<td>Eligibility label (commonly <code>lane-2</code>) — only issues with
+<td>Eligibility label (commonly <code>lane-2</code>). Only issues with
 this label enter the pipeline</td>
 </tr>
 <tr>
 <td><code>linear.labels.lane2.name</code></td>
 <td>string</td>
 <td>yes</td>
-<td>Label display name — <code>pick_issue</code> filters by name, so
-keep these in sync</td>
+<td>Label display name. <code>pick_issue</code> filters by name, so keep
+these in sync</td>
 </tr>
 <tr>
 <td><code>linear.labels.needs_human.id</code></td>
 <td>UUID</td>
 <td>yes</td>
-<td>Park label — applied on unrecoverable failure to take an issue out
-of the queue</td>
+<td>Park label applied on unrecoverable failure to take an issue out of
+the queue</td>
 </tr>
 <tr>
 <td><code>linear.labels.needs_human.name</code></td>
@@ -1271,7 +1271,7 @@ crash) pushes nothing, and its commits stay in the worktree</td>
 <td><code>agents.rebase</code></td>
 <td>bool</td>
 <td><code>false</code></td>
-<td>Force-pushes to remote — opt-in for that reason</td>
+<td>Opt in to allow force-pushes to the remote</td>
 </tr>
 <tr>
 <td><code>agents.poll_interval_minutes</code></td>
@@ -1514,12 +1514,13 @@ other tickets wait, the queue picks it after them for a while, see
 <code>needs-human</code> when it is blocked, or
 <code>20</code>/<code>refreshed</code> back to Build Review when the
 published approval no longer binds the current head and base branch.
-<code>manual</code>: a human — the merge and rebase agents are off,
-<code>merge-pipeline.sh</code> and <code>rebase-pipeline.sh</code> exit
-<code>2</code> before any Linear, gh or git call, the review stage parks
-an APPROVE in the Merge state, and the shepherd ends its run at Merge
-with <code>20</code>, without an alert. <strong><code>manual</code>
-needs <code>linear.teams[0].states.merge</code></strong>: without it the
+<code>manual</code>: a human merges. The merge and rebase agents are
+off, <code>merge-pipeline.sh</code> and <code>rebase-pipeline.sh</code>
+exit <code>2</code> before any Linear, gh or git call, the review stage
+parks an APPROVE in the Merge state, and the shepherd ends its run at
+Merge with <code>20</code>, without an alert.
+<strong><code>manual</code> needs
+<code>linear.teams[0].states.merge</code></strong>: without it the
 review stage refuses at its start with <code>24</code> and doctor
 reports an error. Holds regardless of <code>agents.merge</code>,
 <code>agents.rebase</code> and the shepherd's forced stages. Any value
@@ -1532,7 +1533,7 @@ href="recipes.html#merge-by-hand">recipes</a></td>
 <td>string</td>
 <td><code>"squash"</code></td>
 <td>One of <code>squash</code>, <code>merge</code>, <code>rebase</code>.
-Validated at config-load — invalid values fall back to
+Validated at config load. Invalid values fall back to
 <code>squash</code> with a warning</td>
 </tr>
 <tr>
@@ -1656,17 +1657,18 @@ covered by <code>merge_ci_queued_grace_seconds</code></td>
 <td><code>agents.merge_ci_queued_grace_seconds</code></td>
 <td>number</td>
 <td><code>3600</code></td>
-<td>How long a check run on the PR head may stay queued — created, but
-taken by no runner — before the merge gate gives up on it (v3.2). Past
-it the gate reports
-<code>ci: check &lt;name&gt; queued for N s on &lt;head&gt;, past the CI queue grace (agents.merge_ci_queued_grace_seconds: N) — runner offline?</code>
-and is blocked (<code>25</code>; the queue loop alerts, at most once an
-hour per ticket; the review stage sets <code>needs-human</code>; the
-shepherd halts); before v3.2 such a check counted as pending for ever.
-The time is the check run's <code>started_at</code>, which GitHub sets
-when it queues the run; a run without a readable time stays pending.
-Only the status <code>queued</code> counts: a running check, a
-deployment approval (<code>waiting</code>), a concurrency wait
+<td>How long a check run on the PR head may stay queued (created, with
+no runner assigned) before the merge gate gives up on it (v3.2). Past it
+the gate reports
+<code>ci: check &lt;name&gt; queued for N s on &lt;head&gt;, past the CI queue grace (agents.merge_ci_queued_grace_seconds: N)</code>
+followed by <code>runner offline?</code> and is blocked
+(<code>25</code>; the queue loop alerts, at most once an hour per
+ticket; the review stage sets <code>needs-human</code>; the shepherd
+halts); before v3.2 such a check counted as pending for ever. The time
+is the check run's <code>started_at</code>, which GitHub sets when it
+queues the run; a run without a readable time stays pending. Only the
+status <code>queued</code> counts: a running check, a deployment
+approval (<code>waiting</code>), a concurrency wait
 (<code>pending</code>) and a pending commit status stay "not yet". The
 default leaves room for a single self-hosted runner that works through a
 few jobs ahead of this one; measure how long jobs wait to start there
@@ -2837,12 +2839,12 @@ Codex completion test, the app <code>test</code> action,
 processes (whose login check runs in the same environment).
 <code>"default"</code> (also when absent or <code>null</code>):
 everything the stage has minus the Bureau-owned secrets and the GitHub
-token variables — <code>LINEAR_API_KEY</code>,
+token variables (<code>LINEAR_API_KEY</code>,
 <code>TELEGRAM_BOT_TOKEN</code>, <code>TELEGRAM_ALERT_CHAT_ID</code>,
 <code>GH_TOKEN</code>, <code>GITHUB_TOKEN</code>,
-<code>GH_ENTERPRISE_TOKEN</code>, <code>GITHUB_ENTERPRISE_TOKEN</code>
-—, minus any other variable that carries one of their values (a value of
-6 characters or more anywhere inside, a shorter one only as the whole
+<code>GH_ENTERPRISE_TOKEN</code>, <code>GITHUB_ENTERPRISE_TOKEN</code>),
+minus any other variable that carries one of their values (a value of 6
+characters or more anywhere inside, a shorter one only as the whole
 value when the Bash/helper encodings are proven equivalent; unknown or
 different encodings match every nonempty secret anywhere, so a very
 short secret of 6 or 7 characters can also remove an unrelated variable
@@ -2905,7 +2907,7 @@ unless <code>repo.remote_git_runs_hooks</code> is <code>true</code> or
 provider starts without them, the runtime wrapper without
 <code>BASH_ENV</code>, <code>ENV</code> and the <code>.env</code> keys
 the stage reads back, and the stages never link a <code>.env*</code>
-file into a stage worktree — a <code>repo.worktree_links</code> entry
+file into a stage worktree. A <code>repo.worktree_links</code> entry
 with a path component starting with <code>.env</code> (any case,
 <code>.envrc</code> too), whose fully resolved path in the main checkout
 passes through such a name (<code>alias/key</code> with
@@ -2952,19 +2954,23 @@ existing credential environment.</td>
 <td><code>repo.remote_git_runs_hooks</code></td>
 <td>bool or <code>"operator"</code></td>
 <td><code>false</code></td>
-<td>Whether Bureau's own git commands that talk to a remote —
-<code>push</code>, <code>fetch</code>, <code>pull</code>,
-<code>ls-remote</code>, <code>clone</code>, <code>remote</code>,
-<code>submodule</code>, all of which keep the GitHub token variables for
-the credential helper — run the repository's hooks. <strong>Current Git
-requirements.</strong> The shared runtime requires Git 2.26+. The test
-suite requires Git 2.28+ because its fixtures use
-<code>git init -b</code>. Since v3.2 the allowed commands run with
+<td>Controls whether Bureau runs repository hooks for remote Git
+commands (<code>push</code>, <code>fetch</code>, <code>pull</code>,
+<code>ls-remote</code>, <code>clone</code>, <code>remote</code> and
+<code>submodule</code>). These commands keep the GitHub token variables
+for the credential helper. <strong>Current Git requirements.</strong>
+Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The
+runtime needs Git 2.36+ because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+. Since v3.2 the allowed commands run with
 <code>-c core.hooksPath=/dev/null</code> and, for the hooks the
-configuration defines (git 2.54 and later),
-<code>hook.&lt;event&gt;.enabled=false</code> for every hook event and
+configuration defines (Git 2.54 and later),
 <code>hook.&lt;name&gt;.enabled=false</code> for every configured hook
-name (the <code>git</code> function in
+name and <code>hook.&lt;event&gt;.enabled=false</code> for every hook
+event (effective from Git 2.55) (the <code>git</code> function in
 <code>scripts/bureau-env.sh</code>): a hook from the branch would see
 the GitHub tokens, <code>pre-push</code> on a push and
 <code>reference-transaction</code> on every ref update a fetch or a push
@@ -3070,8 +3076,8 @@ so list <code>.venv</code> in <code>.gitignore</code> without the slash.
 The next reset removes the link, never its target. <strong>The link is
 the main checkout's own copy, not a copy of it</strong>: every stage and
 every parallel worker shares it, and commands in a stage worktree act on
-it — <code>python3 -m venv --clear .venv</code> empties the main
-checkout's virtualenv, <code>rm -rf .venv/</code> (with the slash)
+it. For example, <code>python3 -m venv --clear .venv</code> empties the
+main checkout's virtualenv, <code>rm -rf .venv/</code> (with the slash)
 deletes it, <code>pip install</code> changes it, and code from a pull
 request that QA or the review build check runs before anyone has
 approved it can change the environment every later stage and you use.
@@ -3432,9 +3438,9 @@ does not automatically tag every event</td>
 </tr>
 <tr>
 <td><code>BUREAU_FORCE_ALL_AGENTS=1</code></td>
-<td>Bypasses <code>agent_enabled()</code> — every agent's queue-loop
-runs regardless of <code>.bureau.json</code> toggles. Useful when
-driving <code>shepherd.sh</code> end-to-end against a repo with agents
+<td>Bypasses <code>agent_enabled()</code>. Every agent's queue-loop runs
+regardless of <code>.bureau.json</code> toggles. Useful when driving
+<code>shepherd.sh</code> end-to-end against a repo with agents
 intentionally disabled for cron</td>
 </tr>
 <tr>
@@ -3484,11 +3490,10 @@ it via MCP; the headless agents need direct GraphQL access. The scripts
 that read the file keep it in a shell variable they never export (v3.2)
 and hand it to <code>curl</code> on stdin, so the processes they start
 do not see it; a key that only the shell which starts Bureau sets, and
-not the secrets file, is left as it is — Bureau does not change values
-from the operator's shell — so it reaches every process below that
-shell, Bureau's own children included; keeping the key only in the
-secrets file closes this environment exposure. The same holds for the
-two Telegram keys</td>
+not the secrets file, is left as it is, so it reaches every process
+below that shell, Bureau's own children included; keeping the key only
+in the secrets file closes this environment exposure. The same holds for
+the two Telegram keys</td>
 </tr>
 <tr>
 <td><code>BUREAU_LINEAR_RETRIES</code></td>
@@ -3876,7 +3881,8 @@ are set.</p>
 <p>Rollback: each layer is independently flippable. If something
 misbehaves, set the offending flag to <code>false</code> (or
 <code>"off"</code>) and the pipeline reverts to the prior code path on
-the next tick — no scripts to re-generate, no state migration.</p>
+the next tick. No scripts need regenerating and no state needs
+migrating.</p>
 <h3
 id="per-stage-model-overrides-env-shortcuts-for-agentsstagemodel">Per-stage
 model overrides (env shortcuts for
@@ -4030,7 +4036,7 @@ provider.</p>
 <tr>
 <td><code>BUREAU_COST_TRACKING=1</code></td>
 <td>(off)</td>
-<td>Equivalent to <code>session.cost_tracking: true</code> — enable
+<td>Equivalent to <code>session.cost_tracking: true</code>. Enable
 without editing <code>.bureau.json</code></td>
 </tr>
 <tr>
@@ -4105,11 +4111,12 @@ dedicated Bureau App is recommended. A shared human login trusts
 everyone and every token acting as that login; allowing
 <code>app:github-actions</code> trusts every suitably permitted workflow
 using that principal.</p>
-<p>The gate selects the newest authorised comment with the exact first
-line <code>## Code Review v2 — TEAM-123</code> for the current issue,
-before reading its verdict. Fenced, quoted, prefixed and other-issue
-copies cannot publish. After the heading and a blank line, only
-contiguous reserved <code>Verdict</code>, <code>Build</code>,
+<p>The gate selects the newest authorised comment for the current issue
+before reading its verdict. The first line must contain exactly
+<code>## Code Review v2</code>, a space, Unicode U+2014, a space and the
+current issue key. Fenced, quoted, prefixed and other-issue copies
+cannot publish. After the heading and a blank line, only contiguous
+reserved <code>Verdict</code>, <code>Build</code>,
 <code>Reviewed head</code> and <code>Target</code> fields form the
 header; each may occur once. Provider prose cannot inject a verdict or
 binding. An <code>APPROVE</code> or <code>AUTO_APPROVE</code> must bind
@@ -4262,8 +4269,7 @@ codes</a></td>
 <td><code>BUREAU_SCRIPT_DIR</code></td>
 <td>derived from <code>$0</code></td>
 <td>Path to the target repo's <code>scripts/</code>. Auto-detected in
-normal use — set only when sourcing helpers from an unusual
-location</td>
+normal use. Set only when sourcing helpers from an unusual location</td>
 </tr>
 </tbody>
 </table>
@@ -4762,11 +4768,11 @@ zero. <code>bureau-status.sh --cost</code> displays
 <code>unavailable</code> when a total includes unknown values.</p>
 <h2 id="see-also">See also</h2>
 <ul>
-<li><a href="exit-codes.html">Exit codes &amp; alerts</a> — what each
-pipeline failure code means and how Telegram throttling works</li>
-<li><a href="recipes.html">Recipes</a> — common config patterns
+<li><a href="exit-codes.html">Exit codes &amp; alerts</a> explains what
+each pipeline failure code means and how Telegram throttling works</li>
+<li><a href="recipes.html">Recipes</a> shows common config patterns
 (single-flight, mixed models, dry-run)</li>
-<li><a href="troubleshooting.html">Troubleshooting</a> — when things
+<li><a href="troubleshooting.html">Troubleshooting</a> helps when things
 break</li>
 </ul>
 <h2 id="agent-git-publication-boundary">Agent Git publication
@@ -4976,11 +4982,16 @@ failed publication. Spec, Spec Review, UX, Copy, implementation, QA,
 review conflict refresh, merge base refresh, rebase and upstream port
 all use this publisher, including implementation preservation and EXIT
 paths.</p>
-<p>The runtime requires Git 2.26+ for scoped askpass discovery. It uses
-<code>git config --show-scope</code> to distinguish system and global
-settings from repository, worktree and command settings. The test suite
-requires Git 2.28+ because its fixtures use
-<code>git init -b</code>.</p>
+<p>Scoped askpass discovery uses <code>git config --show-scope</code> to
+distinguish system and global settings from repository, worktree and
+command settings. Earlier docs incorrectly listed Git 2.26, which
+introduced that option, as the runtime minimum. The runtime needs Git
+2.36+ because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+.</p>
 <p>At initial boundary preparation, Bureau captures
 <code>GIT_ASKPASS</code>, <code>SSH_ASKPASS</code> and, when set,
 <code>SSH_ASKPASS_REQUIRE</code> from its trusted shell environment. It

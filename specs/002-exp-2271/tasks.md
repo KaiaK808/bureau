@@ -1,139 +1,57 @@
 ---
-description: "Implementation tasks for documenting Bureau's Git minimums"
+description: "Implementation tasks for correcting Bureau's Git minimums"
 ---
 
-# Tasks — Document Git minimums
+# Tasks for correcting Git minimums
 
-**Inputs** — The specification, implementation plan, research, documentation model, reader contract and validation guide for feature 002 in this directory.
+**Inputs** [Specification](spec.md), [plan](plan.md), [evidence](research.md), [reader decisions](data-model.md), [contract](contracts/git-requirements.md) and [validation guide](quickstart.md).
 
-**Scope** — Clarify existing requirements in Markdown, regenerate the affected manual pages and add one Documentation fragment. Keep fixtures, tests, scripts, templates and workflows unchanged. No new lint, guard, negative control, release operation or installation of an older Git belongs to this change.
+**Scope** Current guidance, its seven mapped manual pages and one Documentation fragment. Preserve the versioned release notes, their pages and the entire changelog. Leave templates, tests, scripts and workflows unchanged. Task numbers retain gaps for work removed from scope.
 
-**Format** — Each task has a sequential ID. [P] marks independent work within the same group after its prerequisites. [US1] and [US2] identify the reader scenario. All paths are relative to the repository root. Line numbers refer to the original text.
+## Phase 1. Establish the baseline
 
-**Tests** — Use the specified manual checks before and after editing. Record missing facts in the initial reading. A missing fragment is expected before it is written. Use the existing automated checks during implementation or QA.
+- [X] T001 Record the starting revision, branch, PR merge base and worktree state. Preserve any pre-existing edits.
+- [X] T002 Review the renderer, manual source map, changelog format and available Git version.
 
+## Phase 2. Trace the requirements
 
-> Scope trimmed by the maintainer on 20.12.: change only current documentation (README.md, docs/migration.md, docs/configuration.md, docs/releases.md, references/update.md, docs/stage-protocol.md, docs/adr/0008-preserved-merge-only-workers.md, docs/troubleshooting.md, SECURITY.md, CONTRIBUTING.md, docs/release-notes.md), their rendered pages and one fragment. Historical release notes and dated CHANGELOG.md entries stay unchanged. Tasks T017 to T023 and T029 to T031 are removed; T032 ignores matches in historical release notes and CHANGELOG.md.
+- [X] T003 Inspect the boundary's unconditional `git worktree list --porcelain -z` call, the scoped askpass lookup, the fixture setup and the merge-only worker retry. Audit additional runtime Git options and distinguish uncertain versions from confirmed minimums.
+- [X] T004 Apply the [decision table](data-model.md#reader-decisions) to the current passages. Earlier docs incorrectly gave Git 2.26 as the runtime minimum. The runtime needs Git 2.36+. The full suite needs Git 2.38+ because a merge-only worker test uses `git merge-tree --write-tree`. The fixtures themselves need Git 2.28+ for `git init -b`. Production merge-only worker reuse keeps its Git 2.38+ rule.
 
-## Phase 1 — Setup
+## Phase 3. Check an existing installation (US1)
 
-**Goal** — Establish the starting state and the tools needed to check the documentation.
+**Independent check.** Read each prerequisite alone. A reader on Git 2.26 must see the need to upgrade. Git 2.36 and 2.37 meet the runtime minimum while the full suite and production merge-only reuse require a further upgrade.
 
-- [X] T001 Save `base=$(git rev-parse HEAD)` before editing and inspect `git status --short --untracked-files=all`. Preserve existing work, including any pending items in `changes/unreleased/` and local changes in `docs/site/`. Keep the pre-implementation revision for the final comparison.
-- [X] T002 Check the build instructions in `docs/site/README.md` and the suite prerequisites in `tests/README.md`. Confirm Python 3.9+ and Pandoc for rendering, and Git 2.28+, Bash 3.2+, jq, GNU timeout and Node 18+ for the local suite. Report missing tools separately and leave any affected check pending.
+- [X] T005 [US1] Locate the README row and the six independent migration passages.
+- [X] T006 [US1] Review the scoped askpass, remote hook and worker reuse passages against the source coverage table.
+- [X] T007 [US1] Correct the requirements row in `README.md`. Keep the shell filter dependencies.
+- [X] T008 [US1] Correct every prerequisite in `docs/migration.md`. Preserve the Git 2.50.1 observation and the earlier askpass execution caveat.
+- [X] T009 [US1] Update the remote hook setting and scoped discovery guidance in `docs/configuration.md`.
+- [X] T010 [US1] Correct the upgrade guidance in `docs/releases.md` and `references/update.md`. Retain the purpose of `git config --show-scope`.
+- [X] T011 [US1] Distinguish shared runtime requirements from production reuse in `docs/stage-protocol.md` and `docs/adr/0008-preserved-merge-only-workers.md`. Preserve the eligibility rules.
+- [X] T012 [US1] Update `docs/troubleshooting.md` and `SECURITY.md`. Preserve the Git 2.54 and 2.55 hook distinctions.
 
-**Checkpoint** — The starting revision and existing changes are known. Any missing prerequisite is identified before its dependent step.
+## Phase 4. Prepare to run the full suite (US2)
 
-## Phase 2 — Foundational prerequisites
+**Independent check.** A contributor on Git 2.28 can initialize the fixtures. Only Git 2.38 or later satisfies the full-suite requirement.
 
-**Goal** — Agree on one decision for each reader and distinguish current requirements from release evidence. Complete both tasks before either story.
+- [X] T013 [US2] Compare the test and reporting instructions with the current release dependencies and validation limits.
+- [X] T014 [US2] Identify historical release records for the final byte comparison.
+- [X] T015 [US2] Correct the test instructions and measurement limits in `CONTRIBUTING.md`. Keep the separate plain base-merge verification requirement.
+- [X] T016 [US2] Correct the dependencies and protected-settings limitation in `docs/release-notes.md`. Preserve the distinction between version history and execution.
+- [X] T024 [US2] Write one single-line Documentation bullet in `changes/unreleased/git-minimums.md`. Give operators and contributors upgrade actions and disclose that no run on Git 2.36 or 2.37 was performed.
 
-- [X] T003 [P] Read `templates/scripts/bureau-boundary.py` at scoped askpass discovery and the initial branch setup in `tests/lib/harness.sh` and `tests/shared_runtime_test.py` without editing them. Use Git 2.26+ for the shared runtime and preserve the role of `--show-scope`. Apply the model rule “The test suite requires Git 2.28+ because its fixtures use `git init -b` to initialize repositories on `main`. Execution on Git 2.26 remains unverified.”
-- [X] T004 [P] Classify the original passages in `README.md`, `docs/`, `references/update.md`, `CONTRIBUTING.md`, `SECURITY.md` and `CHANGELOG.md` using the reader contract's source coverage table. For each prerequisite apply “Each general prerequisite contains both activity/version pairs and the fixture reason. Retain the local reason for scoped configuration or merge-tree verification where relevant.” For historical passages apply “A passage can have several contexts. Label today's guidance in historical text. Preserve every feature-specific threshold, observed version and qualification limit.”
+## Phase 5. Generate and verify
 
-**Checkpoint** — Use this table to evaluate each passage in isolation. Keep both general minimums and the literal `git init -b` together in the same row, paragraph or step. Label additions to historical accounts **Current Git requirements**.
+- [X] T025 Regenerate the manual with `python3 -B scripts/render_docs.py --ref v3.13.1` and compare the output set to the changed Markdown sources.
+- [X] T026 Compare the README and migration guide with the index and migration pages.
+- [X] T027 Compare configuration, releases, stage protocol and troubleshooting with their generated pages, including hook details.
+- [X] T028 Compare the current release notes with their page, contributor instructions and fragment.
+- [X] T032 Check all current prerequisites against the reader decisions and review every PR file for prohibited punctuation.
+- [X] T033 Run `python3 -B scripts/changelog.py check` and `bash tests/test_docs.sh`.
+- [X] T034 Run `bash tests/test_no_internal_refs.sh`. Record command results and validation limits. The full suite is outside this stage.
+- [X] T035 Check whitespace, changed paths and byte equality of the historical files. Require an empty diff for `templates/`, `tests/`, `scripts/` and `.github/`.
 
-| Installed Git | Shared runtime | Test suite | Merge-only worker reuse |
-|---|---|---|---|
-| Earlier than 2.26 | No | No | No |
-| 2.26 or 2.27 | Yes | No | No |
-| 2.28 through 2.37 | Yes | Yes | No |
-| 2.38 or later | Yes | Yes | Yes |
+## Dependencies
 
-Each “Yes” covers only the Git requirement for that activity. Other dependencies and worker eligibility rules still apply.
-
-## Phase 3 — User Story 1 — Check an existing installation (P1, MVP)
-
-**Goal** — An operator can enter the requirements or any upgrade step directly and determine whether an installed Git is sufficient. Covers FR-001, FR-002 and SC-001.
-
-**Independent test** — With Git 2.26 or 2.27, a reader must identify the runtime as eligible, the suite as requiring 2.28 because of `git init -b`, and merge-only reuse as requiring 2.38. Read each prerequisite without following a link. Repeat on the rendered pages in Phase 5.
-
-### Reader contract checks before editing
-
-- [X] T005 [P] [US1] Read the requirements row in `README.md` and the separate passages in `docs/migration.md` at lines 308, 702, 755, 1535, 1625 and 1772. Identify where either general minimum, the fixture reason or an applicable feature limit is missing for the two operator versions.
-- [X] T006 [P] [US1] Check scoped configuration and hook guidance in `docs/configuration.md`, `docs/releases.md`, `references/update.md`, `docs/troubleshooting.md` and `SECURITY.md`. Check the reuse rule in `docs/stage-protocol.md` and `docs/adr/0008-preserved-merge-only-workers.md`. Identify which passages could be mistaken for a different shared runtime minimum.
-
-### Source changes
-
-- [X] T007 [P] [US1] Put the runtime and suite minimums and fixture reason in the same requirements row in `README.md` at line 21. Keep the other tools, shell filter requirements and Git 2.38+ reuse rule in place.
-- [X] T008 [P] [US1] Make each dependency step in `docs/migration.md` self-contained, including the v3.12.3 step, v3.11.0 overview, scoped askpass check and older pre-change checklist. Add current context beside the v3.5 reuse and v3.2 hook passages. Retain `--show-scope`, the Git 2.50.1 observation and the unverified Git 2.26 execution.
-- [X] T009 [P] [US1] Add both minimums and the fixture reason near the hook setting and scoped askpass discovery in `docs/configuration.md` at lines 550 and 958. Preserve the hook versions and explain why scoped discovery needs Git 2.26.
-- [X] T010 [P] [US1] Clarify both minimums and the fixture reason in the upgrade summaries at line 165 of `docs/releases.md` and line 17 of `references/update.md`. Preserve the scoped askpass requirement and the upgrade instructions for those releases.
-- [X] T011 [P] [US1] Add current guidance alongside merge-tree verification in `docs/stage-protocol.md` at line 84 and `docs/adr/0008-preserved-merge-only-workers.md` at line 30. Keep Git 2.38+ specific to verification and apply the reader table's limit ‘Each “Yes” covers only the Git requirement for that activity. Other dependencies and worker eligibility rules still apply.’
-- [X] T012 [P] [US1] Add the current minimums and fixture reason beside the hook discussions in `docs/troubleshooting.md` at line 508 and `SECURITY.md` at lines 51–55. Preserve the distinct Git 2.54 and 2.55 behavior.
-
-**Checkpoint** — Repeat T005 and T006 against the edited sources. A prerequisite that requires another passage to explain the suite minimum fails the operator scenario.
-
-## Phase 4 — User Story 2 — Prepare to run the suite (P1)
-
-**Goal** — Contributors can choose Git before fixture setup and tell current advice from the evidence recorded for an earlier release. Covers FR-002, FR-004, SC-002 and SC-003.
-
-**Independent test** — Compare the contributor instructions, release guidance and new entry for Git 2.27 and 2.28. Only the latter meets both general minimums. The text must explain why setup can fail before the test runs. Check the manual against these sources in Phase 5.
-
-### Reader contract checks before editing
-
-- [X] T013 [P] [US2] Compare the test instructions and base-merge verification in `CONTRIBUTING.md` with the dependencies and limitations in `docs/release-notes.md`. Check the two contributor decisions against `docs/site/release-notes.html` and look for the upgrade action in `changes/unreleased/git-minimums.md`.
-- [X] T014 [P] [US2] Read the four v3.12.0 passages in `docs/release-notes-v3.12.0.md` and the dated entry in `CHANGELOG.md`. Identify where today's suite requirement is missing and distinguish the Git 2.50.1 record from the unverified Git 2.26 execution before making changes.
-
-### Source changes
-
-- [X] T015 [P] [US2] Explain both minimums and temporary repository setup on `main` with `git init -b` beside the test instructions in `CONTRIBUTING.md` at line 18. Retain the separate Git 2.38+ base-merge verification rule at line 83 with the current general requirements.
-- [X] T016 [P] [US2] Clarify both minimums and the fixture reason separately in the dependencies and known limitations of `docs/release-notes.md` at lines 33 and 83. Keep the Git 2.38+ reuse rule and the statement that protected-settings support at 2.26 rests on version history, with execution only on a current Git.
-- [x] T017 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-- [x] T018 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-- [x] T019 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-- [x] T020 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-- [x] T021 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-- [x] T022 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-- [x] T023 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-- [X] T024 [P] [US2] Create `changes/unreleased/git-minimums.md` following `changes/README.md` with `section: Documentation`, one blank line and one nonempty bullet. Indent continuation lines by at least two spaces. Apply “One new Documentation entry carries the same prerequisite and reason. Upgrade Git below 2.28 before running the suite. This clarification requires no runtime upgrade or asset resync.” Include only actual validation scope and keep Git 2.26 execution unverified.
-
-**Checkpoint** — Repeat T013 and T014 on the sources and read the fragment directly. The contributor can choose a version without inferring which Git a historical release tested. Defer the rendered comparison until the manual has been regenerated.
-
-## Phase 5 — Polish and cross-cutting checks
-
-**Goal** — Deliver matching Markdown and HTML, one accurate fragment and verifiable local results. Covers FR-003, FR-005 and SC-001 through SC-003.
-
-### Generate once after the source edits
-
-- [X] T025 Run `python3 -B scripts/render_docs.py --ref v3.13.1` from the repository root using `scripts/render_docs.py` and its template `scripts/docs-page.html`. Compare the changed pages in `docs/site/` to the source map in `docs/site/README.md` and the link pin in `docs/releases.md`. Apply “A mapped source yields one page. All its passages carry the same meaning after rendering. Unmapped sources stay Markdown only.” Investigate unrelated changes. Regenerate after source corrections and never hand-edit HTML or digests.
-
-### Compare each mapped source with the local manual
-
-- [X] T026 [P] Read `README.md` against `docs/site/index.html` and `docs/migration.md` against `docs/site/migration.html`. Repeat T005 on rendered text, including each upgrade step, the fixture option and the execution caveats.
-- [X] T027 [P] Compare `docs/configuration.md` with `docs/site/configuration.html`, `docs/releases.md` with `docs/site/releases.html`, `docs/stage-protocol.md` with `docs/site/stage-protocol.html` and `docs/troubleshooting.md` with `docs/site/troubleshooting.html`. Repeat the mapped parts of T006 and verify the feature rules survive rendering.
-- [X] T028 [P] Compare `docs/release-notes.md` with `docs/site/release-notes.html` and read `changes/unreleased/git-minimums.md` directly, even when untracked. Repeat T013 using `CONTRIBUTING.md` and verify both contributor decisions, the protected-settings limitation and the absence of a runtime upgrade or resync.
-- [x] T029 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-- [x] T030 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-- [x] T031 Removed by the maintainer on 20.12.: historical release notes (`docs/release-notes-v*.md`) and the dated `CHANGELOG.md` entries stay unchanged. No work.
-
-### Final acceptance
-
-- [X] T032 Review every match from `git grep -n -E '2\.2[678]' -- README.md docs` in `README.md` and `docs/`, including wrapped HTML in `docs/site/`. Repeat the validation guide's case-insensitive Markdown search outside feature specs, including `references/update.md`, `CONTRIBUTING.md`, `SECURITY.md` and `CHANGELOG.md`. Reconcile with the coverage table. Reject a lone minimum, omitted fixture reason, raised runtime threshold or new compatibility claim. Correct affected sources and repeat T025 and affected comparisons.
-- [X] T033 Validate the single new entry in `changes/unreleased/git-minimums.md` with `python3 scripts/changelog.py check` using `scripts/changelog.py`. Run `bash tests/test_docs.sh` using `tests/test_docs.sh` for source digests, links and anchors. Require exit 0 from both. Check that the fragment describes the actual validation limits and repeat the checks after corrections.
-- [X] T034 Before review, run `bash tests/test_no_internal_refs.sh` and the configured test command (the docs, internal-reference and changelog checks). Do not run `bash tests/run.sh`: the full suite runs outside this stage before the merge. Require exit 0 for each and report commands, exit codes and remaining limits in the stage report.
-- [X] T035 Compare `git diff --name-status "$base" --` and `git ls-files --others --exclude-standard` with T001. Require `git diff --exit-code "$base" -- tests/ templates/ scripts/` and `git diff --check "$base" --` to exit 0. Verify `tests/`, `templates/`, `scripts/` and `.github/workflows/` are unchanged. Allow only the intended Markdown, mapped pages in `docs/site/` and the one new `changes/unreleased/git-minimums.md`. Inspect untracked whitespace directly and preserve the Unreleased pointer in `CHANGELOG.md` and other items in `changes/unreleased/`.
-
-**Checkpoint** — Both readers reach the same decisions in source and published text. The check results establish documentation consistency within the reported environment. Execution on Git 2.26 remains unverified.
-
-## Dependencies and execution order
-
-| Work | Prerequisite | Completion condition |
-|---|---|---|
-| Setup → foundation | T001–T002 before T003–T004 | Starting state, evidence and passage rules agreed |
-| US1 (P1) | Foundation → T005–T006 → T007–T012 | Operator reading passes on the edited sources |
-| US2 (P1) | Foundation → T013–T014 → T015–T024 | Contributor reading passes on the edited sources and fragment |
-| Integration | US1 and US2 → T025 → T026–T031 | All changed mapped pages agree with their sources |
-| Acceptance | T026–T031 → T032 → T033 → T034 → T035 | Coverage, checks, validation limits and changed paths verified |
-
-### Parallel examples
-
-- **US1** — Read the requirements and migration passages in T005 while reviewing feature-specific guidance in T006. After both checks, T007 and T008 can edit separate sources alongside T009–T012.
-- **US2** — Run the two manual readings T013 and T014 together. Then T016 can update the current notes while T021 handles the v3.12.0 history and T024 writes the fragment.
-- **Shared manual** — Use a single renderer after all source writers finish. The six comparison groups T026–T031 can then read their disjoint page sets in parallel.
-
-## Implementation strategy
-
-1. **MVP first.** Complete setup, foundation and US1. Verify the operator decision from the requirements row and every migration entry point in isolation.
-2. **Incremental delivery.** Add US2 and verify the contributor decision, historical qualifications and upgrade action. Both stories are P1 and can proceed independently after Phase 2.
-3. **Finish together.** Regenerate the manual, complete both rendered scenarios and report actual local results. Keep each task unchecked until its own work is complete.
+Complete the baseline and evidence checks before either reader scenario. Finish both source reviews before generation. Compare all seven pages before final acceptance. Repeat generation and the affected checks after any source correction.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="630e269f69519376b94e83b28025b9fe74107c1c715be726c8a40c32d74b7f51">
+<meta name="bureau-source-sha256" content="b3e6132761dfe03c595703bdcc968b3a4add92c1481e4d7e1899b59377070597">
 <title>release-notes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -17,12 +17,12 @@
 </nav></aside>
 <main class="bhb-main"><h1
 id="bureau-v3131--local-git-checks-run-without-github-tokens">Bureau
-v3.13.1 — local Git checks run without GitHub tokens</h1>
+v3.13.1 · local Git checks run without GitHub tokens</h1>
 <p><strong>Published release · 2026-12-19 · source tag
 <code>v3.13.1</code>.</strong> The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.13.1">GitHub
-Release</a>, "Bureau v3.13.1 — local Git checks run without GitHub
-tokens", was published on 2026-12-19 and marked latest. Annotated tag
+Release</a> (v3.13.1, "local Git checks run without GitHub tokens"), was
+published on 2026-12-19 and marked latest. Annotated tag
 <code>v3.13.1</code> (tag object
 <code>1ef82d605b8025560588ff54f65fd94fb38b976c</code>) points at merge
 commit <code>dcea9db678901567a33b2bb1e950a02b8a5f0851</code> of <a
@@ -112,10 +112,14 @@ Configuration schema versions 1 and 2, Spec Kit 1.2.2 and the
 current-workspace prepare/finish protocol remain unchanged.
 <code>agents.merge_mode</code> still defaults to <code>auto</code>. The
 unattended Claude advisor remains off unless explicitly enabled.</p>
-<p><strong>Current Git requirements.</strong> The runtime requires Git
-2.26+. The test suite requires Git 2.28+ because its fixtures use
-<code>git init -b</code> to create temporary repositories on
-<code>main</code>. Merge-only worker reuse needs Git 2.38+.</p>
+<p><strong>Current Git requirements.</strong> Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+
+because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+.</p>
 <p>Bash 3.2+, Python 3.9+, jq and curl remain required. The shared
 scheduler needs Node 18+. Existing provider and GitHub CLI
 authentication requirements remain. Semgrep, Trivy, merge-charter
@@ -315,8 +319,8 @@ href="https://github.com/KaiaK808/bureau/pull/230">#230</a>, merged on
 <td>Publication date</td>
 <td>The <a
 href="https://github.com/KaiaK808/bureau/releases/tag/v3.13.1">GitHub
-Release</a>, "Bureau v3.13.1 — local Git checks run without GitHub
-tokens", was published on 2026-12-19 and marked latest.</td>
+Release</a> (v3.13.1, "local Git checks run without GitHub tokens"), was
+published on 2026-12-19 and marked latest.</td>
 </tr>
 <tr>
 <td>Manual live injection sample and adopter qualification</td>
@@ -345,11 +349,17 @@ remains a separate release-checklist item.</p>
 remotes with dummy tokens. Live GitHub authentication was not
 tested.</li>
 <li>The protected-settings check reads
-<code>git config --null --show-origin --list</code>. Support at the
-runtime minimum is based on Git's version history. Only a current Git
-version was executed. <strong>Current Git requirements.</strong> The
-runtime requires Git 2.26+. The test suite requires Git 2.28+ because
-its fixtures use <code>git init -b</code>.</li>
+<code>git config --null --show-origin --list</code>. Support for this
+command at the runtime minimum is based on Git's version history. Only a
+current Git version was executed. This correction was not tested on Git
+2.36 or 2.37. <strong>Current Git requirements.</strong> Earlier docs
+incorrectly listed Git 2.26 as the runtime minimum. The runtime needs
+Git 2.36+ because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+.</li>
 <li>Command mediation, normal-login isolation and publication holds
 cannot contain arbitrary code running as the same user. Absolute
 executables, direct API calls, accessible credentials, replaced wrappers

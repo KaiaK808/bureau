@@ -15,7 +15,7 @@ If doctor reports tracked files under the installed `scripts/__pycache__/`, comp
 Install the tool reported for the selected mode, then rerun setup. App tasks need the portable helpers but do not require a background Claude/Codex CLI or tmux. Background mode needs the selected provider executables; GitHub operations need `gh`, and tmux is required only for tmux launchers. Use `python3 scripts/bureau-doctor.py --mode app` or `--mode background` to check the appropriate dependencies.
 
 ### `This repo already has a bureau pipeline configured`
-- `/bureau-init --update` — change teams / labels / states / agents
+- Use `/bureau-init --update` to change teams, labels, states or agents.
 - Update the installed Bureau source first, then request scoped interface/script resync in each target repository; see [migration](migration.md)
 - Preview the [additive migration](migration.md); preserve existing IDs and settings
 
@@ -65,7 +65,7 @@ Keep one lockfile and make `package.json`'s optional `packageManager` agree with
 
 ### Agents running but not picking up issues
 Check the issue:
-- Has the eligibility label (e.g. `lane-2`) — `pick_issue` filters by label *name*
+- Has the eligibility label (e.g. `lane-2`). `pick_issue` filters by label *name*
 - Is in the `Triage` state for the team configured in `.bureau.json`
 - Has no parking labels (`needs-human`, `blocked`, `wip`)
 - Is not blocked by another issue (Linear `blockedBy` relation)
@@ -91,14 +91,14 @@ Inspect the deterministic preview. Unknown/customized files stop the selected as
 ### Issue stranded between states
 The spec pipeline installs an EXIT trap that routes back to Triage on crash. If an issue is genuinely stuck:
 
-1. Check `logs/escalations.log` and the latest issue comment — background escalation sites log after a successful human-label update. `grep ESCALATED logs/escalations.log | grep EXP-XXX`.
+1. Check `logs/escalations.log` and the latest issue comment. Background escalation sites log after a successful human-label update. `grep ESCALATED logs/escalations.log | grep "$ISSUE"`.
 2. Check `logs/queue-<stage>.log` for the last error.
 3. Check `logs/supervisor-<stage>.log` if you're using `queue-loop-supervised.sh`.
 4. Inspect `bureau-runtime.py status` and the saved run before reconciling state; stale results cannot safely advance it.
 
 If the issue was in Build and crashed, the worktree under `.worktrees/queue-implement/` may have uncommitted work. Inspect before resetting.
 
-### `could not add 'needs-human'` — a ticket held without its label
+### `could not add 'needs-human'` · a ticket held without its label
 A stage that hands a ticket to a human adds `needs-human`, and the picker leaves labelled tickets alone. When that label write fails, the stage records the ticket in a local hold, `<git common dir>/bureau/needs-human-held/<ISSUE>` (one file per ticket; the common dir is that of the repository holding `.bureau.json`, so every worktree and every caller sees the same holds wherever it runs from; the pause marker `bureau/paused` is found the same way), alerts with the code the stage ends with, still posts its comment, and ends non-zero: 25 where it would have ended with 0, its own code otherwise (17, 18, 19), 27 when Linear stayed unusable. Every pick skips held tickets and tries the label again; once the label is on the ticket the file is removed and the label keeps the ticket out, so you release it the usual way, by removing the label. A label that still cannot be written never fails the pick: the ticket stays held and skipped and the pick goes on. Each retry is one attempt without waits, and after one such 27 the other holds wait for the next pick. The picker's notes (held and blocked tickets, retries) are in the queue log. If `BUREAU_CONFIG` points outside any git repository, holds and the pause marker fall back to the current directory's repository and a warning says so. If the label can never be written (for example, no label named `needs-human` exists for the team or the workspace), fix that, or delete the file to release the ticket without the label. `shepherd.sh` reads the hold before it claims the ticket and refuses a held one with 25 (see [`shepherd.sh` refuses a held ticket](#shepherdsh-refuses-a-held-ticket--exit-25-before-the-claim)); a stage started with a ticket key (`stage.sh TEAM-123`) does not read it.
 
 An implement halt (`PARTIAL`, `STUCK`, `CAP_TIME`, `NEEDS_HUMAN`, `CI_MARKER`) whose label could not be written now ends with 25 instead of 0. If the worktree holds work that is not on origin, `bureau-worker.sh` preserves it as unfinished work, and later implement runs in that worktree end with 21 (ownership conflict) until a human resolves it. Before, the 0 let the next reset discard that work. Preserving it and stopping loudly is intended, as after a review BLOCK: push or drop the preserved work, write the label (or delete the hold), then resume.
@@ -110,8 +110,8 @@ Symptom: every cron tick re-runs the merge, conflicts pile up, the same branch r
 
 Two complementary fixes:
 
-1. **Single-flight mode** (`agents.max_concurrent_issues: 1`) — branches don't race against each other.
-2. **Trivial-conflict resolver** — already shipped; lockfiles, generated files, and known-mergeable patterns auto-resolve.
+1. **Single-flight mode** (`agents.max_concurrent_issues: 1`) keeps branches from racing against each other.
+2. **Trivial-conflict resolver** handles lockfiles, generated files and known mergeable patterns automatically.
 
 Non-trivial conflicts stop the stage; inspect its exact exit class and preserved checkout. `upstream-port.sh` uses exit 17 for patch conflicts. Do not repeatedly reset or rerun a conflicted worker.
 
@@ -119,28 +119,28 @@ Non-trivial conflicts stop the stage; inspect its exact exit class and preserved
 
 ## Exit-code symptom map
 
-Each pipeline script exits with a classified code — see `docs/exit-codes.md` for the canonical table. What to do when you see each:
+Each pipeline script exits with a classified code. See `docs/exit-codes.md` for the canonical table. What to do when you see each:
 
-### Exit 10 (linear-down) — Linear API unreachable or auth-rejected
+### Exit 10 (linear-down) · Linear API unreachable or auth-rejected
 
 The Linear precondition reports exit 10 when the API check fails. Inspect its response and the trusted API-key configuration before changing ticket state; do not diagnose it by starting a model.
 
-- Check `.env` — `LINEAR_API_KEY` set and not expired?
+- Check that `LINEAR_API_KEY` in `.env` is set and has not expired.
 - Check Linear's status page. Rare, but happens.
-- `curl -sS -H "Authorization: $LINEAR_API_KEY" -H "Content-Type: application/json" -d '{"query":"query { viewer { id } }"}' https://api.linear.app/graphql` — should return your user id
+- `curl -sS -H "Authorization: $LINEAR_API_KEY" -H "Content-Type: application/json" -d '{"query":"query { viewer { id } }"}' https://api.linear.app/graphql` should return your user ID.
 
-### Exit 27 (linear-unusable) — Linear answered, but nothing usable
+### Exit 27 (linear-unusable) · Linear answered, but nothing usable
 
 Every Linear fetch checks the answer before a stage decides on it and retries an unusable one (10, 30, 60 s by default). Exit 27 means it stayed unusable. The log names one fault class per attempt, never the answer text:
 
-- `no-response` — curl failed, the request hit its time limit (logged as "no answer within Ns"; `BUREAU_LINEAR_MAX_TIME`, default 30 s), the body was empty, or the HTTP status was outside 2xx.
-- `not-json` — the body is not one JSON object, or it contains a NUL byte.
-- `graphql-errors` — the answer carries `errors` (an invalid key usually shows up as exit 10 earlier).
-- `no-data` — no `data` object, an empty one, a root field that is `null`, or an issue answer without the list the reader needs (labels, state, comments; for the queue picker also each ticket's blockers, for the in-flight count each ticket's children). Before v3.1 the picker and the count read such a missing list as empty: the picker could take a `needs-human` or blocked ticket, and the count reported 0 in flight.
+- `no-response` means curl failed, the request hit its time limit (logged as "no answer within Ns"; `BUREAU_LINEAR_MAX_TIME`, default 30 s), the body was empty, or the HTTP status was outside 2xx.
+- `not-json` means the body is not one JSON object, or it contains a NUL byte.
+- `graphql-errors` means the answer carries `errors` (an invalid key usually shows up as exit 10 earlier).
+- `no-data` indicates no `data` object, an empty one, a root field that is `null`, or an issue answer without the list the reader needs (labels, state, comments; for the queue picker also each ticket's blockers, for the in-flight count each ticket's children). Before v3.1 the picker and the count read such a missing list as empty: the picker could take a `needs-human` or blocked ticket, and the count reported 0 in flight.
 
 Check Linear's status page and the key as for exit 10, then re-run the stage. A ticket that does not exist is not exit 27: its readers answer with an empty result.
 
-### Exit 11 (worktree-dirty) — uncommitted changes block progression
+### Exit 11 (worktree-dirty) · uncommitted changes block progression
 
 The stage requires a clean checkout but finds local changes, possibly preserved from an interruption.
 
@@ -155,62 +155,62 @@ Inspect the owner and save the work before deciding how to resume. Existing unre
 
 **From the spec stage: `.specify/feature.json` after speckit-specify.** Bureau reserves the feature number and runs the pinned 1.2.2 helper before specify, then tells the model to populate that exact directory without allocating again. A missing, malformed or redirected feature pointer after specify stops with 11 before plan/tasks and routes the ticket back to Triage. This also rejects a provider restoring main's stale pointer or choosing another existing directory. Correct the provider/helper behavior, then retry: the reservation is retained and existing `spec.md` content is preserved. A missing pinned helper stops before specify with 24; resync Spec Kit 1.2.2. A fetch, base-ref or reservation read failure stops with 18. If the helper auto-corrects the reserved number, Bureau stops with 11 before model work: inspect the reservation and conflicting directories rather than deleting another ticket's work. Earlier approved specs should resume downstream; the allocator does not import pre-upgrade issue-directory associations.
 
-### Exit 28 (spec-capacity-wait) — no spec slot yet
+### Exit 28 (spec-capacity-wait) · no spec slot yet
 
 The log lists the holding identifiers and states, without descriptions. The shepherd retries cancellably every 60 seconds without stuck ticks, labels or alerts; bounded ticks say `waiting` with `exit_code:28`. Under manual merge mode Merge no longer holds a slot by default; set `agents.max_concurrent_include_merge: true` to keep the previous behavior. Auto mode counts Merge. Build Review still holds a slot even after an approved `--no-merge` stop there. Move the approved ticket through the chosen manual workflow; this change never excludes all Build Review work.
 
-### Exit 12 (no-branch) — `bureau-branch:` marker missing
+### Exit 12 (no-branch) · `bureau-branch:` marker missing
 
 Downstream stages resolve the branch via a `<!-- bureau-branch: ... -->` marker comment posted by spec-pipeline. Exit 12 means the marker is absent or points at a non-existent branch.
 
-- Check the Linear issue's comment history — is the digest comment there?
+- Check the Linear issue's comment history for the digest comment.
 - Reconstruct a missing marker only from the verified issue branch and completed spec evidence. Reconcile the issue state and use the selected app stage or named-ticket driver; `queue-loop.sh spec 1` polls all eligible tickets at a one-minute interval and is not an issue-specific repair.
 
-### Exit 13 (no-tasks) — `tasks.md` expected but missing or unmatched
+### Exit 13 (no-tasks) · `tasks.md` expected but missing or unmatched
 
 Confirm the approved feature directory contains `tasks.md` and matches the issue's canonical branch. Do not infer a `codex/*` branch from Linear's generated branch name. For retained Spec Kit helpers, pass both `SPECIFY_FEATURE` and `SPECIFY_FEATURE_DIRECTORY` for that exact feature; see [legacy migration](migration.md). Inspect ambiguous numeric prefixes instead of guessing another feature.
 
-Every stage finds the spec directory with `bureau_spec_dir_for_branch` (`bureau-config.sh`). It first drops everything up to the branch's last `/` and a leading issue key such as `team-123-`, then takes: a directory named exactly like the branch or its last segment; else the one directory whose slug (the name without `NNN-`) fits the branch slug — equal, the branch slug as its start up to a `-` (a truncated branch name), or a run of whole `-`-separated words inside the branch slug; when several fit, the branch's number narrows them first (the fits that carry it, if any, are the only ones left), and among the fits left the one whose slug equals the branch slug wins (v3.1: `codex/team-9-report-builder-wireup` takes `128-report-builder-wireup` over `117-report-builder`, where v3.0.2 stopped on a tie; a branch cut down to exactly a shorter directory's slug therefore takes that directory). A number alone never selects a directory. Anything else yields no directory: implement stops here rather than build from another ticket's `tasks.md`, and when two directories fit equally, implement, spec review and UX name them in their comment and set `needs-human`. When no directory matches the branch at all, the three stages set `needs-human` as well (v3.1) and name the branch and the specs directory; a directory that matches but lacks `tasks.md` goes back to Spec without the label, because `/speckit-tasks` can repair that. To see what a stage will pick, run `bash -c 'source scripts/bureau-config.sh; bureau_spec_dir_for_branch 001-my-branch; bureau_spec_dir_candidates 001-my-branch'` from the repository root. Typical causes: the spec directory was renamed after the branch was created, the branch shares no word with its spec directory, or two directories fit equally (`001-export-csv` and `001-export-csv-v2` for the branch `001-export-csv-v2-fix`) — rename or remove the stray directory, then remove `needs-human`.
+Every stage finds the spec directory with `bureau_spec_dir_for_branch` (`bureau-config.sh`). It first drops everything up to the branch's last `/` and a leading issue key and its trailing hyphen, then takes: a directory named exactly like the branch or its last segment; else the one directory whose slug (the name without `NNN-`) fits the branch slug (equal, the branch slug as its start up to a `-` (a truncated branch name), or a run of whole `-`-separated words inside the branch slug). When several fit, the branch's number narrows them first (the fits that carry it, if any, are the only ones left), and among the fits left the one whose slug equals the branch slug wins (v3.1: `codex/report-builder-wireup` takes `128-report-builder-wireup` over `117-report-builder`, where v3.0.2 stopped on a tie; a branch cut down to exactly a shorter directory's slug therefore takes that directory). A number alone never selects a directory. Anything else yields no directory: implement stops here rather than build from another ticket's `tasks.md`, and when two directories fit equally, implement, spec review and UX name them in their comment and set `needs-human`. When no directory matches the branch at all, the three stages set `needs-human` as well (v3.1) and name the branch and the specs directory; a directory that matches but lacks `tasks.md` goes back to Spec without the label, because `/speckit-tasks` can repair that. To see what a stage will pick, run `bash -c 'source scripts/bureau-config.sh; bureau_spec_dir_for_branch 001-my-branch; bureau_spec_dir_candidates 001-my-branch'` from the repository root. Typical causes: the spec directory was renamed after the branch was created, the branch shares no word with its spec directory, or two directories fit equally (`001-export-csv` and `001-export-csv-v2` for the branch `001-export-csv-v2-fix`). Rename or remove the stray directory, then remove `needs-human`.
 
 **A ticket got its parent ticket's spec (known limitation).** The stages read the branch from the ticket's `bureau-branch` marker comment; without one they fall back to Linear's generated branch name, `user/<key>-<title-slug>`. When a child ticket's title starts with the parent ticket's slug (title "Split config loader phase 2: CLI flags", parent directory `020-split-config-loader`), the matcher takes the parent's directory, because the parent's slug is a whole-word run of the title and the child's own directory slug is not. v3.0.1 gave the same answer. The marker is canonical: if a stage names the wrong directory, check that the newest spec comment on the ticket starts with `<!-- bureau-branch: <branch> -->` and restore it from the ticket's real branch before re-running.
 
-### Exit 14 (build-failed) — implement / upstream-port build gate failed
+### Exit 14 (build-failed) · implement / upstream-port build gate failed
 
-The build command (`cargo build`, `npm run build`, `bash tests/run.sh`, etc.) returned non-zero. For **upstream-port.sh**, the command comes from `repo.upstream_port.build_cmd` — verify it's right for the target repo.
+The build command (`cargo build`, `npm run build`, `bash tests/run.sh`, etc.) returned non-zero. For **upstream-port.sh**, the command comes from `repo.upstream_port.build_cmd`. Verify it's right for the target repo.
 
 - Tail: `tail -40 /tmp/upstream-port-build.*` (or check the pipeline log)
 - Common culprit: your build depends on a service (postgres, redis) that isn't running in the worktree
 
-### Exit 15 (no-pr / test-failed) — test gate failed OR expected PR doesn't exist
+### Exit 15 (no-pr / test-failed) · test gate failed OR expected PR doesn't exist
 
 **Overloaded code.** In queue-loop.sh scripts: no PR was found for the branch after the stage that should have created one. In upstream-port.sh: the test command (`repo.upstream_port.test_cmd`) returned non-zero.
 
-- For "no-PR": check `gh pr list --head <branch>` — was one created? Was it closed manually?
+- For "no-PR": check `gh pr list --head <branch>`. Was one created? Was it closed manually?
 - For "test-failed": look at the tail of `/tmp/upstream-port-test.*` for the failing test names
 
-### Exit 17 (rebase-needed) — `git apply --3way` produced conflicts
+### Exit 17 (rebase-needed) · `git apply --3way` produced conflicts
 
 In **upstream-port.sh**, configured path translations have been applied but `git apply --3way` still has content conflicts. Inspect the specific caller when this class appears elsewhere.
 
 - If appropriate, retry with `--with-llm` for the configured `upstream_port` provider; the explicit cost gate applies and non-interactive use also requires `--yes`
 - Or escalate to a full shepherd ticket: create a Linear issue with the upstream link and let the normal pipeline handle it
 
-### Exit 18 (gh-failed) — overloaded catch-all for `gh` failures
+### Exit 18 (gh-failed) · overloaded catch-all for `gh` failures
 
 `upstream-port.sh` uses exit 18 for GitHub failures and preflight errors such as invalid arguments, dirty checkout or an existing branch. Other scripts can propagate a different status; read the emitting command.
 
-- First: `gh auth status` — token expired?
+- Run `gh auth status` to check whether the token expired.
 - Rate limit: inspect `gh api rate_limit` and the reported reset time
 - Branch protection: check if the PR needs a review approval you don't have (bot accounts sometimes hit this)
 
-### Exit 19 (rebase-rejected) — `git push --force-with-lease` refused
+### Exit 19 (rebase-rejected) · `git push --force-with-lease` refused
 
 `rebase-pipeline.sh` uses `--force-with-lease` for safety. Refusal means someone else pushed to the same branch since your `git fetch`.
 
 - Preserve the local rebased HEAD, fetch and compare the newly published commits before any retry. Refreshing the remote-tracking ref and immediately force-pushing can defeat the protection that just stopped the run.
 - Reconcile the other writer's work and ownership before a separately authorized push.
 
-### Exit 21 (ownership-conflict) — needs-human and one comment
+### Exit 21 (ownership-conflict) · needs-human and one comment
 
 A stage or the shepherd stops with 21 when the run may not take the ticket or its worktree: another run holds the ticket or the worktree (the runtime's claim), the worktree exists but is no registered Bureau worker (preserved from an interrupted or unfinished run or from a review stopped before merge, a directory Bureau did not create, or the main checkout), a registered worker now holds another repository, or the ticket's branch is checked out in another worktree. Since v3.1.0-rc.2 such a halt sets `needs-human` (with the local hold when the label cannot be written, see [`could not add 'needs-human'`](#could-not-add-needs-human--a-ticket-held-without-its-label)) and posts one comment that names the worktree and the way back; stderr carries the same steps. The queue then skips the ticket instead of hitting the same conflict on every tick, where before the ticket stayed in its state with nothing on it.
 
@@ -223,7 +223,7 @@ A stage or the shepherd stops with 21 when the run may not take the ticket or it
 
 Follow the comment (for an interrupted run, the steps under [`shepherd.sh` bailed mid-run](#shepherdsh-bailed-mid-run--how-to-resume)), remove `needs-human` and rerun.
 
-### Exit 31 (open-pr-required) — restart after a build gate failure
+### Exit 31 (open-pr-required) · restart after a build gate failure
 
 Implement opens or updates the PR only after its gate passes. If it exits `14` and you fix the failing checks by hand, the pushed branch can still have no PR. QA does not open one; without the restart check it could finish before review exits `15` and moves the ticket back to Build.
 
@@ -236,7 +236,7 @@ scripts/shepherd.sh --no-tmux --from-stage qa <ISSUE>
 
 The base is `repo.base_branch`, default `main`; the printed restart command preserves your original flags. An origin or GitHub lookup failure is `18`, not a missing-PR hold. The PR lookup retries transient errors with the same bounded policy as implement; fix authentication or wait for GitHub to recover and restart. Starts at Build or earlier are unchanged, and review retains its own exit-`15` check. Dry runs still print their route without this check.
 
-### Exit 30 (local-commits-held) — unpublished commits before a reset
+### Exit 30 (local-commits-held) · unpublished commits before a reset
 
 Stage checkout and ticket-worker reset check `refs/heads/<branch>` and HEAD when detached or attached to that branch, excluding commits reachable from any remote ref or another local branch. Either tip can contain unpublished work, even when the other tip matches origin. The hold prints each short SHA and subject and preserves the refs and files.
 
@@ -248,7 +248,7 @@ After resolving the commits, remove `needs-human` (or its local hold if labeling
 
 If a previous reset already lost a commit, inspect `git reflog show <branch>` and `git reflog show HEAD` in the original worktree, or use the full SHA from the drop event. Anchor the wanted commit immediately with `git branch <recovery-branch> <sha>`, inspect it, then integrate and push it. Reflogs and unreachable objects can expire; recover before pruning or garbage collection.
 
-### Exit 124 (timeout) — a provider pass hit its time limit
+### Exit 124 (timeout) · a provider pass hit its time limit
 
 A provider call that runs past its limit is stopped: the adapter ends its process group, and the stage gets 124. A shell the agent started detached (Claude's Bash tool does so) is outside that group and can keep running for a while; see [provider runtime](provider-runtime.md). Before v3.2 the implement stage ended on the first such pass, although in the field the agent had usually finished, committed and pushed every task and was only polling CI until the limit killed it.
 
@@ -267,7 +267,7 @@ The stage log names the same path in a line `Bureau provider transcript: …` ne
 
 **Why a pass polls CI at all:** a project instruction such as "a missing CI run means do not merge, wait for it or trigger it" in the repository's `CLAUDE.md` reads to the agent as its own job. Since v3.2 every stage's system text, and `scripts/bureau-stage.md`, say never to wait for, poll or re-trigger CI or a merge gate inside a stage and never to commit CI results as evidence, that a missing, pending or failed CI run does not change the status the agent reports for its own work (not merging is all a rule like "do not merge without green CI" asks of a stage, so the agent does not turn to `NEEDS_HUMAN` instead), and that this rule wins over project instructions. Waiting on CI is the merge gate's and the shepherd's job. If a transcript still shows `gh pr checks` or `gh run view` loops, check that the main checkout runs the v3.2 scripts (the system text comes from there) and that no stage prompt of your own asks for the wait.
 
-### Exit 1 / 128 / 141 — `error-<N>` catch-all
+### Exit 1 / 128 / 141 · `error-<N>` catch-all
 
 Anything outside the classified table maps to `error-<N>` in `queue-loop`'s alert throttling. Usually a bug in the pipeline script or an unhandled bash error.
 
@@ -288,7 +288,7 @@ A shepherd run, and a stage a queue worker started, is a chain of processes: the
 - **`kill -TERM <pid>`** from another terminal, where `<pid>` is the runtime in front: `python3 scripts/bureau-runtime.py status` lists the run's leases, and their `pid` is that process. It works wherever the run was started. `kill -TERM -- -<pid>`, the runtime's whole process group, does the same only while the runtime leads its own group, which `ps -o pid=,pgid= -p <pid>` shows as two equal numbers. That holds for a shepherd that opened its own tmux window (started without `--no-tmux`) and for a command typed at an interactive shell prompt, in a terminal or a tmux pane, since the shell's job control gives each command a group of its own. It does not hold when a script, cron or another program started the shepherd as its child, nor for the runtime of a queue stage, which runs in the queue supervisor's group: there `kill` answers "No such process" and nothing stops.
 - **A queue**: Ctrl-C in its pane, closing the pane, its window or its session, or `kill -TERM -- -<supervisor pid>`, the supervisor's whole process group (it leads one when it was typed into the pane's shell, as `start-bureau-v2.sh` does). The signal reaches the supervisor, the queue loop and the runtime in front of the stage in flight, and that runtime stops the stage as above.
 
-Each of them ends the run with exit 130, a cancelled run, and nothing of it is left running once the grace periods are over. The shepherd writes nothing to Linear but the release of `shepherd-focused` (one attempt; when Linear fails right then, remove the label by hand). The work stays for the resume: the runtime keeps the run's leases and marks them interrupted, the worktree keeps every file and commit the stage made and loses its disposable-worker registration so that no later reset erases it, and an implement stage tries to push every commit origin lacks on its way out when the signal stops it (since v3.2 with either value of `push_each_iteration`, the commits of the pass that was running included, and also when its terminal is gone). When a queue's log pipe goes first (its `tee` ends with the pane, for example on Ctrl-C or when the pane closes) and the stage writes to it before the signal reaches the stage, the write ends the stage at once (SIGPIPE, exit 141); its EXIT trap still pushes. A commit that did not reach origin (a refused push, a push cut by the stop grace) stays in the preserved worktree, and step 2 of the resume pushes it. The resume steps are printed once on stderr. After a closed terminal they are gone with it; `python3 scripts/bureau-runtime.py status` then shows the run's leases with `"interrupted": true`, and the steps are the ones below, in [`shepherd.sh` bailed mid-run — how to resume](#shepherdsh-bailed-mid-run--how-to-resume).
+Each of them ends the run with exit 130, a cancelled run, and nothing of it is left running once the grace periods are over. The shepherd writes nothing to Linear but the release of `shepherd-focused` (one attempt; when Linear fails right then, remove the label by hand). The work stays for the resume: the runtime keeps the run's leases and marks them interrupted, the worktree keeps every file and commit the stage made and loses its disposable-worker registration so that no later reset erases it, and an implement stage tries to push every commit origin lacks on its way out when the signal stops it (since v3.2 with either value of `push_each_iteration`, the commits of the pass that was running included, and also when its terminal is gone). When a queue's log pipe goes first (its `tee` ends with the pane, for example on Ctrl-C or when the pane closes) and the stage writes to it before the signal reaches the stage, the write ends the stage at once (SIGPIPE, exit 141); its EXIT trap still pushes. A commit that did not reach origin (a refused push, a push cut by the stop grace) stays in the preserved worktree, and step 2 of the resume pushes it. The resume steps are printed once on stderr. After a closed terminal they are gone with it; `python3 scripts/bureau-runtime.py status` then shows the run's leases with `"interrupted": true`, and the steps are the ones below, in [how to resume `shepherd.sh` after a mid-run stop](#shepherdsh-bailed-mid-run--how-to-resume).
 
 These do not stop a run cleanly:
 
@@ -313,7 +313,7 @@ The report writes nothing and takes no lock. Every inventory Git call disables g
 
 Inspect and stop all writers manually, then follow the report in order: hold, lease, merge commit, worktree. The report is read-only, takes no lock and cannot prove that detached descendants stopped; recheck every suggested command before use. Corrupt or unreadable records receive inspection guidance, without removal commands. The existing `release` command retains its owner and process-group checks. Save and publish the listed merge SHAs before reconciling directories. Every leftover folder receives an escaped, quoted path, the available checkout or ownership information, and advice to save partial work, including untracked and ignored files, then move or remove the folder by hand after inspection. This applies to linked worktrees, primary and foreign checkouts, enclosed directories and directories outside a checkout. The report prints no command that moves, removes or resets a folder, and performs no index queries to prove a folder safe to move. Choose a different unused branch if a suggested recovery branch exists. The report never signals a process or clears ownership automatically.
 
-### `shepherd.sh` bailed mid-run — how to resume
+### `shepherd.sh` bailed mid-run · how to resume
 
 Inspect the issue's current state, blocker comment, saved run and checkout. Resolve the cause and any human label before rerunning `bash scripts/shepherd.sh --no-tmux --no-merge TEAM-123`. The state guard skips completed stages, but an unfinished/unregistered checkout can still refuse reuse; preserve its work and reconcile ownership first. Use a dry-run to inspect routing only. Exit 20 is the requested review stop, 25 is pause/human attention, and 26 is a cancelled ticket; none is Done.
 
@@ -325,7 +325,7 @@ Inspect the issue's current state, blocker comment, saved run and checkout. Reso
 
 The runtime gives a stage time to end after the signal before it kills it: 10 s for a stage under the shepherd, 15 s under a queue worker, since each wrapper waits 5 s longer than the one inside it (`BUREAU_STOP_GRACE_SECONDS` sets the step). Until the stage has ended, `release` refuses. A rerun that skips step 1 stops with 21 at the claim, one that skips step 2 stops with 21 at the reset; either way the ticket gets `needs-human` and one comment with the same steps (see [Exit 21](#exit-21-ownership-conflict--needs-human-and-one-comment)), so remove the label after the fix. Before v3.1.0-rc.2 the message said only "work preserved; inspect processes and explicitly release ownership", printed once per nested wrapper, and the halt at 21 left nothing on the ticket.
 
-### `shepherd.sh` refuses a held ticket — exit 25 before the claim
+### `shepherd.sh` refuses a held ticket · exit 25 before the claim
 
 For an implementation decision hold, label removal alone does not release Build. Copy the exact `Answer: <hold-id>` line from the newest hold for the canonical branch to line one of a new Linear comment, write a nonblank decision below it, then remove `needs-human` and restart Build. Older, blank, wrong-ID, wrong-branch and unmarked replies do not answer it. Every matching answer is forwarded oldest first with its timestamp and source questions, through retries and QA rework; completion and hand-back comments have no hold effect. An unanswered hold returns `25` before any claim, move, reset or provider work, including a QA-to-Build Shepherd restart regardless of the overlap setting. The queue skips a prematurely unlabelled ticket for the rest of that poll. An otherwise eligible disabled implementation stage under `--respect-config` returns `20`.
 
@@ -335,9 +335,9 @@ Exit `24` means the answer context cannot be established: repair incomplete comm
 
 Before it claims a ticket (the `shepherd-focused` label) or moves it (`--from-stage`), the shepherd checks whether a human holds it, and a held ticket ends the run with 25 and nothing written: no claim, no move, no comment, no alert. A ticket is held when it carries `needs-human`, the configured `linear.labels.needs_human.name`, `blocked` or `wip`, or when a stage could not write `needs-human` and left a local hold, `<git common dir>/bureau/needs-human-held/<ISSUE>` (checked first; it needs no Linear read). The line on stderr names the hold. To release it, remove the label in Linear; for a local hold, the next queue pick writes the label and removes the file, or delete the file to release the ticket without the label. Then re-shepherd. `--dry-run` prints the hold instead of a route and ends with 25 as well. A label left on a finished ticket (a human closed a ticket the shepherd had halted on) does not count: without `--from-stage` a Done ticket ends with 0 and a cancelled one with 26, as always, so an orchestrated chain goes on past it; with `--from-stage` the ticket would move back into the pipeline, and its hold refuses it. A label read that fails before the claim writes nothing either: 27 when Linear stayed unusable (the alert names the fault class), 1 for any other failure, 130 for Ctrl-C. The loop checks the same holds before every stage; there a hold halts with 25 and a ticket comment, as `needs-human` always did. Until v3.1 the shepherd claimed and moved a held ticket first, and a configured label name or a local hold did not stop it at all.
 
-### `orchestrate.sh --execute` — one lane failed, do the others continue?
+### `orchestrate.sh --execute` · one lane failed, do the others continue?
 
-**Yes** — independent lanes can continue. A serial chain stops at its first nonzero result, including review-stop 20 and human-attention 25. Dependent tickets are not complete merely because their predecessor reached review.
+**Yes.** Independent lanes can continue. A serial chain stops at its first nonzero result, including review-stop 20 and human-attention 25. Dependent tickets are not complete merely because their predecessor reached review.
 
 To recover:
 
@@ -351,9 +351,9 @@ To recover:
 
 Inspect that lane's saved work and ownership before reuse. After resolving the blocker, recheck the schedule and current ticket states; completed tickets are skipped, but preserved workers are not automatically reset.
 
-### `upstream-port.sh` exit 15 — test gate false-negative
+### `upstream-port.sh` exit 15 · test gate false-negative
 
-Sometimes the test command passes locally but not inside the worktree — usually a service dependency (postgres, redis) or a missing env var.
+Sometimes the test command passes locally but not inside the worktree, usually because of a service dependency (postgres, redis) or a missing env var.
 
 - Tail the failing test names from the log
 - If it's environment: set the needed env in `.env` and re-run
@@ -398,7 +398,7 @@ The stage tells its caller which kind of refusal it was: exit `2` when the gate 
 
 ### A check stays queued: runner offline
 
-The gate line `ci: check <name> queued for N s on <head>, past the CI queue grace (agents.merge_ci_queued_grace_seconds: 3600) — runner offline?` means a check run on the PR head was created but no runner has taken it for longer than the grace: a self-hosted runner that is offline or stopped, or a `runs-on` label no runner carries. GitHub itself cancels such a job only after 24 hours. A job that GitHub refuses to start for billing reasons (no Actions minutes, a spending limit) is not queued: it fails at once ("The job was not started because recent account payments have failed…") and shows as a failing check. The gate is blocked (`25`): the merge stage's gate comment says so and the queue alerts, at most once an hour per ticket; after an approval the review stage sets `needs-human` and puts the line on the ticket; the shepherd halts. Before v3.2 the check counted as pending for ever and the ticket waited without an alert.
+A gate message containing `ci: check <name> queued for N s on <head>, past the CI queue grace (agents.merge_ci_queued_grace_seconds: 3600)` followed by `runner offline?` means a check run on the PR head was created but no runner has taken it for longer than the grace: a self-hosted runner that is offline or stopped, or a `runs-on` label no runner carries. GitHub itself cancels such a job only after 24 hours. A job that GitHub refuses to start for billing reasons (no Actions minutes, a spending limit) is not queued: it fails at once ("The job was not started because recent account payments have failed…") and shows as a failing check. The gate is blocked (`25`): the merge stage's gate comment says so and the queue alerts, at most once an hour per ticket; after an approval the review stage sets `needs-human` and puts the line on the ticket; the shepherd halts. Before v3.2 the check counted as pending for ever and the ticket waited without an alert.
 
 What to do: look at the job (`gh pr checks <N>`, or the run's page in GitHub) and at the runner (`gh api repos/OWNER/REPO/actions/runners`, or on the runner host its service and `_diag` log). Bring the runner back, or cancel the run and start it again (`gh run cancel <run-id>`, `gh run rerun <run-id>`), or fix the `runs-on` label. Once the check runs, the next merge-stage tick finds it pending (not yet) and merges when it passes; at Build Review remove `needs-human` and the next review run reuses the recorded approval without a model call. The time is the check run's `started_at`, which GitHub sets when it queues the job; a check without a readable time stays pending. A busy single runner that works through other jobs first can also cross the grace: on a single self-hosted runner, measure how long jobs wait to start (the gap between `created_at` and `started_at` in `gh api repos/OWNER/REPO/actions/runs/<run-id>/jobs`) before keeping the default, and raise `agents.merge_ci_queued_grace_seconds` above the longest normal wait. A runner outage longer than the grace blocks every approved PR waiting on it, and with the inline merge each of those tickets gets `needs-human`. Only the status `queued` counts; a check waiting for a deployment approval (`waiting`) or for its concurrency group (`pending`) stays "not yet".
 
@@ -409,21 +409,23 @@ A merge gate can stay undecided for a while (checks still running or queued, Git
 - **Build Review** (merge agent off): the review stage approved, its inline merge found the gate not yet decided; it recorded the APPROVE, commented once ("not merged yet: its merge gate is not decided") and ended with `2`.
 - **Merge** (`agents.merge` on): the merge stage ended with `2` (not yet) or `25` (blocked) and marked the ticket in `$(git rev-parse --git-common-dir)/bureau/merge-gate-waits.json`. The rebase stage is never held.
 
-The queue log says, on every pick in that time:
+On each pick during the hold, the queue log gives the reason, the unchanged head, the remaining delay and the number of consecutive waits. For example, these two excerpts come from one line.
 
 ```text
-pick: TEAM-123 waits on its merge gate (not yet) at the unchanged head 1a2b3c4d5e6f — after every other ticket for 2400 s more (1 time(s) in a row)
+waits on its merge gate (not yet) at the unchanged head 1a2b3c4d5e6f
+after every other ticket for 2400 s more (1 time(s) in a row)
 ```
 
-The ticket is still taken when no other ticket of the stage can be picked (`pick: TEAM-123 taken although it waits on its merge gate — no other ticket of the stage can be picked`), so a hold never delays a merge while nothing else waits. The hold lasts two poll intervals after the first "not yet" (at least 300 s; the queue loop's own interval, else `agents.poll_interval_minutes`), doubles with each further one at the same head, and never exceeds `agents.merge_gate_recheck_seconds` (default 3600). Two intervals, because the queue loop sleeps a whole interval after its poll: a hold of one interval has always run out at the next pick. With the default 30-minute poll and other tickets waiting, the ticket is passed over at the next poll and checked again at the one after, so about once an hour; alone, on every poll. With a 5-minute poll the holds are 600, 1200, 2400 and then 3600 s, so it is checked again after about 2, 4, 8 and then every 12 polls while others wait. With a poll of an hour or longer the default cap is shorter than two intervals and nothing is held: set `agents.merge_gate_recheck_seconds` to at least two intervals there.
+The ticket is still taken when no other ticket of the stage can be picked (the log says `taken although it waits on its merge gate` followed by `no other ticket of the stage can be picked`), so a hold never delays a merge while nothing else waits. The hold lasts two poll intervals after the first "not yet" (at least 300 s; the queue loop's own interval, else `agents.poll_interval_minutes`), doubles with each further one at the same head, and never exceeds `agents.merge_gate_recheck_seconds` (default 3600). Two intervals, because the queue loop sleeps a whole interval after its poll: a hold of one interval has always run out at the next pick. With the default 30-minute poll and other tickets waiting, the ticket is passed over at the next poll and checked again at the one after, so about once an hour; alone, on every poll. With a 5-minute poll the holds are 600, 1200, 2400 and then 3600 s, so it is checked again after about 2, 4, 8 and then every 12 polls while others wait. With a poll of an hour or longer the default cap is shorter than two intervals and nothing is held: set `agents.merge_gate_recheck_seconds` to at least two intervals there.
 
-The bounded tick (`bureau-tick.sh`, one stage per tick) does not spend a tick on such a ticket while another stage has work (v3.2). With `--allow-merge`, when the only ticket it can pick in Build Review or Merge waits on its merge gate, the tick passes over that stage and goes on with the next one:
+The bounded tick (`bureau-tick.sh`, one stage per tick) does not spend a tick on such a ticket while another stage has work (v3.2). With `--allow-merge`, when the only ticket it can pick in Build Review or Merge waits on its merge gate, the tick passes over that stage and goes on with the next one. Look for both excerpts on the same line.
 
 ```text
-tick: TEAM-123 waits on its merge gate and is the only code_review ticket that can be picked — passed over while another stage has work
+waits on its merge gate and is the only code_review ticket that can be picked
+passed over while another stage has work
 ```
 
-No later stage of that tick picks the ticket either (the rebase stage shares the Merge picker). The tick comes back to the stages it passed over, in their order, only when no other stage has a ticket to run (`tick: no other stage has work — back to code_review`, then the picker's `taken although` line when the ticket is still there and still held), and once the hold has run out the ticket is picked in its stage's turn again. While the usage throttle stops the stage that has work, the tick ends there (result `exit_code` 23) and does not come back: a Merge ticket passed over then has its gate checked again only once its hold has run out. `logs/bureau-tick.json` names the stage and ticket that ran, with the usual outcome and exit code; nothing is written for the stage passed over. With `--stage code_review` or `--stage merge` there is no other stage, and the ticket is taken as before. The default `--no-merge` tick is unchanged: it runs no merge stage and skips an approved review at its unchanged PR head and base (`skipped_reviews` in the result). Before, an `--allow-merge` tick took the waiting ticket on every tick, and the stages after it did not run until its gate was decided.
+No later stage of that tick picks the ticket either (the rebase stage shares the Merge picker). The tick comes back to the stages it passed over, in their order, only when no other stage has a ticket to run (`tick: no other stage has work` followed by `back to code_review`, then the picker's `taken although` line when the ticket is still there and still held), and once the hold has run out the ticket is picked in its stage's turn again. While the usage throttle stops the stage that has work, the tick ends there (result `exit_code` 23) and does not come back: a Merge ticket passed over then has its gate checked again only once its hold has run out. `logs/bureau-tick.json` names the stage and ticket that ran, with the usual outcome and exit code; nothing is written for the stage passed over. With `--stage code_review` or `--stage merge` there is no other stage, and the ticket is taken as before. The default `--no-merge` tick is unchanged: it runs no merge stage and skips an approved review at its unchanged PR head and base (`skipped_reviews` in the result). Before, an `--allow-merge` tick took the waiting ticket on every tick, and the stages after it did not run until its gate was decided.
 
 A push to the branch, a branch gone from origin and a record time in the future (a clock that stepped back) end the hold at once. At Build Review the run after the hold reuses the approval (no model call, no new comment) and does not run the build check again when it passed for the same head, base and command with the same `repo.untrusted_env` and `repo.worktree_links` (`Build check not run again: … passed for head …` in the stage output); it runs the gate and merges once it passes. A merge clears the merge stage's mark.
 
@@ -437,11 +439,11 @@ To check a ticket now, run its stage for it (`bash scripts/code-review-pipeline.
 
 Implement on Codex runs `repo.test_command` itself once the agent reports the work complete, as a check independent of the agent, and stops with `24` when none is set (absent, `null`, `false` or `""`). The warning appears only when implement resolves to Codex: `BUREAU_RUNNER_IMPLEMENT` as the stage sees it (the value in the secrets file the stages read: a non-empty `BUREAU_ENV_FILE` override, then `repo.env_file`, then `.env` next to `.bureau.json`; a relative `BUREAU_ENV_FILE` counts from that JSON file's directory and a `~/` prefix in `repo.env_file` expands to your home directory; doctor reads it with the stages' own reader and never executes it; else doctor's environment), else `agents.implement.runner` when `agents.implement` is an object, else `agents.runner`. It appears with `agents.implement` off as well, because the shepherd runs every stage unless `--respect-config`. Set `repo.test_command` to the project's real test command. Doctor before v3.2 warned on every installation, Claude-only ones included.
 
-### Code-review hit `BUREAU_MAX_REVIEW_CYCLES` — what now?
+### Code-review hit `BUREAU_MAX_REVIEW_CYCLES` · what now?
 
 `agents.max_review_cycles` (default 3) caps how many `REQUEST_CHANGES → Build → Build Review` round-trips before parking.
 
-- Read the last review comment on the PR — it lists what the reviewer keeps flagging
+- Read the last review comment on the PR. It lists what the reviewer keeps flagging
 - Resolve substantive findings or explicitly adjudicate disagreements; preserve the required CI/base gates
 - If changing the reviewer, use the compatibility-aware Models update flow and confirm the effective provider/model
 
@@ -451,7 +453,7 @@ The background pipeline counts matching Changes Requested comments in Linear. Re
 
 The review stage decides its verdict in one order (`decide_review_verdict` in `scripts/bureau-config.sh`), and each rule that fired is appended to the review text:
 
-1. A verdict other than APPROVE, REQUEST_CHANGES or BLOCK is BLOCK ("VERDICT UNREADABLE"). When the merger dropped its json verdict, the text form `REVIEW_VERDICT: X` counts only if X is exactly one verdict word; "NOT_APPROVED — BLOCK" or "APPROVE (with notes)" is BLOCK.
+1. A verdict other than APPROVE, REQUEST_CHANGES or BLOCK is BLOCK ("VERDICT UNREADABLE"). When the merger dropped its json verdict, the text form `REVIEW_VERDICT: X` counts only if X is exactly one verdict word; "NOT_APPROVED, BLOCK" or "APPROVE (with notes)" is BLOCK.
 2. The merged review's `security_issues` must be a count (at most nine digits). Missing, negative, implausibly large or anything else is BLOCK ("SECURITY COUNT UNREADABLE"); it is never read as 0.
 3. A CRITICAL count above 0 in the security specialist's own json block is BLOCK, whatever verdict the merger chose ("SECURITY: … CRITICAL"). It is read from the whole review, before the merge prompt trims long reviews. If that count cannot be read, the review says so and the verdict is left alone.
 4. Any security finding means never APPROVE: APPROVE becomes REQUEST_CHANGES ("SECURITY FLOOR"). A non-critical security bug goes into rework like any other bug.
@@ -460,7 +462,7 @@ The review stage decides its verdict in one order (`decide_review_verdict` in `s
 
 A BLOCK labels `needs-human` and ends the stage with 25; the escalation log names the rule that caused it, or the merger's own BLOCK. Remove the label once the cause is dealt with.
 
-To send the ticket back for the fixes, remove the label and restart it with `scripts/shepherd.sh --from-stage build <ISSUE>`. Since v3.2 implement reads the newest comment that carries findings for it, whichever stage or person wrote it: a Changes Requested review, a BLOCK (`🚫 Code review **BLOCKED** — needs human review.`), QA RED (`🔄 QA: tests failing — routing back to Build.`), QA NEEDS_HUMAN (`🚫 QA flagged for human review.`), a `VERDICT: REQUEST_CHANGES` or `VERDICT: BLOCK` line from the app runtime, or a `FIXES_NEEDED` comment; the three headings count only at the start of a comment, and comments a v3.1 stage posted count too. So a `FIXES_NEEDED` comment written after the BLOCK (your own list, for example one without a finding you overrule) takes precedence; before v3.2 the BLOCK, QA RED, QA NEEDS_HUMAN and app-runtime `VERDICT: BLOCK` comments were not read at all, and the build stage ran without their findings unless someone had written such a comment. Only another finding replaces one: an approval, a passed QA or a halt comment does not, so a build pass that follows one of them (a restart from build, or a stage that moves the ticket to Build without a finding, such as review or QA after a merge conflict with the base or a missing branch marker or PR) is still told to address the older finding; to run a build pass from another list, or with nothing to fix, first write a `FIXES_NEEDED` comment that says so.
+To send the ticket back for the fixes, remove the label and restart it with `scripts/shepherd.sh --from-stage build <ISSUE>`. Since v3.2 implement reads the newest comment that carries findings for it, whichever stage or person wrote it: a Changes Requested review, a BLOCK (heading starts with `🚫 Code review **BLOCKED**`), QA RED (heading starts with `🔄 QA: tests failing`), QA NEEDS_HUMAN (`🚫 QA flagged for human review.`), a `VERDICT: REQUEST_CHANGES` or `VERDICT: BLOCK` line from the app runtime, or a `FIXES_NEEDED` comment; the three headings count only at the start of a comment, and comments a v3.1 stage posted count too. So a `FIXES_NEEDED` comment written after the BLOCK (your own list, for example one without a finding you overrule) takes precedence; before v3.2 the BLOCK, QA RED, QA NEEDS_HUMAN and app-runtime `VERDICT: BLOCK` comments were not read at all, and the build stage ran without their findings unless someone had written such a comment. Only another finding replaces one: an approval, a passed QA or a halt comment does not, so a build pass that follows one of them (a restart from build, or a stage that moves the ticket to Build without a finding, such as review or QA after a merge conflict with the base or a missing branch marker or PR) is still told to address the older finding; to run a build pass from another list, or with nothing to fix, first write a `FIXES_NEEDED` comment that says so.
 
 ### Review comment says `**Build**: not checked`
 
@@ -493,7 +495,7 @@ A setting supplied as `KEY=value ./scripts/shepherd.sh …` or exported in the o
 
 Doctor's effective-settings report uses JSON and its process environment. It reads only `BUREAU_RUNNER_IMPLEMENT` from the same `.env` for the `repo.test_command` warning, with the file value taking precedence over its environment value.
 
-### Agents pause and don't restart — session throttle triggered
+### Agents pause and don't restart · session throttle triggered
 
 Inspect the selected provider's usage signal and `session.usage_threshold_pct` (default 80). Claude can use `BUREAU_USAGE_FILE` or its legacy sources; Codex uses `BUREAU_CODEX_USAGE_FILE` or a shared file tagged `"provider":"codex"`. Numeric `updated_epoch` and `reset_epoch` fields use Unix seconds.
 
@@ -507,7 +509,7 @@ Missing signals allow dispatch. With `pause_on_stale_data: false`, signals older
 
 Since v3.2 Bureau's own git commands that talk to a remote (push, fetch, pull, ls-remote, remote) run by default with `-c core.hooksPath=/dev/null`: they keep the GitHub token variables, and a hook from the branch would see them. A `pre-push` hook (husky, lefthook, the pre-commit framework's `pre-push` stage) that ran lint or tests on Bureau's pushes therefore no longer runs, nor does a `reference-transaction` hook on a fetch or a push; with git 2.54 and later the same holds for hooks the configuration defines (`hook.<name>.command` and `hook.<name>.event`, which `core.hooksPath` does not reach): Bureau also passes `hook.<event>.enabled=false` for every hook event and `hook.<name>.enabled=false` for every such hook name; hooks of local commands (`pre-commit`, `commit-msg`, `post-checkout`) still run, without the Bureau secrets. Let CI run what the `pre-push` hook checked, or set `repo.remote_git_runs_hooks` to `true` (the JSON value) to run the hooks again with the GitHub tokens in their environment, as in v3.1. A repository that uses Git LFS needs `true`, or `"operator"` with the `pre-push` hook of `git lfs install` in the main checkout's `.git/hooks`: LFS uploads its objects in the `pre-push` hook, so without it the pull request's LFS files point at objects the remote does not have; doctor warns when the main checkout uses `filter=lfs` (in its `.gitattributes`, a `.gitattributes` further down that git lists, or `.git/info/attributes`) and the key is neither `true` nor `"operator"` with an executable `pre-push` hook in the main checkout's hooks directory ([configuration](configuration.md), [SECURITY.md](../SECURITY.md#code-from-the-branch-and-bureau-secrets)). The string `"operator"` runs only the main checkout's own hooks directory; commands outside a repository keep the hooks off, and `clone` is refused with exit 128 before git runs unless the key is `true`. Doctor warns when the value is neither a JSON boolean nor `"operator"`; other values keep the hooks off.
 
-**Current Git requirements.** The shared runtime requires Git 2.26+. The test suite requires Git 2.28+ because its fixtures use `git init -b`. The Git 2.54 threshold applies to hooks defined in configuration.
+**Current Git requirements.** Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+ because the boundary lists worktrees with `git worktree list --porcelain -z`. The full test suite needs Git 2.38+ because a merge-only worker test uses `git merge-tree --write-tree`. The fixtures themselves need Git 2.28+ for `git init -b`. In production, merge-only worker reuse still requires Git 2.38+. Git 2.54 introduced configuration-defined hooks. Git 2.55 added per-event controls alongside the per-name controls.
 
 With `repo.remote_git_runs_hooks: true`, git recurses into submodules as configured, and on some git versions a `reference-transaction` hook that reads standard input inside a command substitution can block, leaving the push waiting indefinitely.
 
@@ -519,7 +521,7 @@ Tracing a stage, a driver or the queue loop (`bash -x scripts/…`, or `set -x` 
 
 Since v3.2 the stages and drivers read `LINEAR_API_KEY`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ALERT_CHAT_ID` from `.env` into shell variables they never export, so the processes they start do not see them. A Bureau script reads `.env` itself (`bureau_load_env` in `scripts/bureau-env.sh`); a script of an installation that a stage starts and that needs one of the keys must do the same. A key that only the shell environment holds (not in `.env`) is still exported; move it into `.env` instead.
 
-### Worktree collision — "branch already checked out at another worktree"
+### Worktree collision · "branch already checked out at another worktree"
 
 Git refuses to attach a branch already held elsewhere. `free_branch_from_other_worktrees` reports the holder and does not detach it; when the worker's reset hits it, the ticket gets `needs-human` and a comment naming the holder (see [Exit 21](#exit-21-ownership-conflict--needs-human-and-one-comment)). Inspect `git worktree list` and `python3 scripts/bureau-runtime.py status`, contact the owner and arrange a handoff. An old-looking path is not proof of abandoned work. Only remove a checkout after its owner, saved work and interrupted processes have been reconciled.
 
@@ -555,9 +557,9 @@ headroom --version    # confirm
 If `pip` resolves to a Python that doesn't have user-level installs on PATH, prefer `pip install --user` and add `~/.local/bin` to PATH, or use a venv. The provider adapter checks for the wrapper and reports a missing executable.
 
 ### Caveman style leaked into a commit message or PR body
-By design, caveman is scoped to per-stage review prose only — commit messages and PR titles/bodies stay in normal register. If you see telegraphic caveman-speak in commits or PRs, the leak path is via the per-stage prompt prefixes in `code-review-pipeline.sh` getting applied where they shouldn't.
+By design, caveman is scoped to per-stage review prose only. Commit messages and PR titles/bodies stay in normal register. If you see telegraphic caveman-speak in commits or PRs, the leak path is via the per-stage prompt prefixes in `code-review-pipeline.sh` getting applied where they shouldn't.
 
-Audit: `grep -n "caveman\|/caveman" templates/scripts/code-review-pipeline.sh templates/scripts/merge-pipeline.sh`. The prefix should only appear in review-prose construction sites. If it's in a commit-message or PR-body builder, that's the bug — file an upstream ticket and pin `caveman_level: "off"` until fixed.
+Audit: `grep -n "caveman\|/caveman" templates/scripts/code-review-pipeline.sh templates/scripts/merge-pipeline.sh`. The prefix should only appear in review-prose construction sites. If it's in a commit-message or PR-body builder, that's the bug. File an upstream ticket and pin `caveman_level: "off"` until fixed.
 
 ### `/goal` is a no-op (turn loops forever or exits without evaluation)
 
@@ -573,14 +575,14 @@ The launcher found a legacy session named `bureau`. Inspect it and its workers b
 The launcher recreates its own named session. Before rerunning it, pause dispatch and inspect active workers; killing or recreating a tmux session alone does not prove nested provider processes stopped. Preserve unfinished work and runtime leases until inspection confirms a safe handoff. Use `tmux ls` to identify the exact session rather than terminating unrelated sessions.
 
 ### Pane shrunk to 0 rows / "no space for new pane"
-Already fixed — `start-bureau-v2.sh` re-tiles after every split. If you see this on an old install, run `/bureau-init --resync-scripts`.
+`start-bureau-v2.sh` now re-tiles after every split. If you see this on an old install, run `/bureau-init --resync-scripts`.
 
 ---
 
 ## Linear state divergence
 
 ### PR is OPEN but Linear says Done
-The verify-merge fix in `code-review-pipeline.sh` should prevent this — after `gh pr merge`, the pipeline confirms the actual PR state before claiming Done. If you see this on an old install, resync scripts.
+The verify-merge fix in `code-review-pipeline.sh` should prevent this. After `gh pr merge`, the pipeline confirms the actual PR state before claiming Done. If you see this on an old install, resync scripts.
 
 ### Issue marked Done but no PR exists
 Check the bureau-branch comment marker. If it points at a branch that was deleted before merge, the pipeline may have lost the PR reference. Manually re-open the issue and route through Build Review.
@@ -628,7 +630,7 @@ The supervisor crashed `BUREAU_SUPERVISOR_MAX_CRASHES` times in a row. The alert
 After fixing, restart with `./scripts/start-bureau-v2.sh` or just re-run `./scripts/queue-loop-supervised.sh <mode> <interval>`.
 
 ### Crash counter stuck high
-Restart the supervisor — counters are in-process, so a fresh launch resets them. Or wait `BUREAU_SUPERVISOR_STABILITY_WINDOW` seconds (default 1 h) of clean runtime for the auto-reset.
+Restart the supervisor. Counters are in-process, so a fresh launch resets them. Or wait `BUREAU_SUPERVISOR_STABILITY_WINDOW` seconds (default 1 h) of clean runtime for the auto-reset.
 
 ---
 
@@ -652,9 +654,9 @@ The current installer snapshots and restores an existing constitution, including
 
 ## See also
 
-- [Configuration](configuration.md) — config keys + env vars
-- [Exit codes](exit-codes.md) — what each failure code means
-- [Recipes](recipes.md) — common config patterns
+- [Configuration](configuration.md) lists config keys and env vars.
+- [Exit codes](exit-codes.md) explains what each failure code means
+- [Recipes](recipes.md) covers common config patterns.
 
 ## App ownership and permissions
 

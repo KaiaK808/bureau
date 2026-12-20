@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="e4ca9c18da72b946b44ce59f5b04ea4635e5c4cc1c9c1b200a153eb62168cbe8">
+<meta name="bureau-source-sha256" content="637373fef02ab7e3fd7614546101b0f11c9844a1572d0d988edc44e762908f5a">
 <title>troubleshooting · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -52,8 +52,8 @@ dependencies.</p>
 <h3
 id="this-repo-already-has-a-bureau-pipeline-configured"><code>This repo already has a bureau pipeline configured</code></h3>
 <ul>
-<li><code>/bureau-init --update</code> — change teams / labels / states
-/ agents</li>
+<li>Use <code>/bureau-init --update</code> to change teams, labels,
+states or agents.</li>
 <li>Update the installed Bureau source first, then request scoped
 interface/script resync in each target repository; see <a
 href="migration.html">migration</a></li>
@@ -151,7 +151,7 @@ boundaries.</p>
 picking up issues</h3>
 <p>Check the issue:</p>
 <ul>
-<li>Has the eligibility label (e.g. <code>lane-2</code>) —
+<li>Has the eligibility label (e.g. <code>lane-2</code>).
 <code>pick_issue</code> filters by label <em>name</em></li>
 <li>Is in the <code>Triage</code> state for the team configured in
 <code>.bureau.json</code></li>
@@ -188,9 +188,10 @@ states</h3>
 <p>The spec pipeline installs an EXIT trap that routes back to Triage on
 crash. If an issue is genuinely stuck:</p>
 <ol type="1">
-<li>Check <code>logs/escalations.log</code> and the latest issue comment
-— background escalation sites log after a successful human-label update.
-<code>grep ESCALATED logs/escalations.log | grep EXP-XXX</code>.</li>
+<li>Check <code>logs/escalations.log</code> and the latest issue
+comment. Background escalation sites log after a successful human-label
+update.
+<code>grep ESCALATED logs/escalations.log | grep "$ISSUE"</code>.</li>
 <li>Check <code>logs/queue-&lt;stage&gt;.log</code> for the last
 error.</li>
 <li>Check <code>logs/supervisor-&lt;stage&gt;.log</code> if you're using
@@ -203,7 +204,7 @@ before reconciling state; stale results cannot safely advance it.</li>
 Inspect before resetting.</p>
 <h3
 id="could-not-add-needs-human--a-ticket-held-without-its-label"><code>could not add 'needs-human'</code>
-— a ticket held without its label</h3>
+· a ticket held without its label</h3>
 <p>A stage that hands a ticket to a human adds <code>needs-human</code>,
 and the picker leaves labelled tickets alone. When that label write
 fails, the stage records the ticket in a local hold,
@@ -254,11 +255,10 @@ same branch reappears tick after tick.</p>
 <p>Two complementary fixes:</p>
 <ol type="1">
 <li><strong>Single-flight mode</strong>
-(<code>agents.max_concurrent_issues: 1</code>) — branches don't race
-against each other.</li>
-<li><strong>Trivial-conflict resolver</strong> — already shipped;
-lockfiles, generated files, and known-mergeable patterns
-auto-resolve.</li>
+(<code>agents.max_concurrent_issues: 1</code>) keeps branches from
+racing against each other.</li>
+<li><strong>Trivial-conflict resolver</strong> handles lockfiles,
+generated files and known mergeable patterns automatically.</li>
 </ol>
 <p>Non-trivial conflicts stop the stage; inspect its exact exit class
 and preserved checkout. <code>upstream-port.sh</code> uses exit 17 for
@@ -266,41 +266,42 @@ patch conflicts. Do not repeatedly reset or rerun a conflicted
 worker.</p>
 <hr />
 <h2 id="exit-code-symptom-map">Exit-code symptom map</h2>
-<p>Each pipeline script exits with a classified code — see
+<p>Each pipeline script exits with a classified code. See
 <code>docs/exit-codes.md</code> for the canonical table. What to do when
 you see each:</p>
 <h3
 id="exit-10-linear-down--linear-api-unreachable-or-auth-rejected">Exit
-10 (linear-down) — Linear API unreachable or auth-rejected</h3>
+10 (linear-down) · Linear API unreachable or auth-rejected</h3>
 <p>The Linear precondition reports exit 10 when the API check fails.
 Inspect its response and the trusted API-key configuration before
 changing ticket state; do not diagnose it by starting a model.</p>
 <ul>
-<li>Check <code>.env</code> — <code>LINEAR_API_KEY</code> set and not
-expired?</li>
+<li>Check that <code>LINEAR_API_KEY</code> in <code>.env</code> is set
+and has not expired.</li>
 <li>Check Linear's status page. Rare, but happens.</li>
 <li><code>curl -sS -H "Authorization: $LINEAR_API_KEY" -H "Content-Type: application/json" -d '{"query":"query { viewer { id } }"}' https://api.linear.app/graphql</code>
-— should return your user id</li>
+should return your user ID.</li>
 </ul>
 <h3
 id="exit-27-linear-unusable--linear-answered-but-nothing-usable">Exit 27
-(linear-unusable) — Linear answered, but nothing usable</h3>
+(linear-unusable) · Linear answered, but nothing usable</h3>
 <p>Every Linear fetch checks the answer before a stage decides on it and
 retries an unusable one (10, 30, 60 s by default). Exit 27 means it
 stayed unusable. The log names one fault class per attempt, never the
 answer text:</p>
 <ul>
-<li><code>no-response</code> — curl failed, the request hit its time
+<li><code>no-response</code> means curl failed, the request hit its time
 limit (logged as "no answer within Ns";
 <code>BUREAU_LINEAR_MAX_TIME</code>, default 30 s), the body was empty,
 or the HTTP status was outside 2xx.</li>
-<li><code>not-json</code> — the body is not one JSON object, or it
+<li><code>not-json</code> means the body is not one JSON object, or it
 contains a NUL byte.</li>
-<li><code>graphql-errors</code> — the answer carries <code>errors</code>
-(an invalid key usually shows up as exit 10 earlier).</li>
-<li><code>no-data</code> — no <code>data</code> object, an empty one, a
-root field that is <code>null</code>, or an issue answer without the
-list the reader needs (labels, state, comments; for the queue picker
+<li><code>graphql-errors</code> means the answer carries
+<code>errors</code> (an invalid key usually shows up as exit 10
+earlier).</li>
+<li><code>no-data</code> indicates no <code>data</code> object, an empty
+one, a root field that is <code>null</code>, or an issue answer without
+the list the reader needs (labels, state, comments; for the queue picker
 also each ticket's blockers, for the in-flight count each ticket's
 children). Before v3.1 the picker and the count read such a missing list
 as empty: the picker could take a <code>needs-human</code> or blocked
@@ -311,7 +312,7 @@ the stage. A ticket that does not exist is not exit 27: its readers
 answer with an empty result.</p>
 <h3
 id="exit-11-worktree-dirty--uncommitted-changes-block-progression">Exit
-11 (worktree-dirty) — uncommitted changes block progression</h3>
+11 (worktree-dirty) · uncommitted changes block progression</h3>
 <p>The stage requires a clean checkout but finds local changes, possibly
 preserved from an interruption.</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> scripts/bureau-runtime.py status</span>
@@ -340,7 +341,7 @@ rather than deleting another ticket's work. Earlier approved specs
 should resume downstream; the allocator does not import pre-upgrade
 issue-directory associations.</p>
 <h3 id="exit-28-spec-capacity-wait--no-spec-slot-yet">Exit 28
-(spec-capacity-wait) — no spec slot yet</h3>
+(spec-capacity-wait) · no spec slot yet</h3>
 <p>The log lists the holding identifiers and states, without
 descriptions. The shepherd retries cancellably every 60 seconds without
 stuck ticks, labels or alerts; bounded ticks say <code>waiting</code>
@@ -352,14 +353,14 @@ slot even after an approved <code>--no-merge</code> stop there. Move the
 approved ticket through the chosen manual workflow; this change never
 excludes all Build Review work.</p>
 <h3 id="exit-12-no-branch--bureau-branch-marker-missing">Exit 12
-(no-branch) — <code>bureau-branch:</code> marker missing</h3>
+(no-branch) · <code>bureau-branch:</code> marker missing</h3>
 <p>Downstream stages resolve the branch via a
 <code>&lt;!-- bureau-branch: ... --&gt;</code> marker comment posted by
 spec-pipeline. Exit 12 means the marker is absent or points at a
 non-existent branch.</p>
 <ul>
-<li>Check the Linear issue's comment history — is the digest comment
-there?</li>
+<li>Check the Linear issue's comment history for the digest
+comment.</li>
 <li>Reconstruct a missing marker only from the verified issue branch and
 completed spec evidence. Reconcile the issue state and use the selected
 app stage or named-ticket driver; <code>queue-loop.sh spec 1</code>
@@ -368,7 +369,7 @@ issue-specific repair.</li>
 </ul>
 <h3
 id="exit-13-no-tasks--tasksmd-expected-but-missing-or-unmatched">Exit 13
-(no-tasks) — <code>tasks.md</code> expected but missing or
+(no-tasks) · <code>tasks.md</code> expected but missing or
 unmatched</h3>
 <p>Confirm the approved feature directory contains <code>tasks.md</code>
 and matches the issue's canonical branch. Do not infer a
@@ -380,15 +381,15 @@ prefixes instead of guessing another feature.</p>
 <p>Every stage finds the spec directory with
 <code>bureau_spec_dir_for_branch</code> (<code>bureau-config.sh</code>).
 It first drops everything up to the branch's last <code>/</code> and a
-leading issue key such as <code>team-123-</code>, then takes: a
-directory named exactly like the branch or its last segment; else the
-one directory whose slug (the name without <code>NNN-</code>) fits the
-branch slug — equal, the branch slug as its start up to a <code>-</code>
-(a truncated branch name), or a run of whole <code>-</code>-separated
-words inside the branch slug; when several fit, the branch's number
-narrows them first (the fits that carry it, if any, are the only ones
-left), and among the fits left the one whose slug equals the branch slug
-wins (v3.1: <code>codex/team-9-report-builder-wireup</code> takes
+leading issue key and its trailing hyphen, then takes: a directory named
+exactly like the branch or its last segment; else the one directory
+whose slug (the name without <code>NNN-</code>) fits the branch slug
+(equal, the branch slug as its start up to a <code>-</code> (a truncated
+branch name), or a run of whole <code>-</code>-separated words inside
+the branch slug). When several fit, the branch's number narrows them
+first (the fits that carry it, if any, are the only ones left), and
+among the fits left the one whose slug equals the branch slug wins
+(v3.1: <code>codex/report-builder-wireup</code> takes
 <code>128-report-builder-wireup</code> over
 <code>117-report-builder</code>, where v3.0.2 stopped on a tie; a branch
 cut down to exactly a shorter directory's slug therefore takes that
@@ -407,7 +408,7 @@ from the repository root. Typical causes: the spec directory was renamed
 after the branch was created, the branch shares no word with its spec
 directory, or two directories fit equally (<code>001-export-csv</code>
 and <code>001-export-csv-v2</code> for the branch
-<code>001-export-csv-v2-fix</code>) — rename or remove the stray
+<code>001-export-csv-v2-fix</code>). Rename or remove the stray
 directory, then remove <code>needs-human</code>.</p>
 <p><strong>A ticket got its parent ticket's spec (known
 limitation).</strong> The stages read the branch from the ticket's
@@ -425,11 +426,11 @@ that the newest spec comment on the ticket starts with
 from the ticket's real branch before re-running.</p>
 <h3
 id="exit-14-build-failed--implement--upstream-port-build-gate-failed">Exit
-14 (build-failed) — implement / upstream-port build gate failed</h3>
+14 (build-failed) · implement / upstream-port build gate failed</h3>
 <p>The build command (<code>cargo build</code>,
 <code>npm run build</code>, <code>bash tests/run.sh</code>, etc.)
 returned non-zero. For <strong>upstream-port.sh</strong>, the command
-comes from <code>repo.upstream_port.build_cmd</code> — verify it's right
+comes from <code>repo.upstream_port.build_cmd</code>. Verify it's right
 for the target repo.</p>
 <ul>
 <li>Tail: <code>tail -40 /tmp/upstream-port-build.*</code> (or check the
@@ -439,20 +440,20 @@ that isn't running in the worktree</li>
 </ul>
 <h3
 id="exit-15-no-pr--test-failed--test-gate-failed-or-expected-pr-doesnt-exist">Exit
-15 (no-pr / test-failed) — test gate failed OR expected PR doesn't
+15 (no-pr / test-failed) · test gate failed OR expected PR doesn't
 exist</h3>
 <p><strong>Overloaded code.</strong> In queue-loop.sh scripts: no PR was
 found for the branch after the stage that should have created one. In
 upstream-port.sh: the test command
 (<code>repo.upstream_port.test_cmd</code>) returned non-zero.</p>
 <ul>
-<li>For "no-PR": check <code>gh pr list --head &lt;branch&gt;</code> —
-was one created? Was it closed manually?</li>
+<li>For "no-PR": check <code>gh pr list --head &lt;branch&gt;</code>.
+Was one created? Was it closed manually?</li>
 <li>For "test-failed": look at the tail of
 <code>/tmp/upstream-port-test.*</code> for the failing test names</li>
 </ul>
 <h3 id="exit-17-rebase-needed--git-apply---3way-produced-conflicts">Exit
-17 (rebase-needed) — <code>git apply --3way</code> produced
+17 (rebase-needed) · <code>git apply --3way</code> produced
 conflicts</h3>
 <p>In <strong>upstream-port.sh</strong>, configured path translations
 have been applied but <code>git apply --3way</code> still has content
@@ -466,13 +467,14 @@ applies and non-interactive use also requires <code>--yes</code></li>
 the upstream link and let the normal pipeline handle it</li>
 </ul>
 <h3 id="exit-18-gh-failed--overloaded-catch-all-for-gh-failures">Exit 18
-(gh-failed) — overloaded catch-all for <code>gh</code> failures</h3>
+(gh-failed) · overloaded catch-all for <code>gh</code> failures</h3>
 <p><code>upstream-port.sh</code> uses exit 18 for GitHub failures and
 preflight errors such as invalid arguments, dirty checkout or an
 existing branch. Other scripts can propagate a different status; read
 the emitting command.</p>
 <ul>
-<li>First: <code>gh auth status</code> — token expired?</li>
+<li>Run <code>gh auth status</code> to check whether the token
+expired.</li>
 <li>Rate limit: inspect <code>gh api rate_limit</code> and the reported
 reset time</li>
 <li>Branch protection: check if the PR needs a review approval you don't
@@ -480,7 +482,7 @@ have (bot accounts sometimes hit this)</li>
 </ul>
 <h3
 id="exit-19-rebase-rejected--git-push---force-with-lease-refused">Exit
-19 (rebase-rejected) — <code>git push --force-with-lease</code>
+19 (rebase-rejected) · <code>git push --force-with-lease</code>
 refused</h3>
 <p><code>rebase-pipeline.sh</code> uses <code>--force-with-lease</code>
 for safety. Refusal means someone else pushed to the same branch since
@@ -494,7 +496,7 @@ stopped the run.</li>
 authorized push.</li>
 </ul>
 <h3 id="exit-21-ownership-conflict--needs-human-and-one-comment">Exit 21
-(ownership-conflict) — needs-human and one comment</h3>
+(ownership-conflict) · needs-human and one comment</h3>
 <p>A stage or the shepherd stops with 21 when the run may not take the
 ticket or its worktree: another run holds the ticket or the worktree
 (the runtime's claim), the worktree exists but is no registered Bureau
@@ -561,7 +563,7 @@ href="#shepherdsh-bailed-mid-run--how-to-resume"><code>shepherd.sh</code>
 bailed mid-run</a>), remove <code>needs-human</code> and rerun.</p>
 <h3
 id="exit-31-open-pr-required--restart-after-a-build-gate-failure">Exit
-31 (open-pr-required) — restart after a build gate failure</h3>
+31 (open-pr-required) · restart after a build gate failure</h3>
 <p>Implement opens or updates the PR only after its gate passes. If it
 exits <code>14</code> and you fix the failing checks by hand, the pushed
 branch can still have no PR. QA does not open one; without the restart
@@ -587,7 +589,7 @@ exit-<code>15</code> check. Dry runs still print their route without
 this check.</p>
 <h3
 id="exit-30-local-commits-held--unpublished-commits-before-a-reset">Exit
-30 (local-commits-held) — unpublished commits before a reset</h3>
+30 (local-commits-held) · unpublished commits before a reset</h3>
 <p>Stage checkout and ticket-worker reset check
 <code>refs/heads/&lt;branch&gt;</code> and HEAD when detached or
 attached to that branch, excluding commits reachable from any remote ref
@@ -631,7 +633,7 @@ full SHA from the drop event. Anchor the wanted commit immediately with
 then integrate and push it. Reflogs and unreachable objects can expire;
 recover before pruning or garbage collection.</p>
 <h3 id="exit-124-timeout--a-provider-pass-hit-its-time-limit">Exit 124
-(timeout) — a provider pass hit its time limit</h3>
+(timeout) · a provider pass hit its time limit</h3>
 <p>A provider call that runs past its limit is stopped: the adapter ends
 its process group, and the stage gets 124. A shell the agent started
 detached (Claude's Bash tool does so) is outside that group and can keep
@@ -744,7 +746,7 @@ and the shepherd's job. If a transcript still shows
 <code>gh pr checks</code> or <code>gh run view</code> loops, check that
 the main checkout runs the v3.2 scripts (the system text comes from
 there) and that no stage prompt of your own asks for the wait.</p>
-<h3 id="exit-1--128--141--error-n-catch-all">Exit 1 / 128 / 141 —
+<h3 id="exit-1--128--141--error-n-catch-all">Exit 1 / 128 / 141 ·
 <code>error-&lt;N&gt;</code> catch-all</h3>
 <p>Anything outside the classified table maps to
 <code>error-&lt;N&gt;</code> in <code>queue-loop</code>'s alert
@@ -841,8 +843,8 @@ are printed once on stderr. After a closed terminal they are gone with
 it; <code>python3 scripts/bureau-runtime.py status</code> then shows the
 run's leases with <code>"interrupted": true</code>, and the steps are
 the ones below, in <a
-href="#shepherdsh-bailed-mid-run--how-to-resume"><code>shepherd.sh</code>
-bailed mid-run — how to resume</a>.</p>
+href="#shepherdsh-bailed-mid-run--how-to-resume">how to resume
+<code>shepherd.sh</code> after a mid-run stop</a>.</p>
 <p>These do not stop a run cleanly:</p>
 <ul>
 <li><p><strong>SIGTERM or SIGHUP to an inner process or process group
@@ -970,7 +972,7 @@ recovery branch exists. The report never signals a process or clears
 ownership automatically.</p>
 <h3
 id="shepherdsh-bailed-mid-run--how-to-resume"><code>shepherd.sh</code>
-bailed mid-run — how to resume</h3>
+bailed mid-run · how to resume</h3>
 <p>Inspect the issue's current state, blocker comment, saved run and
 checkout. Resolve the cause and any human label before rerunning
 <code>bash scripts/shepherd.sh --no-tmux --no-merge TEAM-123</code>. The
@@ -1034,7 +1036,7 @@ release ownership", printed once per nested wrapper, and the halt at 21
 left nothing on the ticket.</p>
 <h3
 id="shepherdsh-refuses-a-held-ticket--exit-25-before-the-claim"><code>shepherd.sh</code>
-refuses a held ticket — exit 25 before the claim</h3>
+refuses a held ticket · exit 25 before the claim</h3>
 <p>For an implementation decision hold, label removal alone does not
 release Build. Copy the exact <code>Answer: &lt;hold-id&gt;</code> line
 from the newest hold for the canonical branch to line one of a new
@@ -1101,8 +1103,8 @@ shepherd claimed and moved a held ticket first, and a configured label
 name or a local hold did not stop it at all.</p>
 <h3
 id="orchestratesh---execute--one-lane-failed-do-the-others-continue"><code>orchestrate.sh --execute</code>
-— one lane failed, do the others continue?</h3>
-<p><strong>Yes</strong> — independent lanes can continue. A serial chain
+· one lane failed, do the others continue?</h3>
+<p><strong>Yes.</strong> Independent lanes can continue. A serial chain
 stops at its first nonzero result, including review-stop 20 and
 human-attention 25. Dependent tickets are not complete merely because
 their predecessor reached review.</p>
@@ -1118,10 +1120,10 @@ completed tickets are skipped, but preserved workers are not
 automatically reset.</p>
 <h3
 id="upstream-portsh-exit-15--test-gate-false-negative"><code>upstream-port.sh</code>
-exit 15 — test gate false-negative</h3>
-<p>Sometimes the test command passes locally but not inside the worktree
-— usually a service dependency (postgres, redis) or a missing env
-var.</p>
+exit 15 · test gate false-negative</h3>
+<p>Sometimes the test command passes locally but not inside the
+worktree, usually because of a service dependency (postgres, redis) or a
+missing env var.</p>
 <ul>
 <li>Tail the failing test names from the log</li>
 <li>If it's environment: set the needed env in <code>.env</code> and
@@ -1305,20 +1307,21 @@ as the string <code>"false"</code>, which counts as
 <code>true</code>.</p>
 <h3 id="a-check-stays-queued-runner-offline">A check stays queued:
 runner offline</h3>
-<p>The gate line
-<code>ci: check &lt;name&gt; queued for N s on &lt;head&gt;, past the CI queue grace (agents.merge_ci_queued_grace_seconds: 3600) — runner offline?</code>
-means a check run on the PR head was created but no runner has taken it
-for longer than the grace: a self-hosted runner that is offline or
-stopped, or a <code>runs-on</code> label no runner carries. GitHub
-itself cancels such a job only after 24 hours. A job that GitHub refuses
-to start for billing reasons (no Actions minutes, a spending limit) is
-not queued: it fails at once ("The job was not started because recent
-account payments have failed…") and shows as a failing check. The gate
-is blocked (<code>25</code>): the merge stage's gate comment says so and
-the queue alerts, at most once an hour per ticket; after an approval the
-review stage sets <code>needs-human</code> and puts the line on the
-ticket; the shepherd halts. Before v3.2 the check counted as pending for
-ever and the ticket waited without an alert.</p>
+<p>A gate message containing
+<code>ci: check &lt;name&gt; queued for N s on &lt;head&gt;, past the CI queue grace (agents.merge_ci_queued_grace_seconds: 3600)</code>
+followed by <code>runner offline?</code> means a check run on the PR
+head was created but no runner has taken it for longer than the grace: a
+self-hosted runner that is offline or stopped, or a <code>runs-on</code>
+label no runner carries. GitHub itself cancels such a job only after 24
+hours. A job that GitHub refuses to start for billing reasons (no
+Actions minutes, a spending limit) is not queued: it fails at once ("The
+job was not started because recent account payments have failed…") and
+shows as a failing check. The gate is blocked (<code>25</code>): the
+merge stage's gate comment says so and the queue alerts, at most once an
+hour per ticket; after an approval the review stage sets
+<code>needs-human</code> and puts the line on the ticket; the shepherd
+halts. Before v3.2 the check counted as pending for ever and the ticket
+waited without an alert.</p>
 <p>What to do: look at the job (<code>gh pr checks &lt;N&gt;</code>, or
 the run's page in GitHub) and at the runner
 (<code>gh api repos/OWNER/REPO/actions/runners</code>, or on the runner
@@ -1362,15 +1365,19 @@ and marked the ticket in
 <code>$(git rev-parse --git-common-dir)/bureau/merge-gate-waits.json</code>.
 The rebase stage is never held.</li>
 </ul>
-<p>The queue log says, on every pick in that time:</p>
-<pre class="text"><code>pick: TEAM-123 waits on its merge gate (not yet) at the unchanged head 1a2b3c4d5e6f — after every other ticket for 2400 s more (1 time(s) in a row)</code></pre>
+<p>On each pick during the hold, the queue log gives the reason, the
+unchanged head, the remaining delay and the number of consecutive waits.
+For example, these two excerpts come from one line.</p>
+<pre class="text"><code>waits on its merge gate (not yet) at the unchanged head 1a2b3c4d5e6f
+after every other ticket for 2400 s more (1 time(s) in a row)</code></pre>
 <p>The ticket is still taken when no other ticket of the stage can be
-picked
-(<code>pick: TEAM-123 taken although it waits on its merge gate — no other ticket of the stage can be picked</code>),
-so a hold never delays a merge while nothing else waits. The hold lasts
-two poll intervals after the first "not yet" (at least 300 s; the queue
-loop's own interval, else <code>agents.poll_interval_minutes</code>),
-doubles with each further one at the same head, and never exceeds
+picked (the log says
+<code>taken although it waits on its merge gate</code> followed by
+<code>no other ticket of the stage can be picked</code>), so a hold
+never delays a merge while nothing else waits. The hold lasts two poll
+intervals after the first "not yet" (at least 300 s; the queue loop's
+own interval, else <code>agents.poll_interval_minutes</code>), doubles
+with each further one at the same head, and never exceeds
 <code>agents.merge_gate_recheck_seconds</code> (default 3600). Two
 intervals, because the queue loop sleeps a whole interval after its
 poll: a hold of one interval has always run out at the next pick. With
@@ -1386,25 +1393,28 @@ two intervals there.</p>
 does not spend a tick on such a ticket while another stage has work
 (v3.2). With <code>--allow-merge</code>, when the only ticket it can
 pick in Build Review or Merge waits on its merge gate, the tick passes
-over that stage and goes on with the next one:</p>
-<pre class="text"><code>tick: TEAM-123 waits on its merge gate and is the only code_review ticket that can be picked — passed over while another stage has work</code></pre>
+over that stage and goes on with the next one. Look for both excerpts on
+the same line.</p>
+<pre class="text"><code>waits on its merge gate and is the only code_review ticket that can be picked
+passed over while another stage has work</code></pre>
 <p>No later stage of that tick picks the ticket either (the rebase stage
 shares the Merge picker). The tick comes back to the stages it passed
 over, in their order, only when no other stage has a ticket to run
-(<code>tick: no other stage has work — back to code_review</code>, then
-the picker's <code>taken although</code> line when the ticket is still
-there and still held), and once the hold has run out the ticket is
-picked in its stage's turn again. While the usage throttle stops the
-stage that has work, the tick ends there (result <code>exit_code</code>
-23) and does not come back: a Merge ticket passed over then has its gate
-checked again only once its hold has run out.
-<code>logs/bureau-tick.json</code> names the stage and ticket that ran,
-with the usual outcome and exit code; nothing is written for the stage
-passed over. With <code>--stage code_review</code> or
-<code>--stage merge</code> there is no other stage, and the ticket is
-taken as before. The default <code>--no-merge</code> tick is unchanged:
-it runs no merge stage and skips an approved review at its unchanged PR
-head and base (<code>skipped_reviews</code> in the result). Before, an
+(<code>tick: no other stage has work</code> followed by
+<code>back to code_review</code>, then the picker's
+<code>taken although</code> line when the ticket is still there and
+still held), and once the hold has run out the ticket is picked in its
+stage's turn again. While the usage throttle stops the stage that has
+work, the tick ends there (result <code>exit_code</code> 23) and does
+not come back: a Merge ticket passed over then has its gate checked
+again only once its hold has run out. <code>logs/bureau-tick.json</code>
+names the stage and ticket that ran, with the usual outcome and exit
+code; nothing is written for the stage passed over. With
+<code>--stage code_review</code> or <code>--stage merge</code> there is
+no other stage, and the ticket is taken as before. The default
+<code>--no-merge</code> tick is unchanged: it runs no merge stage and
+skips an approved review at its unchanged PR head and base
+(<code>skipped_reviews</code> in the result). Before, an
 <code>--allow-merge</code> tick took the waiting ticket on every tick,
 and the stages after it did not run until its gate was decided.</p>
 <p>A push to the branch, a branch gone from origin and a record time in
@@ -1484,12 +1494,12 @@ every stage unless <code>--respect-config</code>. Set
 Doctor before v3.2 warned on every installation, Claude-only ones
 included.</p>
 <h3 id="code-review-hit-bureau_max_review_cycles--what-now">Code-review
-hit <code>BUREAU_MAX_REVIEW_CYCLES</code> — what now?</h3>
+hit <code>BUREAU_MAX_REVIEW_CYCLES</code> · what now?</h3>
 <p><code>agents.max_review_cycles</code> (default 3) caps how many
 <code>REQUEST_CHANGES → Build → Build Review</code> round-trips before
 parking.</p>
 <ul>
-<li>Read the last review comment on the PR — it lists what the reviewer
+<li>Read the last review comment on the PR. It lists what the reviewer
 keeps flagging</li>
 <li>Resolve substantive findings or explicitly adjudicate disagreements;
 preserve the required CI/base gates</li>
@@ -1513,7 +1523,7 @@ appended to the review text:</p>
 <li>A verdict other than APPROVE, REQUEST_CHANGES or BLOCK is BLOCK
 ("VERDICT UNREADABLE"). When the merger dropped its json verdict, the
 text form <code>REVIEW_VERDICT: X</code> counts only if X is exactly one
-verdict word; "NOT_APPROVED — BLOCK" or "APPROVE (with notes)" is
+verdict word; "NOT_APPROVED, BLOCK" or "APPROVE (with notes)" is
 BLOCK.</li>
 <li>The merged review's <code>security_issues</code> must be a count (at
 most nine digits). Missing, negative, implausibly large or anything else
@@ -1542,9 +1552,9 @@ it with
 <code>scripts/shepherd.sh --from-stage build &lt;ISSUE&gt;</code>. Since
 v3.2 implement reads the newest comment that carries findings for it,
 whichever stage or person wrote it: a Changes Requested review, a BLOCK
-(<code>🚫 Code review **BLOCKED** — needs human review.</code>), QA RED
-(<code>🔄 QA: tests failing — routing back to Build.</code>), QA
-NEEDS_HUMAN (<code>🚫 QA flagged for human review.</code>), a
+(heading starts with <code>🚫 Code review **BLOCKED**</code>), QA RED
+(heading starts with <code>🔄 QA: tests failing</code>), QA NEEDS_HUMAN
+(<code>🚫 QA flagged for human review.</code>), a
 <code>VERDICT: REQUEST_CHANGES</code> or <code>VERDICT: BLOCK</code>
 line from the app runtime, or a <code>FIXES_NEEDED</code> comment; the
 three headings count only at the start of a comment, and comments a v3.1
@@ -1642,7 +1652,7 @@ same <code>.env</code> for the <code>repo.test_command</code> warning,
 with the file value taking precedence over its environment value.</p>
 <h3
 id="agents-pause-and-dont-restart--session-throttle-triggered">Agents
-pause and don't restart — session throttle triggered</h3>
+pause and don't restart · session throttle triggered</h3>
 <p>Inspect the selected provider's usage signal and
 <code>session.usage_threshold_pct</code> (default 80). Claude can use
 <code>BUREAU_USAGE_FILE</code> or its legacy sources; Codex uses
@@ -1712,10 +1722,16 @@ hooks directory; commands outside a repository keep the hooks off, and
 key is <code>true</code>. Doctor warns when the value is neither a JSON
 boolean nor <code>"operator"</code>; other values keep the hooks
 off.</p>
-<p><strong>Current Git requirements.</strong> The shared runtime
-requires Git 2.26+. The test suite requires Git 2.28+ because its
-fixtures use <code>git init -b</code>. The Git 2.54 threshold applies to
-hooks defined in configuration.</p>
+<p><strong>Current Git requirements.</strong> Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+
+because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.38+ because a merge-only worker test uses
+<code>git merge-tree --write-tree</code>. The fixtures themselves need
+Git 2.28+ for <code>git init -b</code>. In production, merge-only worker
+reuse still requires Git 2.38+. Git 2.54 introduced
+configuration-defined hooks. Git 2.55 added per-event controls alongside
+the per-name controls.</p>
 <p>With <code>repo.remote_git_runs_hooks: true</code>, git recurses into
 submodules as configured, and on some git versions a
 <code>reference-transaction</code> hook that reads standard input inside
@@ -1750,7 +1766,7 @@ only the shell environment holds (not in <code>.env</code>) is still
 exported; move it into <code>.env</code> instead.</p>
 <h3
 id="worktree-collision--branch-already-checked-out-at-another-worktree">Worktree
-collision — "branch already checked out at another worktree"</h3>
+collision · "branch already checked out at another worktree"</h3>
 <p>Git refuses to attach a branch already held elsewhere.
 <code>free_branch_from_other_worktrees</code> reports the holder and
 does not detach it; when the worker's reset hits it, the ticket gets
@@ -1814,7 +1830,7 @@ installs on PATH, prefer <code>pip install --user</code> and add
 checks for the wrapper and reports a missing executable.</p>
 <h3 id="caveman-style-leaked-into-a-commit-message-or-pr-body">Caveman
 style leaked into a commit message or PR body</h3>
-<p>By design, caveman is scoped to per-stage review prose only — commit
+<p>By design, caveman is scoped to per-stage review prose only. Commit
 messages and PR titles/bodies stay in normal register. If you see
 telegraphic caveman-speak in commits or PRs, the leak path is via the
 per-stage prompt prefixes in <code>code-review-pipeline.sh</code>
@@ -1822,7 +1838,7 @@ getting applied where they shouldn't.</p>
 <p>Audit:
 <code>grep -n "caveman\|/caveman" templates/scripts/code-review-pipeline.sh templates/scripts/merge-pipeline.sh</code>.
 The prefix should only appear in review-prose construction sites. If
-it's in a commit-message or PR-body builder, that's the bug — file an
+it's in a commit-message or PR-body builder, that's the bug. File an
 upstream ticket and pin <code>caveman_level: "off"</code> until
 fixed.</p>
 <h3
@@ -1850,15 +1866,15 @@ handoff. Use <code>tmux ls</code> to identify the exact session rather
 than terminating unrelated sessions.</p>
 <h3 id="pane-shrunk-to-0-rows--no-space-for-new-pane">Pane shrunk to 0
 rows / "no space for new pane"</h3>
-<p>Already fixed — <code>start-bureau-v2.sh</code> re-tiles after every
-split. If you see this on an old install, run
+<p><code>start-bureau-v2.sh</code> now re-tiles after every split. If
+you see this on an old install, run
 <code>/bureau-init --resync-scripts</code>.</p>
 <hr />
 <h2 id="linear-state-divergence">Linear state divergence</h2>
 <h3 id="pr-is-open-but-linear-says-done">PR is OPEN but Linear says
 Done</h3>
 <p>The verify-merge fix in <code>code-review-pipeline.sh</code> should
-prevent this — after <code>gh pr merge</code>, the pipeline confirms the
+prevent this. After <code>gh pr merge</code>, the pipeline confirms the
 actual PR state before claiming Done. If you see this on an old install,
 resync scripts.</p>
 <h3 id="issue-marked-done-but-no-pr-exists">Issue marked Done but no PR
@@ -1951,7 +1967,7 @@ times in a row. The alert includes the tail of
 or just re-run
 <code>./scripts/queue-loop-supervised.sh &lt;mode&gt; &lt;interval&gt;</code>.</p>
 <h3 id="crash-counter-stuck-high">Crash counter stuck high</h3>
-<p>Restart the supervisor — counters are in-process, so a fresh launch
+<p>Restart the supervisor. Counters are in-process, so a fresh launch
 resets them. Or wait <code>BUREAU_SUPERVISOR_STABILITY_WINDOW</code>
 seconds (default 1 h) of clean runtime for the auto-reset.</p>
 <hr />
@@ -2006,11 +2022,11 @@ actual constitution rather than generating a replacement. See <a
 href="migration.html">migration and rollback</a>.</p>
 <h2 id="see-also">See also</h2>
 <ul>
-<li><a href="configuration.html">Configuration</a> — config keys + env
-vars</li>
-<li><a href="exit-codes.html">Exit codes</a> — what each failure code
-means</li>
-<li><a href="recipes.html">Recipes</a> — common config patterns</li>
+<li><a href="configuration.html">Configuration</a> lists config keys and
+env vars.</li>
+<li><a href="exit-codes.html">Exit codes</a> explains what each failure
+code means</li>
+<li><a href="recipes.html">Recipes</a> covers common config patterns.</li>
 </ul>
 <h2 id="app-ownership-and-permissions">App ownership and
 permissions</h2>

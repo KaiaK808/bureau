@@ -1,45 +1,23 @@
-# Research — Git prerequisites
+# Evidence for the Git requirements
 
-The maintainer chose documentation only on 2026-12-20. The [specification](spec.md) supplies the two minimums. The evidence below comes from the existing checkout. It establishes where the requirements apply and what earlier releases reported.
+## Runtime boundary
 
-## Which operation needs which Git version?
+Earlier docs incorrectly treated Git 2.26 as the runtime minimum. That version introduced `git config --show-scope`, which `templates/scripts/bureau-boundary.py:652-653` uses to distinguish direct system and global askpass settings with includes disabled.
 
-**Decision** — Keep Git 2.26+ for the shared runtime. Specify Git 2.28+ for Bureau's test suite because fixtures use `git init -b` to create temporary repositories on `main`.
+Boundary preparation calls `capture_askpass` at `templates/scripts/bureau-boundary.py:1486`. It obtains the roots at line 645 before inspecting helper settings. Line 619 lists worktrees with `git worktree list --porcelain -z`. The NUL-delimited output requires Git 2.36, even without a configured helper. The same command appears in `templates/scripts/bureau-admission.py:333` and `templates/scripts/bureau-supervision.py:178`.
 
-**Rationale** — `README.md:21` documents the runtime floor. `docs/configuration.md:958` explains scoped configuration discovery and `templates/scripts/bureau-boundary.py:643–654` uses `--show-scope`. The shell harness at `tests/lib/harness.sh:54` and Python fixture at `tests/shared_runtime_test.py:63` both pass `init -q -b main`. A contributor on Git 2.27 can meet the runtime requirement and still fail during repository setup.
+## Full suite and fixture setup
 
-**Alternatives considered** — A single 2.28 floor would needlessly direct operators to upgrade. Reworking fixtures to support older Git, adding a guard test or qualifying Git 2.26 would exceed the selected option.
+The runner discovers `test_*.sh` in `tests/run.sh:31,46`. The positive retry in `tests/test_implement_merge_worker.sh:11-22` requires the preserved merge to survive a second worker tick. Reuse compares the automatic result of `git merge-tree --write-tree` with the committed tree at `templates/scripts/bureau-config.sh:3783-3784`. Missing support rejects reuse. This sets Git 2.38 as the full-suite minimum and preserves the separate Git 2.38 rule for production merge-only worker reuse.
 
-## How wide is the editorial change?
+The fixtures at `tests/lib/harness.sh:54` and `tests/shared_runtime_test.py:63` use `git init -b` to create temporary repositories on `main`. Git 2.28 meets that setup requirement. A contributor on Git 2.36 or 2.37 can meet both the fixture and runtime minimums and still lack the merge-tree operation.
 
-**Decision** — Make every prerequisite self-contained. In documents that mention only a feature version or a recorded environment, add a short present-day clarification near the relevant discussion. See the [coverage table](contracts/git-requirements.md#source-coverage) for the passages to revisit.
+## Scope and evidence limits
 
-**Rationale** — Readers can enter `docs/migration.md` at the v3.12.3 upgrade, the v3.11.0 upgrade or the older pre-change checklist. A search for the two general minimums alone misses `docs/stage-protocol.md:84` (“Git before 2.38”), `docs/troubleshooting.md:508` (lowercase “git 2.54”) and `docs/release-notes-v3.4.0.md:78` (hook behavior on 2.55). Merge-tree verification retains its own Git 2.38+ requirement.
+Apply the correction only to the [current passages](contracts/git-requirements.md#source-coverage), their mapped manual pages and one Documentation fragment. Preserve the separate Git 2.38 requirement for plain base-merge reporting. The configuration-defined hook controls described in `templates/scripts/bureau-env.sh:855-874` apply by name from Git 2.54 and by event from Git 2.55. They do not set the runtime minimum.
 
-**Alternatives considered** — A link to the README would make an isolated upgrade step ambiguous. Replacing all version numbers would erase feature requirements and test history.
+Keep the recorded Git 2.50.1 admission observation and the earlier askpass qualification limit in the migration guide. The protected-settings claim rests on Git version history. No run on Git 2.36 or 2.37 was performed. Documentation checks establish consistency only.
 
-## How can a current requirement coexist with a release record?
+## Publication
 
-**Decision** — Label additions to historical text **Current Git requirements**. Keep the existing account of each release, including its limitations. Apply this to the dated v3.12.0 changelog passage too. Leave the Unreleased pointer and published releases alone.
-
-**Rationale** — `docs/release-notes.md:83` bases support for the protected-settings check on version history and records execution only on a current Git. `docs/release-notes-v3.12.0.md:93,119`, `docs/migration.md:755` and `CHANGELOG.md:115` distinguish recorded checks on Git 2.50.1 from unverified execution on 2.26. The suite minimum says nothing about which version an earlier release ran.
-
-**Alternatives considered** — Retrofitting the suite requirement into an old dependency list without a time label would imply a historical claim. Removing the old limitations would overstate validation.
-
-## How should the field manual be regenerated?
-
-**Decision** — Use the existing Pandoc renderer with `--ref v3.13.1`, the repository-link pin recorded in `docs/releases.md:31` and visible in `docs/site/index.html`. Review the generated diff against the Markdown changes.
-
-**Rationale** — `scripts/render_docs.py:17–18` defines the source map. Its `main()` renders the whole map, inserts the source digest and rewrites links. `docs/site/README.md:3–5` describes the build and forbids hand edits. `tests/test_docs.sh:4–14` checks source hashes, and the link checks validate destinations. A valid hash cannot establish that the wording answers either reader's question.
-
-**Alternatives considered** — The default ref would move existing repository links to `main`. Editing the HTML or its hash by hand would bypass generation. Adding pages for unmapped files would expand the manual's scope.
-
-## How should the change ship?
-
-**Decision** — Use one `Documentation` fragment, `changes/unreleased/git-minimums.md`. Describe the contributor action, absence of runtime or resync work, actual checks and remaining evidence limits.
-
-**Rationale** — `changes/README.md:3–19` and `scripts/changelog.py:31–68` define the one-item format and pointer-only Unreleased section. The fragment reaches contributors without changing release metadata.
-
-**Alternatives considered** — Direct Unreleased edits violate the parser contract. A new validator would change the test surface and conflict with FR-005.
-
-All design questions are resolved. Renderer availability and output differences, final passage coverage, fragment validity and test results remain for implementation and QA. Execution on Git 2.26 remains unverified and is outside this change.
+The renderer maps the README and eligible top-level documentation files in `scripts/render_docs.py:17-18`. Retain `--ref v3.13.1` for repository links. Compare the output set and the text as well as the source digests. Historical release notes, their pages and the changelog stay unchanged. The pending entry follows `changes/README.md`. This correction needs no asset resync.

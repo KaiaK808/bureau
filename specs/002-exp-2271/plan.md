@@ -1,89 +1,44 @@
-# Implementation plan — Document Git minimums
+# Implementation plan for correcting Git minimums
 
-**Branch** — Reserved feature 002, matching the containing directory
+**Date** 2026-12-20
 
-**Date** — 2026-12-20
-
-**Input** — [Document Git minimums](spec.md), including the maintainer's documentation-only decision
+**Input** [Feature specification](spec.md) and [runtime and test evidence](research.md).
 
 ## Summary
 
-Git 2.27 meets Bureau's shared runtime minimum. A contributor on the same machine needs a newer Git to run the suite. Explain both facts wherever readers check prerequisites. Keep the runtime minimum at Git 2.26+ and state that the suite requires Git 2.28+ because fixtures use `git init -b` to create temporary repositories on `main`.
+Correct the earlier Git 2.26 runtime claim. The boundary lists worktrees with `git worktree list --porcelain -z`, which requires Git 2.36+. The full suite needs Git 2.38+ because a merge-only worker test exercises `git merge-tree --write-tree`. The fixtures themselves need Git 2.28+ for `git init -b`. Production merge-only worker reuse retains its own Git 2.38+ requirement.
 
-Update the Markdown first. Preserve feature requirements and release evidence, regenerate the mapped manual pages with the existing link pin, and add one Documentation fragment. Validate the distinction from each reader's point of view.
+## Technical context
 
-## Technical Context
+This repository ships an installer skill and templates. Markdown is authoritative. The existing Python renderer uses Pandoc to produce the static field manual. Keep the current link pin, public examples, eligibility rules and recorded execution evidence. No new dependency or configuration is needed for this documentation change.
 
-| Area | Decision |
+## Constitution check
+
+| Principle | Application |
 |---|---|
-| Language and format | GitHub Flavored Markdown, generated HTML5 and the existing UTF-8 changelog fragment format |
-| Primary dependencies | Existing Git, Python 3.9+ renderer and changelog tool, Pandoc for rendering, Bash 3.2+ for checks. No new dependency. |
-| Storage | Tracked documentation and static HTML in the source checkout. No runtime data or configuration changes. |
-| Testing | Passage review, source-to-page comparison, `bash tests/test_docs.sh` and `python3 scripts/changelog.py check`. The constitution's reference and suite checks apply before requesting review. |
-| Target platform | Bureau operators and contributors on Linux and macOS reading repository files or the field manual |
-| Project type | Installer skill and template bundle with a static manual |
-| Performance goals | No execution path changes. Success depends on correct guidance and page freshness. |
-| Constraints | Preserve Git 2.38+ for merge-only reuse, historical observations and unverified Git 2.26 execution. No edits under `tests/`, `templates/` or `scripts/`. No fixture rewrite, lint, new guard or negative control. |
-| Scale and scope | Every Git minimum, other documents naming Git versions, their existing site counterparts and one new fragment. The [coverage table](contracts/git-requirements.md#source-coverage) identifies the affected source passages. |
+| One focused change | Correct current Git guidance and its generated pages. |
+| Verification | Check source coverage, generated pages, changelog format, internal references, whitespace and excluded paths. A full-suite run is outside this stage. |
+| Negative controls | No new guard or fixture change is in scope. |
+| Public content | Use public Git commands and repository-relative paths. |
+| Documentation and shipping | Ship one pending Documentation fragment with both upgrade actions and the limits of validation. |
 
-## Constitution Check
+The [governance decision](spec.md#governance-and-security) applies throughout. The correction changes no executable behavior or controls.
 
-The pre-research review passed. The Phase 1 design also passes the scope and design gates below. Execution evidence remains due during implementation and QA.
+## Project structure
 
-| Principle | Before Phase 0 | After Phase 1 |
-|---|---|---|
-| 1. One focused change | Clarify existing prerequisites only. | The [reader contract](contracts/git-requirements.md) covers both P1 stories and excludes runtime changes. |
-| 2. Verify before review | Reserve tests for the later stage. Use local fixtures. | The [quickstart](quickstart.md) includes the required documentation checks and `bash tests/run.sh` before review. No tests were run in planning. |
-| 3. Negative controls | No new guard test is authorized. | Existing checks and manual scenarios suffice. No new control is applicable. |
-| 4. Public content | Follow `SECURITY.md`. Keep private identifiers, paths and secrets out of published text. | Examples use public Git operations. The guide includes `bash tests/test_no_internal_refs.sh`. |
-| 5. Document and ship together | Follow `CONTRIBUTING.md` and `changes/README.md`. | One fragment covers the contributor upgrade, absence of runtime upgrade or resync and validation limits. The manual travels with its sources. |
+The [reader contract](contracts/git-requirements.md) identifies each current passage. The [decision table](data-model.md#reader-decisions), [requirements checklist](checklists/requirements.md), [task list](tasks.md) and [validation guide](quickstart.md) cover the two reader scenarios.
 
-The [governance decision](spec.md#governance-and-security) remains applicable. The design leaves the runtime invariants in `AGENTS.md`, the constitution, permissions and publication controls unchanged. No exception is needed.
+| Editable sources | Generated counterparts |
+|---|---|
+| `README.md` | `docs/site/index.html` |
+| `docs/configuration.md`, `docs/migration.md`, `docs/releases.md`, `docs/release-notes.md`, `docs/stage-protocol.md`, `docs/troubleshooting.md` | Matching pages in `docs/site/` |
+| `CONTRIBUTING.md`, `SECURITY.md`, `references/update.md`, `docs/adr/0008-preserved-merge-only-workers.md` | None |
+| `changes/unreleased/git-minimums.md` and this feature's documents | None |
 
-## Project Structure
-
-### Documentation for this feature
-
-```text
-./
-├── spec.md
-├── checklists/requirements.md
-├── plan.md
-├── research.md
-├── data-model.md
-├── contracts/git-requirements.md
-└── quickstart.md
-```
-
-The feature directory contains the existing specification and checklist plus the planning outputs. Task generation follows in the separate Spec Kit tasks step.
-
-### Implementation paths at repository root
-
-```text
-README.md
-CONTRIBUTING.md
-SECURITY.md
-CHANGELOG.md                         # dated 3.12.0 clarification only
-references/update.md
-docs/
-├── configuration.md
-├── migration.md
-├── releases.md
-├── release-notes.md
-├── release-notes-v*.md              # affected versions in the coverage table
-├── stage-protocol.md
-├── troubleshooting.md
-├── adr/0008-preserved-merge-only-workers.md
-└── site/                            # existing generated counterparts only
-changes/unreleased/git-minimums.md
-```
-
-Markdown remains authoritative. The renderer maps the README and eligible top-level documentation pages. It creates no page for the nested decision record, other root guidance, update reference or fragment.
+Keep `docs/release-notes-v*.md`, their generated pages and all of `CHANGELOG.md` byte-identical. Leave `templates/`, `tests/`, `scripts/` and `.github/` unchanged.
 
 ## Implementation sequence
 
-1. **Operator guidance (US1, FR-001, FR-002).** Update the requirements row and every independent migration step, then the scoped-configuration and feature guidance. Retain the role of `--show-scope` and the separate minimum for merge-tree verification. Apply the [reader decisions](data-model.md#reader-decisions) to each passage.
-2. **Contributor and historical guidance (US2, FR-002, FR-004).** Explain fixture setup in the contributor instructions and current release notes. Put clearly labeled current guidance beside older prerequisites and leave historical execution claims intact. Add the single fragment with the action for contributors below Git 2.28.
-3. **Manual and verification (both stories, FR-003, FR-005).** Run the existing renderer with `--ref v3.13.1` after source edits. Follow the [quickstart](quickstart.md) to review every match, compare rendered text, verify the fragment and inspect changed paths. Check the operator decision (SC-001), page consistency and evidence limits (SC-002), and adoption instructions and scope (SC-003).
-
-[Phase 0 findings](research.md) resolve the design choices. Actual tool availability, output differences, coverage and check results remain open for implementation and QA. This work does not qualify execution on Git 2.26.
+1. **Operator guidance (US1, FR-001 and FR-002).** Trace the unconditional worktree listing separately from scoped askpass discovery. Apply the decision table to the README, every migration entry point and the current feature guidance. Retain the distinct per-name and per-event hook behavior.
+2. **Contributor guidance (US2, FR-002 and FR-004).** Trace the successful worker retry from the test to the merge-tree check. Explain why fixture setup alone gives an incomplete minimum. Correct the contributor guide, current release notes and one fragment. Give both audiences an upgrade action.
+3. **Manual and checks (FR-003 and FR-005).** Regenerate with `--ref v3.13.1`. Compare the changed pages to the source map and check the wording, anchors and source digests. Follow the validation guide and report results separately from compatibility evidence. No run on Git 2.36 or 2.37 was performed.
