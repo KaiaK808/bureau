@@ -532,18 +532,20 @@ remove_directory = paused_cleanup
         self.assertFalse(list((self.repo / '.git/bureau/changed-tests').glob('run-*')))
         module(self.scripts, 'bureau-runtime').Store(self.repo).release(self.run)
 
-    def test_disabled_fixture_and_brief_match_golden(self):
+    def disabled_brief(self):
         self.publish({'tests/test_change.py':CASE.format(assertion='self.assertEqual(VALUE, 1)')})
         record, outcome = self.qa(enabled=False)
-        self.assertIsNone(record); expected = self.brief()
-        expected = expected.replace(self.head, '{head}').replace(self.base, '{base}')
-        expected = expected.replace(self.run, '{run}').replace(self.attempt, '{attempt}').replace(self.issue, '{issue}')
+        self.assertIsNone(record); self.assertEqual((0, 'GREEN'), outcome)
+        brief = self.brief().replace(self.head, '{head}').replace(self.base, '{base}')
+        brief = brief.replace(self.run, '{run}').replace(self.attempt, '{attempt}').replace(self.issue, '{issue}')
         for gate in self.store._manifest(self.run)['attempts'][0]['gates']:
-            expected = expected.replace(gate['sha256'], '{gate-sha256}')
-        self.assertEqual((FIXTURES / 'disabled-brief.md').read_text(), expected)
+            brief = brief.replace(gate['sha256'], '{gate-sha256}')
+        return brief
+
+    def test_disabled_fixture_and_brief_match_golden(self):
+        self.assertEqual((FIXTURES / 'disabled-brief.md').read_text(), self.disabled_brief())
         calls = (self.repo / 'gh_calls.log').read_text().splitlines()
         self.assertEqual(json.loads((FIXTURES / 'disabled-requests.json').read_text()), calls)
-        self.assertEqual((0, 'GREEN'), outcome)
 
     def test_missing_base_configuration_stays_silent_and_disabled(self):
         self.disabled_base = self.git('rev-parse', self.disabled_base + '^')

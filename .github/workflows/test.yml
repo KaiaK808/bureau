@@ -66,6 +66,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # pinned by SHA per supply-chain hygiene; Dependabot will open bump PRs
+        with:
+          # The prompt golden guard compares against the change's merge base.
+          fetch-depth: 0
 
       # test_app_local_server.sh creates a real venv. Refreshed weights can move
       # it between Linux shards, so each Linux shard keeps python3-venv.

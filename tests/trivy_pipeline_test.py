@@ -300,13 +300,17 @@ class QATests(unittest.TestCase):
             self.assertEqual(p.returncode,0,p.stdout+p.stderr)
             return json.loads(result.read_text())
 
+    def disabled_snapshot(self, case):
+        value = self.run_case(case)
+        self.assertEqual(value['code'], '0', value['stdout'] + value['stderr'])
+        self.assertEqual(value['receipts'], [])
+        return value['snapshot']
+
     def test_disabled_prompts_comments_and_routing_match_frozen_baseline(self):
         golden=json.loads((ROOT/'tests/fixtures/trivy-disabled-qa.json').read_text())
         for case in ('off','disabled','no-harness-off','no-harness-disabled'):
             with self.subTest(case=case):
-                value=self.run_case(case);self.assertEqual(value['code'],'0',value['stdout']+value['stderr'])
-                self.assertEqual(value['snapshot'],golden['no-harness' if case.startswith('no-harness') else 'normal'])
-                self.assertEqual(value['receipts'],[])
+                self.assertEqual(self.disabled_snapshot(case),golden['no-harness' if case.startswith('no-harness') else 'normal'])
 
     def test_qa_scans_after_its_commit_and_push_and_archives_receipt_digest(self):
         value=self.run_case('postcommit');self.assertEqual(value['code'],'0',value['stdout']+value['stderr'])
