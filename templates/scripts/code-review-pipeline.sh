@@ -20,6 +20,7 @@ if merge_mode_lacks_merge_state; then
   exit 24
 fi
 
+bureau_test_wrapper_init || exit 24
 BUREAU_ENV_FILE="${BUREAU_ENV_FILE:-$SCRIPT_REPO/.env}"
 # BUREAU_ENV_FILE only, never ./.env: in a stage worktree that is a file the branch controls.
 if [ -f "$BUREAU_ENV_FILE" ]; then bureau_load_env --export "$BUREAU_ENV_FILE"
@@ -50,6 +51,7 @@ _review_cleanup() {
   else
     ( echo "code-review failed (exit $rc). Specialist outputs preserved at $REVIEW_TMP" >&2 ) || true
   fi
+  bureau_test_wrapper_cleanup
   return "$rc"
 }
 trap _review_cleanup EXIT
@@ -950,6 +952,7 @@ elif [ -n "$BUILD_CMD" ]; then
   # PR code: runs without the Bureau secrets (bureau_untrusted_env, bureau-env.sh).
   bureau_untrusted_env --check || exit 24
   bureau_run_gate "$REVIEW_TMP/build.log" "$BUILD_CMD" review.build || BUILD_RC=$?
+  if bureau_wrapper_stopped; then exit "$BUILD_RC"; fi
   BUILD_LOG_LINES=$(wc -l < "$REVIEW_TMP/build.log" | tr -d ' ')
   BUILD_LOG_LINES=$(bureau_number review.build_log_lines "$BUILD_LOG_LINES" 0 0 9999999999)
   [ "$BUILD_LOG_LINES" -le 20 ] || echo "  Build output: last 20 of $BUILD_LOG_LINES lines"
@@ -1188,7 +1191,7 @@ $REVIEW_ROUND_MARKER"
       GATE_REPORT="$REVIEW_TMP/merge-gate.report"
       INLINE_RC=0
       BUREAU_INLINE_MERGE=1 BUREAU_MERGE_GATE_REPORT="$GATE_REPORT" \
-        bash "$SCRIPT_REPO/scripts/merge-pipeline.sh" "$ISSUE" || INLINE_RC=$?
+        bureau_wrapper_coordinator bash "$SCRIPT_REPO/scripts/merge-pipeline.sh" "$ISSUE" || INLINE_RC=$?
       [ "$INLINE_RC" != 130 ] || exit 130
       bureau_ticket_checkpoint "$ISSUE" latched
       GATE_OUTCOME=$(head -n 1 "$GATE_REPORT" 2>/dev/null || true)

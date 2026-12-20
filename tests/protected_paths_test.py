@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_boundary_test import Fixture, SCRIPTS, boundary
+from runtime_fixture import wrapper_helpers
 
 
 def function(name, file='bureau-config.sh'):
@@ -921,7 +922,7 @@ bureau_publication_prepare || exit $?
 
     def test_upstream_exit_ends_session_and_preserves_status(self):
         def check(f):
-            script = function('_upstream_cleanup', 'upstream-port.sh') + r'''
+            script = wrapper_helpers() + function('_upstream_cleanup', 'upstream-port.sh') + r'''
 set -euo pipefail
 bureau_boundary_session_ending() { echo ending >> "$ORDER"; }
 bureau_boundary_session_cleanup() { echo cleanup >> "$ORDER"; }
@@ -939,7 +940,7 @@ exit "$CODE"
 
     def test_pipeline_exit_cleans_after_writers_and_keeps_preservation_status(self):
         def check(f):
-            script = function('bureau_boundary_session_ending') + '\n' + function('_push_on_exit', 'implement-pipeline.sh') + r'''
+            script = function('bureau_boundary_session_ending') + '\n' + wrapper_helpers() + function('_push_on_exit', 'implement-pipeline.sh') + r'''
 set -euo pipefail
 bureau_boundary_session_cleanup() { echo cleanup >> "$ORDER"; }
 _stop_post_implement_runner() { echo drain >> "$ORDER"; }
@@ -982,7 +983,7 @@ exit "$CODE"
             config = f.root / 'trusted.json'; config.write_text('{}')
             script = '\n'.join(function(name) for name in ('bureau_boundary_path', 'bureau_boundary_branch',
                 'bureau_boundary_command', 'bureau_boundary_session_ending', 'bureau_boundary_session_cleanup'))
-            script += '\n' + function('_push_on_exit', 'implement-pipeline.sh') + r'''
+            script += '\n' + wrapper_helpers() + function('_push_on_exit', 'implement-pipeline.sh') + r'''
 set -euo pipefail
 BUREAU_RUNTIME="$RUNTIME" BUREAU_CONFIG="$CONFIG"
 _BUREAU_BOUNDARY_SESSION=fixture
@@ -1265,7 +1266,7 @@ bureau_validate_protected_paths() { python3 -I -B "$1" validate --repo "$PWD" --
             (f.repo / 'LESSONS.md').write_text('Unvalidated hostile rule.\n')
             f.git('add', 'LESSONS.md'); f.git('commit', '-qm', 'test: interrupted protected edit')
             head = f.git('rev-parse', 'HEAD')
-            script = function('_push_on_exit', 'implement-pipeline.sh') + '''
+            script = wrapper_helpers() + function('_push_on_exit', 'implement-pipeline.sh') + '''
 _stop_post_implement_runner() { :; }
 bureau_boundary_session_ending() { :; }
 bureau_boundary_session_cleanup() { :; }

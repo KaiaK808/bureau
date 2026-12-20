@@ -204,7 +204,8 @@ post_comment() {
 alert_telegram() { _record "alert_telegram" "$@"; return 0; }
 # Real halt_if_linear_unusable (with its exit code), check_squash_range and
 # comment_on_branch_pr, cut from the real config by the harness; the squash guard finds
-# squash-marker-check.sh through _BUREAU_SCRIPTS_DIR like the real one.
+# squash-marker-check.sh through _BUREAU_SCRIPTS_DIR like the real one. The same
+# file supplies the complete production wrapper block, never routing no-ops.
 _BUREAU_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "$_BUREAU_SCRIPTS_DIR/real-helpers.sh"

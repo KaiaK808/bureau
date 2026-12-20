@@ -37,11 +37,16 @@ def uncertain_exit(code):
     return code if code in (124, 130) else 25
 
 
+def hold_root_from_common(repo, common):
+    """Normalize a raw Git common-directory answer for every hold owner."""
+    return (Path(repo) / common.strip()).resolve() / 'bureau'
+
+
 def hold_root(repo, env):
     """Mandatory coordination is independent of optional evidence storage."""
     common = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--git-common-dir'],
-                                     text=True, env=env).strip()
-    return (Path(repo) / common).resolve() / 'bureau'
+                                     text=True, env=env)
+    return hold_root_from_common(repo, common)
 
 
 def _signal_group(group, signum, *, wait_for_exit=False, reap=None):

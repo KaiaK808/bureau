@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="7fd684e1dbdb1619353879d4d8c898a551d5d1dca4564335be30f06c24bdddfd">
+<meta name="bureau-source-sha256" content="0dd91519f6a296b743b6a7abcb57b114d7d7201c416acbcd1c491166655e7c10">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -671,6 +671,23 @@ reason. See the <a
 href="stage-protocol.html#ticket-budget-and-progress-stops">stage
 protocol</a> for safe-point handling, precedence and persistence. These
 reasons are separate from learning cause classes.</p>
+<h3 id="configured-test-wrapper">Configured test wrapper</h3>
+<p>Waiting for a slot pauses command, provider, silence, QA and
+implementation budgets. The child-start watchdog bounds this wait. Its
+expiry returns 124 with <code>wrapper-start-timeout</code>. Execution
+timeout returns 124 with <code>execution-timeout</code>. Refusal or
+invalid start or result proof returns 24. Cancellation returns 130.
+Uncertain cleanup keeps a durable process hold and returns 25,
+preserving an earlier 124 or 130.</p>
+<p>QA, review, implementation, conflict validation and upstream-port
+handle authenticated executor stops before retry, verdict or rework
+decisions. Project exits with the same numbers remain project results.
+Conflict transactions and <code>merge_origin_main_or_abort</code>
+preserve environment failures as 24 through implementation, code review,
+copy, QA, UX, Merge base refresh and direct rebase. A wrapper refusal
+produces no conflict comment or conflict-specific
+<code>needs-human</code> hold. Invalid bases and genuine repair refusals
+retain conflict handling.</p>
 <h2 id="telegram-alerts">Telegram alerts</h2>
 <p><code>alert_telegram</code> (in <code>bureau-config.sh</code>) sends
 a message when:</p>
@@ -826,28 +843,7 @@ conflict diagnostics and the inline blocked-merge notice cannot replace
 their selected state or exit when withheld. Publication scopes suspend
 xtrace before text or credential expansion and restore the previous
 trace state and callback status on return; terminal exits and errexit
-retain their original behavior.</p>
-<p>Protected-path publication validation uses 25 for an agent change to
-a protected path, with a durable publication hold, needs-human, affected
-paths and commit IDs, no publication and no handoff. This includes
-protected edits made by a timed-out or failed provider. Missing or
-incomplete validation refuses publication with 24 when the boundary is
-unavailable; the pending record precedes agent launch and also gates
-EXIT preservation. A trusted base advance still requests fresh
-preparation with 20. Every automatic merge requires a clean
-protected-path scan and a matching trusted publication record for its
-exact PR head, independently of charter enrollment; protected changes or
-missing/stale proof route to human inspection and merge with 25. No
-numeric exit code was added.</p>
-<p>A protected-path hold discovered during preparation uses the same 25
-reporting path as publication: needs-human, a bounded comment and alert,
-and the human_hold signal. Spec recovery keeps that ticket held instead
-of returning it to Triage. Unsafe private-history metadata, including
-shallow history, returns 24; remote read or fetch failures retain 18.
-Invalid trusted history-deadline settings also return 24. Store cleanup
-never replaces an already selected outcome. Cancellation remains 130,
-provider timeout remains 124 unless a protected-path finding establishes
-25, and a reconciliation base race retains 20.</p></main>
+retain their original behavior.</p></main>
 </div>
 </body>
 </html>

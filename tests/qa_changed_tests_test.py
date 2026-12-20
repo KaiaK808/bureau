@@ -824,6 +824,52 @@ p.outside_gate = expire_base
         self.assertEqual('proves the change', control['files'][0]['class'], control)
         self.assertTrue(timeouts); self.assertTrue(all(10 < timeout <= 120 for timeout in timeouts), timeouts)
 
+    def test_routing_uses_remaining_measurement_budget_with_negative_control(self):
+        self.env['BUREAU_QA_TEST_TIMEOUT'] = '120'
+        routing = c.p.test_routing
+        output = subprocess.check_output
+
+        class RoutingObserved(Exception):
+            pass
+
+        def observe(control=False):
+            timeouts = []
+            now = time.monotonic(); elapsed = [0]
+            def budgeted(command, **kwargs):
+                if command[0] == 'git':
+                    timeouts.append((kwargs.get('timeout'), 2 - elapsed[0]))
+                    elapsed[0] += .125
+                return output(command, **kwargs)
+            def routed(options, repo, trusted_base=None, deadline=None):
+                self.assertIsNotNone(deadline, 'measurement omitted the routing deadline')
+                with patch.object(subprocess, 'check_output', side_effect=budgeted):
+                    routing(options, repo, trusted_base=trusted_base,
+                            deadline=None if control else deadline)
+                raise RoutingObserved()
+            with patch.dict(os.environ, self.env), patch.object(c.p, 'test_routing', side_effect=routed), \
+                    patch.object(c.time, 'monotonic', side_effect=lambda: now + elapsed[0]):
+                with self.assertRaises(RoutingObserved):
+                    c.measure(self.repo, self.base, self.config, TEMPLATE,
+                              started=now - 118, head=self.base)
+            return timeouts
+
+        def bounded(timeouts):
+            self.assertEqual(4, len(timeouts), 'routing did not read the pinned configuration')
+            self.assertTrue(all(timeout is not None and 0 < timeout <= remaining for timeout, remaining in timeouts),
+                            'routing exceeded the remaining measurement budget: ' + str(timeouts))
+
+        bounded(observe())
+        # Removing the deadline at the routing boundary restores fixed 15/10-second
+        # limits. The same oracle must reject that deliberately unbudgeted control.
+        with self.assertRaisesRegex(AssertionError, 'routing exceeded the remaining measurement budget'):
+            bounded(observe(control=True))
+        with patch.dict(os.environ, self.env), patch.object(subprocess, 'check_output') as output, \
+                patch.object(subprocess, 'run') as run:
+            record = c.measure(self.repo, self.base, self.config, TEMPLATE,
+                               started=time.monotonic() - 120, head=self.base)
+        self.assertEqual('budget exhausted', record['reason'])
+        output.assert_not_called(); run.assert_not_called()
+
     def test_preparation_timeout_is_advisory_and_disabled_makes_no_request(self):
         self.publish({'tests/test_change.py':CASE.format(assertion='self.assertEqual(VALUE, 1)')})
         ready = self.root / 'preparation-ready'

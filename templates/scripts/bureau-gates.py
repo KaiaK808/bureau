@@ -97,11 +97,11 @@ def qa_retry_command(command, evidence):
     return shlex.join(args[:prefix] + [arg for arg in tail if arg in flags] + names), True
 
 
-def qa_run_gate(execute, command, log, timeout, head, record):
+def qa_run_gate(execute, command, log, timeout, head, record, clock=time.monotonic):
     """One visible retry, only after a completed run with named assertion failures."""
-    checked = head(); started = time.monotonic()
+    checked = head(); started = clock()
     code, abort = execute(command, log)
-    elapsed = time.monotonic() - started
+    elapsed = clock() - started
     result = dict(logs=[str(log)], flaky=None)
     record(log, command, code, checked, head(), None)
     first = qa_test_output(log)
@@ -113,9 +113,9 @@ def qa_run_gate(execute, command, log, timeout, head, record):
     retry_log = Path(log).with_name(Path(log).stem + '.retry.log')
     print('QA: assertion failures; rerunning failed cases once.' if selected else
           'QA: assertion failures; rerunning the whole gate once.', file=sys.stderr)
-    started = time.monotonic()
+    started = clock()
     code, abort = execute(retry_command, retry_log)
-    elapsed = time.monotonic() - started
+    elapsed = clock() - started
     result['logs'].append(str(retry_log))
     second = qa_test_output(retry_log)
     if code == 0 and not abort:

@@ -18,6 +18,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from runtime_fixture import wrapper_helpers
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
 spec = importlib.util.spec_from_file_location('boundary', SCRIPTS / 'bureau-boundary.py')
@@ -2502,7 +2504,7 @@ set +x
         self.fixture(check)
 
     def test_run_stage_denial_wins_over_after_read_failure_except_timeout_cancel(self):
-        runner = self.function('bureau-config.sh', 'run_stage_for')
+        runner = wrapper_helpers() + self.function('bureau-config.sh', 'run_stage_for')
         with tempfile.TemporaryDirectory(prefix='boundary-routing-') as scratch:
             marker = Path(scratch) / 'held'
             script = '''BUREAU_CONFIG=fixture
@@ -2545,7 +2547,7 @@ bureau_without_secrets() {
             implement = (SCRIPTS / 'implement-pipeline.sh').read_text()
             install = implement[implement.index('# Capture alongside EXIT installation'):
                                 implement.index('\n# /goal-driven path.')]
-            script = self.function('bureau-config.sh', 'run_stage_for') + '\n' + \
+            script = wrapper_helpers() + self.function('bureau-config.sh', 'run_stage_for') + '\n' + \
                      self.function('implement-pipeline.sh', '_push_on_exit') + r'''
 set -euo pipefail
 cd "$FIXTURE_ROOT"

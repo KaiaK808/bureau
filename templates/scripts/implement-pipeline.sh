@@ -15,6 +15,7 @@ unset CLAUDECODE 2>/dev/null || true
 REPO_DIR="$(pwd)"
 SCRIPT_REPO="$(cd "$(dirname "$0")/.." && pwd)"
 source "$(dirname "$0")/bureau-config.sh"
+bureau_test_wrapper_init || exit 24
 source "$(dirname "$0")/bureau-impeccable.sh"
 
 BUREAU_ENV_FILE="${BUREAU_ENV_FILE:-$SCRIPT_REPO/.env}"
@@ -26,7 +27,7 @@ CLAUDE=(run_stage_for implement)
 bureau_secret_copy API_KEY LINEAR_API_KEY
 
 # Retry-loop bounds. MAX_ITER caps the number of Claude passes per tick.
-# ITER_TIMEOUT caps wall-time per pass; TOTAL_TIMEOUT caps cumulative wall-time
+# ITER_TIMEOUT caps charged time per pass; TOTAL_TIMEOUT caps cumulative charged time
 # so a single tick can't burn unbounded compute even if every iteration is
 # productive. Defaults give ≤90 min worst case before the issue is parked for
 # human review. A pass that times out is one of the MAX_ITER passes (v3.2), so
@@ -258,6 +259,7 @@ push_if_ahead() {
 # Uncertain cleanup instead keeps a durable hold and stops before publication,
 # retaining a determined timeout/cancellation exit (124/130), otherwise 25.
 POST_IMPLEMENT_FAILED=0
+POST_IMPLEMENT_EXIT_CODE=14
 POST_IMPLEMENT_HEAD_REWRITTEN=0
 POST_IMPLEMENT_REPORT=""
 POST_IMPLEMENT_RUNNER_PID=""
@@ -368,6 +370,28 @@ def stop(code, why):
 try:
     if Path(status_file + ".cancel").exists():
         outcome = 143
+        sys.exit(outcome)
+    if len(sys.argv) > 6 and sys.argv[6]:
+        try:
+            spec = importlib.util.spec_from_file_location("hook_wrapper", Path(sys.argv[4]) / "bureau-test-wrapper.py")
+            wrapper = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = wrapper
+            spec.loader.exec_module(wrapper)
+            route = wrapper.load_context(sys.argv[6], Path.cwd(), sys.argv[7], wrapper.read_clock_key(int(sys.argv[8])))
+            result = route.stream(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd],
+                                  repo=Path.cwd(), timeout=limit, environ=os.environ,
+                                  cancel_check=lambda: Path(status_file + ".cancel").exists())
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            print("Test wrapper: " + str(exc), file=sys.stderr)
+            outcome = 24
+            wrapper.write_stop_marker(outcome, str(exc))
+            sys.exit(outcome)
+        outcome = wrapper.status(result.code)
+        if result.kind != "child-result":
+            print("Test wrapper: " + result.reason, file=sys.stderr)
+            Path(status_file).write_text(result.reason)
+            wrapper.write_stop_marker(outcome, result.reason)
+        if result.kind == "cleanup-uncertain": hold.uncertain = True
         sys.exit(outcome)
     child = subprocess.Popen(["bash", "--noprofile", "--norc", "-o", "pipefail", "-c", cmd], stdin=subprocess.DEVNULL, start_new_session=True)
     for sig, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)):
@@ -499,6 +523,7 @@ _post_implement_changed_dirty() {
 }
 run_post_implement_command() {
   local cmd limit before before_status after_status new_dirty changed_dirty dirty_snapshot rc log status_file why reason hook_commits common boundary_snapshot boundary_rc=0
+  local routing_args=()
   cmd=$(bureau_get '.repo.post_implement_command // empty')
   [ -n "$cmd" ] || return 0
   if [ "$STATUS" != COMPLETE ] && ! { [ "$STATUS" = PARTIAL ] && [ "$COMMITS_TOTAL" -gt 0 ]; }; then
@@ -525,6 +550,17 @@ command: ${cmd}"
   before=$(git rev-parse HEAD)
   log=$(mktemp "${TMPDIR:-/tmp}/bureau-post-implement.XXXXXX")
   status_file="$log.why"
+  if ! bureau_wrapper_begin; then
+    POST_IMPLEMENT_FAILED=1
+    POST_IMPLEMENT_EXIT_CODE=24
+    POST_IMPLEMENT_REPORT="repo.post_implement_command was not run: wrapper stop report setup failed.
+command: ${cmd}"
+    rm -f "$log"
+    return 0
+  fi
+  if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+    routing_args=("$BUREAU_TEST_WRAPPER_CONTEXT" "$BUREAU_TEST_WRAPPER_DIGEST" 9)
+  fi
   common=$(git rev-parse --git-common-dir)
   boundary_snapshot=$(mktemp) || return 24
   POST_IMPLEMENT_BOUNDARY_SNAPSHOT="$boundary_snapshot"
@@ -576,7 +612,7 @@ command: ${cmd}"
     trap ':' HUP INT TERM
     [ ! -e "$POST_IMPLEMENT_CANCEL_FILE" ] || exit 143
     # The runner checks again after the environment wrapper finishes setup.
-    bureau_untrusted_env BUREAU_ISSUE="$ISSUE" BUREAU_BRANCH="$BRANCH" python3 -I -B -c "$_POST_IMPLEMENT_RUNNER" "$limit" "$cmd" "$status_file" "$_BUREAU_SCRIPTS_DIR" "$POST_IMPLEMENT_HOLD_FILE"
+    bureau_wrapper_coordinator bureau_untrusted_env BUREAU_ISSUE="$ISSUE" BUREAU_BRANCH="$BRANCH" python3 -I -B -c "$_POST_IMPLEMENT_RUNNER" "$limit" "$cmd" "$status_file" "$_BUREAU_SCRIPTS_DIR" "$POST_IMPLEMENT_HOLD_FILE" ${routing_args[@]+"${routing_args[@]}"}
   ) >"$log" 2>&1 &
   POST_IMPLEMENT_RUNNER_PID=$!
   POST_IMPLEMENT_LAUNCH_MARKER=""
@@ -590,6 +626,7 @@ command: ${cmd}"
   rm -f "$POST_IMPLEMENT_CANCEL_FILE"
   POST_IMPLEMENT_CANCEL_FILE=""
   _implement_process_checkpoint "$rc"
+  if bureau_wrapper_stopped; then POST_IMPLEMENT_EXIT_CODE="$rc"; fi
   why=$(cat "$status_file" 2>/dev/null || true)
   rm -f "$status_file"
   tail -20 "$log" | sed 's/^/    /'
@@ -954,7 +991,8 @@ fi
 echo "  Found tasks: $TASKS_FILE"
 
 # ─── retry loop ───────────────────────────────────────────────────────────
-START_TS=$(bureau_number clock.epoch "$(date +%s)" 0 0 9999999999)
+START_CLOCK=$(bureau_test_clock) || exit 24
+START_TS=$(bureau_number clock.epoch "$START_CLOCK" 0 0 9999999999)
 RESULT=""
 STATUS=""
 IMPLEMENT_EXPECTED=""
@@ -1072,6 +1110,7 @@ _push_on_exit() {
     [ "$checkpoint_rc" = 0 ] || rc="$checkpoint_rc"
   fi
   bureau_boundary_session_cleanup
+  bureau_test_wrapper_cleanup
   return "$rc"
 }
 # Capture alongside EXIT installation, never in the interruptible cleanup path.
@@ -1167,10 +1206,11 @@ Do NOT emit COMPLETE without commits to back it — the bash post-check (and the
 
   printf '%s' "$IMPL_SYSTEM" > "$IMPLEMENT_GATE_TMP/system.txt"
   set +e
-  RESULT=$(BUREAU_STAGE_TIMEOUT="$TOTAL_TIMEOUT" "${CLAUDE[@]}" --append-system-prompt-file "$IMPLEMENT_GATE_TMP/system.txt" "/goal $GOAL_CONDITION")
+  BUREAU_STAGE_TIMEOUT="$TOTAL_TIMEOUT" bureau_wrapper_capture RESULT "${CLAUDE[@]}" --append-system-prompt-file "$IMPLEMENT_GATE_TMP/system.txt" "/goal $GOAL_CONDITION"
   CLAUDE_EXIT=$?
   set -e
   _implement_process_checkpoint "$CLAUDE_EXIT"
+  if bureau_wrapper_stopped; then exit "$CLAUDE_EXIT"; fi
   [ "$CLAUDE_EXIT" != 130 ] || exit 130
   bureau_ticket_checkpoint "$ISSUE" latched
   [ "$CLAUDE_EXIT" = 0 ] || exit "$CLAUDE_EXIT"
@@ -1238,7 +1278,8 @@ end_timed_out() {
 
 if ! use_goal_loop_enabled || [ "$IMPECCABLE_UI_ACTIVE" = 1 ]; then
 for (( i=1; i<=MAX_ITER; i++ )); do
-  NOW_TS=$(bureau_number clock.epoch "$(date +%s)" 0 0 9999999999)
+  NOW_CLOCK=$(bureau_test_clock) || exit 24
+  NOW_TS=$(bureau_number clock.epoch "$NOW_CLOCK" 0 0 9999999999)
   ELAPSED=$(( NOW_TS - START_TS ))
   REMAINING=$(( TOTAL_TIMEOUT - ELAPSED ))
   if [ "$REMAINING" -le 60 ]; then
@@ -1364,10 +1405,11 @@ At the end of your work, emit a single fenced json block so the shell can summar
   : > "$IMPLEMENT_GATE_CONTEXT"
   printf '%s' "$PROMPT" > "$IMPLEMENT_GATE_TMP/prompt.txt"
   set +e
-  RESULT=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" "${CLAUDE[@]}" --schema "$SCRIPT_REPO/scripts/bureau-implement.schema.json" --gate-context "$IMPLEMENT_GATE_CONTEXT" --prompt-file "$IMPLEMENT_GATE_TMP/prompt.txt")
+  BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" bureau_wrapper_capture RESULT "${CLAUDE[@]}" --schema "$SCRIPT_REPO/scripts/bureau-implement.schema.json" --gate-context "$IMPLEMENT_GATE_CONTEXT" --prompt-file "$IMPLEMENT_GATE_TMP/prompt.txt"
   CLAUDE_EXIT=$?
   set -e
   _implement_process_checkpoint "$CLAUDE_EXIT"
+  if bureau_wrapper_stopped; then exit "$CLAUDE_EXIT"; fi
   if [ "$CLAUDE_EXIT" = 130 ]; then
     push_if_ahead "provider exit 130"
     exit 130
@@ -1424,7 +1466,8 @@ At the end of your work, emit a single fenced json block so the shell can summar
 
   if [ "$CLAUDE_EXIT" = 0 ] && codex_gate_outside_enabled implement; then
     OUTSIDE_RC=0
-    OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT") || OUTSIDE_RC=$?
+    BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" bureau_wrapper_capture OUTSIDE_GATE codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT" || OUTSIDE_RC=$?
+    if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
     case "$OUTSIDE_RC" in
       25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
     esac
@@ -1702,6 +1745,7 @@ ${POST_IMPLEMENT_REPORT}
 \`\`\`"
         fi
         post_comment "$ISSUE" "$PUSH_FAIL_COMMENT" || true
+        if [ "$POST_IMPLEMENT_FAILED" = 1 ] && [ "$POST_IMPLEMENT_EXIT_CODE" != 14 ]; then exit "$POST_IMPLEMENT_EXIT_CODE"; fi
         exit 18
       fi
     fi
@@ -1718,7 +1762,8 @@ fi
 if [ "$SANDBOX_GATE_PENDING" = 1 ] && [ "$STATUS" = "COMPLETE" ]; then
   echo "  running repo.test_command outside the Codex sandbox (verified gate-only blockers)"
   OUTSIDE_RC=0
-  OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_run implement "$IMPLEMENT_GATE_PLAN") || OUTSIDE_RC=$?
+  BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" bureau_wrapper_capture OUTSIDE_GATE codex_gate_run implement "$IMPLEMENT_GATE_PLAN" || OUTSIDE_RC=$?
+  if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
   case "$OUTSIDE_RC" in
     25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
   esac
@@ -1744,13 +1789,21 @@ if [ "$STATUS" = "COMPLETE" ] && [ "$SANDBOX_GATE_PENDING" != 1 ] && [ "$(resolv
     # Authenticate the pre-hook pass; reuse its gate only at an unchanged HEAD.
     # Hook commits get a new reservation and execution over the final state.
     OUTSIDE_RC=0
-    OUTSIDE_GATE=$(BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT" "$HEAD_BEFORE_HOOK") || OUTSIDE_RC=$?
+    BUREAU_STAGE_TIMEOUT="$THIS_TIMEOUT" bureau_wrapper_capture OUTSIDE_GATE codex_gate_check implement "$RESULT" "$IMPLEMENT_GATE_CONTEXT" "$HEAD_BEFORE_HOOK" || OUTSIDE_RC=$?
+    if bureau_wrapper_stopped; then printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC"; fi
     case "$OUTSIDE_RC" in
       25|124|130) printf '%s\n' "$OUTSIDE_GATE" >&2; exit "$OUTSIDE_RC" ;;
     esac
     [ "$OUTSIDE_RC" = 0 ] && [ "$(printf '%s' "$OUTSIDE_GATE" | jq -r '.green // false')" = true ] || exit 14
   else
-    bureau_untrusted_env bash --noprofile --norc -c "$TEST_COMMAND" || exit 14
+    if [ -n "${BUREAU_TEST_WRAPPER_CONTEXT:-}" ]; then
+      COMPLETION_RC=0
+      bureau_wrapped_test "" bash --noprofile --norc -c "$TEST_COMMAND" || COMPLETION_RC=$?
+      if bureau_wrapper_stopped; then exit "$COMPLETION_RC"; fi
+      [ "$COMPLETION_RC" = 0 ] || exit 14
+    else
+      bureau_untrusted_env bash --noprofile --norc -c "$TEST_COMMAND" || exit 14
+    fi
   fi
 fi
 
@@ -1837,14 +1890,17 @@ echo "════════════════════════�
 # A needs-human escalation whose label could not be written must not read as
 # success to the driver: the local hold keeps the queue away, the
 # non-zero exit stops a shepherd.
+# An out-of-band hook stop keeps its protocol code after the halt work,
+# including when the needs-human label could not be written.
+if [ "$POST_IMPLEMENT_FAILED" = 1 ] && [ "$POST_IMPLEMENT_EXIT_CODE" != 14 ]; then exit "$POST_IMPLEMENT_EXIT_CODE"; fi
 if [ "$NEEDS_HUMAN_UNMARKED" = 1 ]; then exit 25; fi
 
 # A failed post-implement hook has been handled like every halt above (draft
 # PR, needs-human, escalation log, summary comment with its report); the stage
 # still ends non-zero so the shepherd halts and the queue alerts it as
-# build-failed (14) — the hook is the repo's own build step for derived files.
-# When its needs-human label could not be written either, the 25 above wins:
-# the hold is what keeps the queue away.
+# build-failed (14) for a project failure, or the preserved wrapper stop code.
+# For ordinary project failures, an unwritten needs-human label keeps exit 25.
+# Wrapper stops retain their determined code after the same halt work.
 if [ "$POST_IMPLEMENT_FAILED" = 1 ]; then
-  exit 14
+  exit "$POST_IMPLEMENT_EXIT_CODE"
 fi

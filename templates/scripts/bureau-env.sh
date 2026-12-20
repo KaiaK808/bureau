@@ -428,7 +428,7 @@ bureau_secret_copy() {
 # to the options /usr/bin/env needs: mode default|clean, names "seven",
 # "dotenv" or a list of names, startup 1 to remove BASH_ENV and ENV. An optional
 # fourth argument "off" also fills _BUREAU_GIT_ENV_ARGV for branch code. Silent.
-_BUREAU_UNTRUSTED_PATHS='BUREAU_ENV_FILE BUREAU_CONFIG'
+_BUREAU_UNTRUSTED_PATHS='BUREAU_ENV_FILE BUREAU_CONFIG BUREAU_TEST_WRAPPER_CONTEXT BUREAU_TEST_WRAPPER_DIGEST BUREAU_TEST_WRAPPER_KEY BUREAU_TEST_WRAPPER_KEY_FD BUREAU_TEST_WRAPPER_STOP'
 _BUREAU_UNTRUSTED_HOST_PREFIXES='HERDR_'
 
 # These names are private to this library. Remove them from child environments
@@ -724,6 +724,16 @@ _bureau_untrusted_git_credentials_mode() {
   fi
 }
 
+# FD 8 belongs only to a routed shell and its trusted coordinator. Environment
+# reductions can also start project code directly (including Git hooks).
+_bureau_report_command() {
+  if [ -n "${_BUREAU_WRAPPER_REPORT_FD:-}" ] && [ "${_BUREAU_WRAPPER_COORDINATOR:-0}" != 1 ]; then
+    ( exec 8>&-; "$@" )
+  else
+    "$@"
+  fi
+}
+
 bureau_untrusted_env() {
   case $- in
     (*x*) set +x; local _bue_trace=1 ;;
@@ -774,7 +784,7 @@ bureau_untrusted_env() {
     for _bue_name in $_BUREAU_UNTRUSTED_PATHS; do _BUREAU_ENV_ARGV+=(-u "$_bue_name"); done
   fi
   if [ "$_bue_trace" = 1 ]; then set -x; fi
-  /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" ${_bue_assign[@]+"${_bue_assign[@]}"} ${_BUREAU_GIT_ENV_ARGV[@]+"${_BUREAU_GIT_ENV_ARGV[@]}"} PYTHONDONTWRITEBYTECODE=1 "$@"
+  _bureau_report_command /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" ${_bue_assign[@]+"${_bue_assign[@]}"} ${_BUREAU_GIT_ENV_ARGV[@]+"${_BUREAU_GIT_ENV_ARGV[@]}"} PYTHONDONTWRITEBYTECODE=1 "$@"
 }
 
 bureau_without_secrets() {
@@ -796,7 +806,7 @@ bureau_without_secrets() {
   fi
   _bureau_env_build default seven 1
   if [ "$_bws_trace" = 1 ]; then set -x; fi
-  /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" ${_bws_assign[@]+"${_bws_assign[@]}"} PYTHONDONTWRITEBYTECODE=1 "$@"
+  _bureau_report_command /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" ${_bws_assign[@]+"${_bws_assign[@]}"} PYTHONDONTWRITEBYTECODE=1 "$@"
 }
 
 # _bureau_remote_git_hooks_mode — prints how Bureau's remote git commands treat
@@ -1017,7 +1027,7 @@ git() {
     _bg_hooks_env=(${_BUREAU_GIT_HOOKS_ENV[@]+"${_BUREAU_GIT_HOOKS_ENV[@]}"})
   fi
   if [ "$_bg_trace" = 1 ]; then set -x; fi
-  /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" ${_bg_hooks_env[@]+"${_bg_hooks_env[@]}"} \
+  _bureau_report_command /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" ${_bg_hooks_env[@]+"${_bg_hooks_env[@]}"} \
     git "${@:1:$_bg_lead}" ${_bg_hooks[@]+"${_bg_hooks[@]}"} "${@:$((_bg_lead + 1))}"
 }
 
@@ -1058,7 +1068,7 @@ gh() {
   esac
   _bureau_env_build default dotenv 1
   if [ "$_bgh_trace" = 1 ]; then set -x; fi
-  /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" gh "$@"
+  _bureau_report_command /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" gh "$@"
 }
 
 # _bureau_env_file_defines <file> <name> — 0 when bureau_load_env sets <name>
@@ -1081,5 +1091,6 @@ bureau_exec_runtime() {
   done
   _bureau_env_build default "$_ber_names" 1
   if [ "$_ber_trace" = 1 ]; then set -x; fi
+  if [ -n "${_BUREAU_WRAPPER_REPORT_FD:-}" ] && [ "${_BUREAU_WRAPPER_COORDINATOR:-0}" != 1 ]; then exec 8>&-; fi
   exec /usr/bin/env "${_BUREAU_ENV_ARGV[@]}" PYTHONDONTWRITEBYTECODE=1 "$@"
 }

@@ -231,3 +231,5 @@ test_qa_test_integrity.sh	29	-
 test_release_verify.sh	1	2
 test_semgrep.sh	17	33
 test_sigkill_recovery.sh	7	27
+# Launch routing integration is unmeasured on hosted runners; provisional estimates.
+test_wrapper_routing.sh	60	120
