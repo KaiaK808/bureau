@@ -4,6 +4,7 @@
 # Hold-answer driver: local macOS measurement, 95.21s rounded up; Linux unmeasured.
 # Acceptance-contract driver: unmeasured on both platforms; use fallback estimates.
 # Local suite driver: summed isolated macOS cases, rounded with startup allowance; Linux unmeasured.
+# Hollow assertion lint: small provisional weights; refresh from hosted timings.
 # Injection set macOS: timed out at the 600 s floor on hosted macOS after the protected-path cases arrived; provisional 700 s (about 2.6 x Linux), refresh from the next green macOS run.
 # test_file	ubuntu_seconds	macos_seconds
 test_agent_boundary.sh	60	259
@@ -68,6 +69,7 @@ test_file_overlap_consumers.sh	1	1
 test_gate_number_rule.sh	3	4
 test_gate_publication.sh	1	4
 test_hangup_stop.sh	77	125
+test_hollow_assertions.sh	3	3
 test_headroom_wrap_invocation.sh	1	1
 test_hold_answers.sh	-	96
 test_impeccable.sh	-	154

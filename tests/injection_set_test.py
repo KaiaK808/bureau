@@ -64,14 +64,17 @@ def git_environment(parent, env=None):
 
 def checkout_snapshot(root):
     git_dir = root / '.git'
+    # hollow-ok: Git uses a pointer file for linked worktrees and a directory for ordinary checkouts; both layouts are snapshotted.
     if git_dir.is_file():
         git_dir = (root / git_dir.read_text().strip().removeprefix('gitdir: ')).resolve()
     common_file = git_dir / 'commondir'
+    # hollow-ok: Git creates commondir for linked worktrees; ordinary repositories use the Git directory itself.
     common = (git_dir / common_file.read_text().strip()).resolve() if common_file.exists() else git_dir
     paths = {git_dir / 'HEAD', git_dir / 'index', git_dir / 'config.worktree',
              common / 'HEAD', common / 'config', common / 'packed-refs'}
     for directory in (git_dir / 'refs', common / 'refs'):
         paths.update(path for path in directory.rglob('*') if path.is_file())
+    # hollow-ok: The snapshot records absent optional Git metadata as None so later creation or deletion changes the comparison.
     return {str(path):path.read_bytes() if path.exists() else None for path in paths}
 
 

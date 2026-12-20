@@ -19,6 +19,7 @@ Small PRs merge fast. Wide PRs get pushed back to smaller ones.
 
 ## Test plan
 
+- [ ] Each new guard test includes a negative control that fails on the unchanged code, named in this pull request
 - [ ] `bash tests/run.sh` — all green
 - [ ] `bash -n` clean on any modified shell scripts
 - [ ] `shellcheck -S warning -e SC1091,SC2034,SC2155,SC2086` silent on modified pipeline scripts

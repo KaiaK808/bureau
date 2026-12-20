@@ -24,6 +24,8 @@ Do NOT file public issues for security vulnerabilities — see [SECURITY.md](SEC
 
 ## CI coverage
 
+Every new guard test must ship a negative control that fails on the unchanged code, and the pull request must name that control.
+
 Every pull request runs the complete Linux suite in four shards and the focused
 macOS manifest in two shards. Pushes to `main`, `release/**` branches and `v*`
 tags, the weekly Monday schedule and manual workflow dispatch run the complete

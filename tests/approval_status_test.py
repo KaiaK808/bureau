@@ -39,7 +39,7 @@ def script_texts(root):
                                      '--exclude-standard', '-z', '--', 'templates/scripts'])
     for name in sorted(set(names.split(b'\0')) - {b''}):
         path = root / os.fsdecode(name)
-        if not path.is_file(): continue
+        assert path.is_file(), f'Inventory source is absent or not a file: {name!r}'
         data = path.read_bytes()
         if b'\0' in data: continue
         text = data.decode('utf-8', errors='surrogateescape')
@@ -528,6 +528,10 @@ class ApprovalStructure(unittest.TestCase):
         with self.assertRaises(AssertionError):
             for path, text in script_texts(self.root):
                 self.assertNotRegex(text, r'/statuses(?:/|[\s\x27\"])', str(path))
+        # Negative control: a deleted tracked source must fail the inventory.
+        tracked.unlink()
+        with self.assertRaisesRegex(AssertionError, 'tracked.txt'):
+            dict(script_texts(self.root))
 
     def test_non_utf8_inventory_negative_control(self):
         source = Path(__file__).read_text()
