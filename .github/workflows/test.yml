@@ -60,6 +60,9 @@ jobs:
       BUREAU_TEST_SHARD: ${{ matrix.shard }}/${{ matrix.total }}
       BUREAU_TEST_MANIFEST: ${{ matrix.mode == 'focused' && 'tests/macos-manifest.txt' || '' }}
       BUREAU_TEST_TIMINGS: ${{ github.workspace }}/test-timings.tsv
+      BUREAU_GOLDEN_BEFORE: ${{ github.event.before }}
+      BUREAU_GOLDEN_AFTER: ${{ github.event.after }}
+      BUREAU_GOLDEN_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     defaults:
       run:
         shell: /bin/bash --noprofile --norc -eo pipefail {0}
@@ -67,7 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # pinned by SHA per supply-chain hygiene; Dependabot will open bump PRs
         with:
-          # The prompt golden guard compares against the change's merge base.
+          # The prompt golden guard needs merge bases and both ends of a push.
           fetch-depth: 0
 
       # test_app_local_server.sh creates a real venv. Refreshed weights can move

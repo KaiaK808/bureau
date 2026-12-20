@@ -4,8 +4,8 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import sys
-import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +57,27 @@ def brief():
         return case.disabled_brief()
 
 
+def double_quoted(text, variables):
+    """Decode the supported Bash double-quoted forms in one pass, without executing shell code."""
+    def expand(match):
+        escaped, braced, default, bare = match.groups()
+        if escaped is not None:
+            return '' if escaped == '\n' else escaped
+        key = braced or bare
+        if key not in variables:
+            raise ValueError(f'unsupported prompt expression: {match[0]}')
+        if default is not None and not variables[key]:
+            return double_quoted(default, variables)
+        return variables[key]
+
+    # An escaped dollar or a dollar in a fixture value must never be expanded again.
+    token = (r'\\(["\\`$\n])'                       # Double-quote escapes and line continuations.
+             r'|\$\{([a-zA-Z_]\w*)(?::-([^}]*))?\}'  # Braced parameter with optional default.
+             r'|\$([a-zA-Z_]\w*)'                    # Bare parameter.
+             r'|["`]|\$(?=[{(@*#?$!0-9-])')          # Reject other expressions.
+    return re.sub(token, expand, text, flags=re.ASCII)
+
+
 def adr():
     # Only these two additions to the released merger are normalized in the ADR test.
     # Keep both boundaries explicit so a new exception needs review.
@@ -66,7 +87,7 @@ def adr():
     checks = re.search(r'^Report bugs .*\n([^\n]+\n)Each fixes_needed ', rules, re.M)
     if not questions or not checks:
         raise ValueError('review merger normalization boundaries changed')
-    return questions[1] + checks[1]
+    return double_quoted(questions[1] + checks[1], {})
 
 
 def lessons():
@@ -86,6 +107,44 @@ def serialize(name, value):
     return value
 
 
+def prompt_update(name, captured):
+    """Keep the original layout and replace only existing prompt strings."""
+    if name not in (SEMGREP, TRIVY, IMPECCABLE):
+        return serialize(name, captured).encode('utf-8')
+    raw = destination(name).read_bytes()
+    original = json.loads(raw)
+
+    def merge(old, new, path=()):
+        if isinstance(old, dict) and isinstance(new, dict):
+            changed = old.keys() ^ new.keys()
+            if changed:
+                raise ValueError(f'{name}: changed fields at {path}: {sorted(changed)}')
+            return {key: merge(old[key], new[key], (*path, key)) for key in old}
+        if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+            return [merge(a, b, (*path, i)) for i, (a, b) in enumerate(zip(old, new))]
+        prompt = (name == SEMGREP and len(path) == 2 and path[0] == 'prompts'
+                  or name == TRIVY and path in (('normal', 'prompt'), ('no-harness', 'prompt'))
+                  or name == IMPECCABLE and len(path) == 3 and path[-1] == 'prompt')
+        if prompt and isinstance(old, str) and isinstance(new, str):
+            return new
+        if old != new or type(old) is not type(new):
+            raise ValueError(f'{name}: frozen field {path} changed, review it by hand')
+        return old
+
+    updated = merge(original, captured)
+    # Re-encoding must preserve every byte outside the selected string values.
+    if serialize(name, original).encode('utf-8') != raw:
+        raise ValueError(f'{name}: noncanonical baseline, review frozen fields before updating')
+    return serialize(name, updated).encode('utf-8')
+
+
+def destination(name):
+    path = ROOT / name
+    if name not in GENERATORS or path.resolve() != path or path.is_symlink():
+        raise ValueError(f'not an allowlisted golden: {name}')
+    return path
+
+
 def targets(args):
     if 'CI' in os.environ or 'GITHUB_ACTIONS' in os.environ:
         raise ValueError('refusing to update goldens under CI or GITHUB_ACTIONS')
@@ -93,36 +152,55 @@ def targets(args):
         raise ValueError('set BUREAU_UPDATE_GOLDENS=1 to update goldens')
     names = list(dict.fromkeys(args or GENERATORS))
     for name in names:
-        path = ROOT / name
-        if name not in GENERATORS or path.resolve() != path or path.is_symlink():
-            raise ValueError(f'not an allowlisted golden: {name}')
+        destination(name)
     return names
+
+
+def write_golden(name, data):
+    path = destination(name)
+    # hollow-ok: Missing text outputs are created below. Only byte-identical files skip replacement.
+    if path.is_file() and path.read_bytes() == data:
+        print('unchanged', name)
+        return
+    # Pin both operations to the same directory, even if a parent is exchanged
+    # between validation and the syscall. Replace the entry to preserve hard links.
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        def validate_parent():
+            if not os.path.samestat(destination(name).parent.stat(), os.fstat(directory)):
+                raise ValueError(f'golden directory changed: {name}')
+
+        staged = '.golden-' + secrets.token_hex(12)
+        validate_parent()
+        fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=directory)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(data)
+            validate_parent()
+            os.replace(staged, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+        except BaseException:
+            os.unlink(staged, dir_fd=directory)
+            raise
+    finally:
+        os.close(directory)
+    print('updated', name)
 
 
 def main(args):
     names = targets(args)
-    # Never point the fixture repositories at a caller's index, hooks or runtime.
+    # Check opt-in and CI first. Import fixtures only after clearing stage inputs.
     for key in list(os.environ):
-        if key.startswith(('GIT_', 'BUREAU_', 'FAKE_', 'GH_STUB')):
+        if key not in ('PATH', 'HOME', 'LANG', 'TMPDIR'):
             del os.environ[key]
     os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
                       GIT_ALLOW_PROTOCOL='file', PYTHONDONTWRITEBYTECODE='1')
-    outputs = {}
+    captures = {}
     for name in names:
         print('capturing', name, flush=True)
-        outputs[name] = serialize(name, GENERATORS[name]()).encode('utf-8')
+        captures[name] = GENERATORS[name]()
+    outputs = {name: prompt_update(name, value) for name, value in captures.items()}
     for name, data in outputs.items():
-        path = ROOT / name
-        # hollow-ok: Missing outputs are created below. Only byte-identical files skip replacement.
-        if path.is_file() and path.read_bytes() == data:
-            print('unchanged', name)
-            continue
-        # Replace the directory entry so even a hard link cannot alter a frozen file.
-        with tempfile.TemporaryDirectory(dir=path.parent) as temp:
-            staged = Path(temp) / path.name
-            staged.write_bytes(data)
-            staged.replace(path)
-        print('updated', name)
+        write_golden(name, data)
 
 
 if __name__ == '__main__':
