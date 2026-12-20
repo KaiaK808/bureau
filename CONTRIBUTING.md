@@ -58,6 +58,10 @@ Every new `tests/test_*.sh` file must arrive with a row in `tests/shard-weights.
 
 Maintainers follow [the release process](docs/releases.md): select a reviewed commit, qualify it, prepare dated notes and upgrade instructions, then publish an immutable tag and matching GitHub Release. Configuration schema versions are independent of release tags. A documentation PR does not itself publish a release.
 
+## Running Bureau on this repository
+
+Bureau runs from a separate operator checkout pinned to a release tag. The executable runtime, private `.bureau.json` and operator commands and skills stay there. Each ticket worktree needs only the Spec Kit files and native skills, the managed blocks in `AGENTS.md` and `CLAUDE.md`, and `scripts/bureau-stage.md`. Ticket worktrees hold no `.bureau.json`: the runtime gives a background worker its ticket and stage context, and merges stay manual. The runtime treats `scripts/`, `.agents/`, `.claude/`, `AGENTS.md`, `CLAUDE.md` and the constitution as protected paths, so a background run that changes any of them is held for the maintainer. A change to `templates/scripts/bureau-stage.md` therefore updates `scripts/bureau-stage.md` byte for byte in the same change, which `tests/installation_test.py` enforces, and the maintainer reviews it. Refresh the Spec Kit files and the managed blocks in the release PR that moves the operator checkout to a new release, and preserve the constitution and handwritten instructions.
+
 ## Development notes
 
 The heart of the project is in `templates/scripts/` (the shell scripts that get installed into target repos) and `SKILL.md` (the portable installer skill followed by Claude Code and Codex). Everything else is docs, tests, or scaffolding.
