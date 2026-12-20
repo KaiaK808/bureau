@@ -68,9 +68,12 @@ class InstallationTests(unittest.TestCase):
                              "Update scripts/bureau-stage.md from templates/scripts/bureau-stage.md in the same change. "
                              "scripts/ is a protected path, so a background run holds that change for the maintainer.")
 
+        source = ROOT / "templates/scripts/bureau-stage.md"
         worker = ROOT / "scripts/bureau-stage.md"
-        self.assertFalse(worker.is_symlink(), "scripts/bureau-stage.md must be a regular file, not a link to the template")
-        self.assertTrue(worker.is_file(), "scripts/bureau-stage.md must be a regular file")
+        for path in (source, worker):
+            self.assertFalse(path.is_symlink(), f"{path.relative_to(ROOT)} must be a regular file, not a link")
+            self.assertTrue(path.is_file(), f"{path.relative_to(ROOT)} must be a regular file")
+        self.assertFalse(os.path.samefile(source, worker), "scripts/bureau-stage.md must be an independent copy")
         check_copy(worker)
         changed = bytearray(worker.read_bytes())
         changed[0] ^= 1

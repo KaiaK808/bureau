@@ -62,7 +62,7 @@ Use conventional commit prefixes. User-facing changes need a `changes/unreleased
 
 Keep new app/current-workspace operations distinct from disposable-worker resets. A task may start on a detached worktree outside `.worktrees/`, and the shared Git directory can contain user-owned checkouts. Never claim full Codex background support based solely on installation/discovery tests.
 
-Bureau runs on this repository from a separate operator checkout pinned to a release; see CONTRIBUTING.md. Ticket worktrees contain neither `.bureau.json` nor the installed runtime. A background worker takes the team, state, label and repository settings from the ticket and stage context the runtime supplies, leaves operator commands to the operator checkout, never looks for configuration outside its worktree, and does not merge: merge mode for these runs is manual.
+Bureau runs on this repository from a separate operator checkout pinned to a release; see CONTRIBUTING.md. Ticket worktrees contain neither `.bureau.json` nor the installed runtime. The operator runtime owns the configuration: it reads the team, state, label and repository settings and moves the ticket between states. The instruction in the Bureau workflow block below to read `.bureau.json` applies to the operator checkout. A background worker proceeds with the stage inputs the runtime gives it, such as the issue, the feature directory and review feedback, without those settings. It leaves operator commands to the operator checkout, never looks for configuration outside its worktree, and does not merge: merge mode for these runs is manual.
 
 
 <!-- bureau-init:begin -->
