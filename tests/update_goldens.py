@@ -206,6 +206,12 @@ def stop_capture(process):
         except ProcessLookupError:
             process.wait()
             return
+        except PermissionError:
+            # macOS reports EPERM for a group that holds only zombies.
+            if process_group_running(process.pid):
+                raise
+            process.wait()
+            return
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             if process.poll() is not None and not process_group_running(process.pid):

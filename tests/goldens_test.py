@@ -12,11 +12,13 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 import git_maintenance
 import golden_diff
 import update_goldens as goldens
+from process_helpers import wait_for_processes_exit
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +30,16 @@ class ChangeTests(unittest.TestCase):
     def test_generated_lines_come_from_template_diff(self):
         failures = golden_diff.check(ROOT)
         self.assertFalse(failures, '\n'.join(failures))
+
+    def test_zombie_only_group_counts_as_stopped(self):
+        process = unittest.mock.Mock(pid=4242)
+        with patch.object(goldens.os, 'killpg', side_effect=PermissionError(1, 'Operation not permitted')):
+            with patch.object(goldens, 'process_group_running', return_value=False):
+                goldens.stop_capture(process)
+            process.wait.assert_called_once_with()
+            with patch.object(goldens, 'process_group_running', return_value=True):
+                with self.assertRaises(PermissionError):
+                    goldens.stop_capture(process)
 
 
 class Repository(unittest.TestCase):
@@ -143,28 +155,33 @@ class GoldenTests(Repository):
 
     def test_successful_capture_ends_background_children(self):
         ready = self.repo / 'ready'
-        setup = 'with fixture(StageTests()) as case:'
-        self.replace('tests/update_goldens.py', setup, setup + '''
-        import subprocess
-        child = subprocess.Popen(['sleep', '30'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
-        (ROOT / 'ready').write_text(json.dumps([child.pid, os.environ['TMPDIR']]))''')
+        # Start the child after the generator returns, so only group shutdown can end it in time.
+        dump = 'json.dump(GENERATORS[name](), sys.stdout)'
+        self.replace('tests/update_goldens.py', dump, '''result = GENERATORS[name]()
+    child = subprocess.Popen(['sleep', '600'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    (ROOT / 'ready').write_text(json.dumps([child.pid, os.environ['TMPDIR']]))
+    json.dump(result, sys.stdout)''')
         self.commit()
+        self.addCleanup(self.stop_sleeper, ready)
         captured = golden_diff.capture(self.repo, [goldens.IMPECCABLE])
         self.assertIn(goldens.IMPECCABLE, captured)
         child, scratch = json.loads(ready.read_text())
-        ready.unlink()
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(.05)
-        else:
-            self.fail(f'background child {child} survived a successful capture')
+        self.assertEqual(wait_for_processes_exit({child}, time.monotonic() + 5), set(),
+                         f'background child {child} survived a successful capture')
         self.assertFalse(Path(scratch).exists())
+        ready.unlink()
         self.assertEqual(self.git('status', '--porcelain', '-uall'), '')
+
+    @staticmethod
+    def stop_sleeper(ready):
+        # Never leave the test's own sleeper behind when an assertion fails.
+        if not ready.exists():
+            return
+        child = json.loads(ready.read_text())[0]
+        probe = subprocess.run(['ps', '-o', 'command=', '-p', str(child)], capture_output=True, text=True)
+        if probe.stdout.strip() == 'sleep 600':
+            os.kill(child, 9)
 
     def test_opt_in_and_ci_refusals_precede_writes(self):
         target = self.repo / goldens.LESSONS
