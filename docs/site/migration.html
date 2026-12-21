@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="2d5c7a0536635f92c6117e0e773d44731f269b84e17b851b4b36cd874306ed7d">
+<meta name="bureau-source-sha256" content="03aac3cb1833f5134f7913c34480a9a5fc377fe42f1b26d979a87ec4b689047c">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -702,16 +702,26 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb15-1"><a href="#
 <span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a><span class="fu">df</span> <span class="at">-h</span> <span class="st">&quot;</span><span class="va">$BUREAU_COMMON_DIR</span><span class="st">&quot;</span></span>
 <span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a><span class="fu">du</span> <span class="at">-sh</span> <span class="st">&quot;</span><span class="va">$BUREAU_COMMON_DIR</span><span class="st">/objects&quot;</span></span>
 <span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> rev-parse <span class="at">--is-shallow-repository</span></span></code></pre></div>
-<p>Dependencies remain Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl;
-merge-only worker reuse needs Git 2.38+ and the shared scheduler needs
-Node 18+. Existing authenticated provider/GitHub CLI requirements
-remain. No package installation is added. Disk commands only report
-available space and current object size, not the eventual store size.
-The first history fetch must obtain complete unfiltered remote history
-with the pinned credentials and enough private disk space in the Git
-common directory; local shallow metadata/objects cannot substitute for
-that remote history. For a self-hosted shallow remote, its operator must
-supply complete history first; check with
+<p><strong>Current Git requirements.</strong> Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+
+because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+. Upgrade
+Git on older hosts before restarting the drivers.</p>
+<p>Other dependencies remain Bash 3.2+, Python 3.9+, jq and curl. The
+shared scheduler needs Node 18+. Existing authenticated provider/GitHub
+CLI requirements remain. No package installation is added. Disk commands
+only report available space and current object size, not the eventual
+store size. The first history fetch must obtain complete unfiltered
+remote history with the pinned credentials and enough private disk space
+in the Git common directory; local shallow metadata/objects cannot
+substitute for that remote history. For a self-hosted shallow remote,
+its operator must supply complete history first; check with
 <code>git -C "$BUREAU_REMOTE_CHECKOUT" rev-parse --is-shallow-repository</code>
 at the actual remote checkout. Hosted-remote access and large-repository
 cost need installation qualification. Later fetches negotiate only
@@ -793,15 +803,18 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb21-1"><a href="#
 <span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a><span class="bu">:</span> <span class="st">&quot;</span><span class="va">${ISSUE</span><span class="op">:?</span>Set the selected ticket identifier<span class="va">}</span><span class="st">&quot;</span></span>
 <span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> scripts/bureau-runtime.py recovery-report <span class="at">--repo</span> <span class="st">&quot;</span><span class="va">$PWD</span><span class="st">&quot;</span> <span class="at">--ticket</span> <span class="st">&quot;</span><span class="va">$ISSUE</span><span class="st">&quot;</span></span></code></pre></div>
 <p>Treat diagnostic output as private and redact credentials before
-sharing. The report is optional, read-only and local, takes no lock and
-adds no startup gate. A printed report returns 0 even with leftovers;
-usage/repository errors return nonzero. Save partial work, including
-untracked and ignored files, confirm all writers stopped and inspect the
-report in hold, lease, merge commit, worktree order. It never signals a
-process or clears ownership and prints no command that moves, removes or
-resets a folder. Split-index checkouts skip status, so check
-uncommitted, untracked and ignored files by hand. Malformed/unreadable
-records and uncertain owners require inspection. Follow <a
+sharing. The optional report takes no lock and adds no startup gate. In
+a partial clone with a promisor remote, read-only recovery requires Git
+2.45 or later. Older Git versions ignore <code>GIT_NO_LAZY_FETCH</code>
+and may fetch missing objects lazily. A printed report returns 0 even
+with leftovers; usage/repository errors return nonzero. Save partial
+work, including untracked and ignored files, confirm all writers stopped
+and inspect the report in hold, lease, merge commit, worktree order. It
+never signals a process or clears ownership and prints no command that
+moves, removes or resets a folder. Split-index checkouts skip status, so
+check uncommitted, untracked and ignored files by hand.
+Malformed/unreadable records and uncertain owners require inspection.
+Follow <a
 href="troubleshooting.html#sigkill-left-a-process-hold-at-restart">recovery
 guidance</a>, preserve evidence and resolve holds through their owning
 procedure before releasing or reusing anything; resync does not clear
@@ -1518,11 +1531,22 @@ minor release on v3.11.0, published on <strong>2026-12-11</strong> as a
 <a href="https://github.com/KaiaK808/bureau/releases/tag/v3.12.0">GitHub
 Release</a>. The new trusted Claude-only boolean
 <code>agents.&lt;stage&gt;.advisor_enabled</code> defaults to false; no
-other configuration change is required. Git 2.26+ is required for scoped
-askpass discovery. Configuration schema versions 1 and 2, Spec Kit
-1.2.2, the v3 exit vocabulary and current-workspace prepare/finish
-protocol remain. See the <a href="release-notes-v3.12.0.html">release
-notes</a> for change-level validation limits.</p>
+other configuration change is required. Configuration schema versions 1
+and 2, Spec Kit 1.2.2, the v3 exit vocabulary and current-workspace
+prepare/finish protocol remain. See the <a
+href="release-notes-v3.12.0.html">release notes</a> for change-level
+validation limits.</p>
+<p><strong>Current Git requirements.</strong> Scoped askpass discovery
+uses <code>git config --show-scope</code>, available since Git 2.26.
+Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The
+runtime needs Git 2.36+ because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+.</p>
 <ol type="1">
 <li><p><strong>Pause, drain and preserve work.</strong> From each
 adopting repository root, stop new dispatch and inspect owners:</p>
@@ -1604,7 +1628,17 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb48-1"><a href="#
 <span id="cb48-5"><a href="#cb48-5" aria-hidden="true" tabindex="-1"></a><span class="ex">jq</span> <span class="at">--version</span></span>
 <span id="cb48-6"><a href="#cb48-6" aria-hidden="true" tabindex="-1"></a><span class="ex">node</span> <span class="at">--version</span></span>
 <span id="cb48-7"><a href="#cb48-7" aria-hidden="true" tabindex="-1"></a><span class="ex">gh</span> auth status</span></code></pre></div>
-<p>Require Git 2.26 or later for <code>--show-scope</code>; a missing
+<p><strong>Current Git requirements.</strong> Scoped askpass discovery
+uses <code>git config --show-scope</code>, available since Git 2.26.
+Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The
+runtime needs Git 2.36+ because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+. A missing
 <code>core.askPass</code> returns 1 and is normal if none is selected.
 Other dependencies remain Bash 3.2+, Python 3.9+, jq, Node 18+ for the
 shared scheduler and authenticated <code>gh</code> for GitHub stages. No
@@ -2958,7 +2992,7 @@ then restart all drivers together. Qualify a representative ticket
 before unattended dispatch.</li>
 </ol>
 <pre class="text"><code>/bureau-init --resync-interfaces --resync-scripts --target both</code></pre>
-<p><strong>Exit 30 — <code>local-commits-held</code>:</strong> a stage
+<p><strong>Exit 30 (<code>local-commits-held</code>):</strong> a stage
 checkout or disposable-worker reset would discard commits reachable only
 from the target branch or its attached/detached HEAD. Other local
 branches and remote refs count as retained reachability. Inspect the
@@ -2975,7 +3009,7 @@ retain their established resume/stop behavior; author or commit-message
 resemblance is insufficient. See <a
 href="troubleshooting.html#exit-30-local-commits-held--unpublished-commits-before-a-reset">exit-30
 recovery</a>.</p>
-<p><strong>Exit 31 — <code>open-pr-required</code>:</strong> shepherd
+<p><strong>Exit 31 (<code>open-pr-required</code>):</strong> shepherd
 starts at QA, Build Review, Merge or Done require the ticket branch on
 origin and an open PR before any claim, label, state move or stage work.
 Push the branch if needed, use the printed PR creation command with
@@ -3311,8 +3345,17 @@ and 0 disables it.</li>
 needs Python 3.9+ on the system default PATH from
 <code>/usr/bin/getconf PATH</code>, plus <code>/usr/bin/env -0</code>;
 custom-PATH Python alone is insufficient. Check out-of-range numeric
-settings and supervisor JSON values that now take effect. Git 2.38+ is
-needed only for the new merge-only implement reuse.
+settings and supervisor JSON values that now take effect.
+<strong>Current Git requirements.</strong> Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+
+because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+.
 Generated/append-only conflict strategies default to empty, model repair
 defaults off with one attempt when enabled, and provider silence
 defaults to 0/off. Review their full <a
@@ -3771,7 +3814,17 @@ Bureau's push by default; arrange for CI to run it, or deliberately set
 the GitHub tokens. Local git hooks still run without the tokens as in
 v3.1. A configuration hook with an event but no command no longer stops
 Bureau's push, because its name is disabled too. (<a
-href="https://github.com/KaiaK808/bureau/pull/49">#49</a>)</li>
+href="https://github.com/KaiaK808/bureau/pull/49">#49</a>)
+<strong>Current Git requirements.</strong> Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+
+because the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. The full test suite needs
+Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+.</li>
 <li><strong>Git wrappers:</strong> code that assumes git's first
 argument is its subcommand must skip the new leading
 <code>-c core.hooksPath=/dev/null</code>, 28
@@ -3993,12 +4046,14 @@ nothing. Timeouts appear as
 keeps the prefix
 <code>Provider pass failed with exit 124 (iter N timed out) and no pass is left: …</code>.
 (<a href="https://github.com/KaiaK808/bureau/pull/46">#46</a>)</li>
-<li><strong>Tick and feedback log watchers:</strong> accept
-<code>tick: TEAM-123 waits on its merge gate and is the only code_review ticket that can be picked — passed over while another stage has work</code>,
-<code>tick: no other stage has work — back to code_review</code>, and
-<code>pick: TEAM-123 taken although it waits on its merge gate — no other ticket of the stage can be picked</code>
-(the stage can also be merge); the come-back line describes the retry,
-whatever it picks. Tooling that matched
+<li><strong>Tick and feedback log watchers:</strong> look for
+<code>passed over while another stage has work</code>,
+<code>tick: no other stage has work</code> followed by
+<code>back to code_review</code>, and
+<code>taken although it waits on its merge gate</code> followed by
+<code>no other ticket of the stage can be picked</code>. The stage can
+also be <code>merge</code>. The return message describes the retry
+regardless of which ticket it picks. Tooling that matched
 <code>--- Code Review Feedback (PRIORITY) ---</code> must follow the new
 <code>--- Feedback to address (PRIORITY) ---</code> label. (<a
 href="https://github.com/KaiaK808/bureau/pull/54">#54</a>, <a
@@ -4181,7 +4236,7 @@ stage worktrees commits the resynced scripts to <code>main</code> first,
 then adds <code>"worktree_links": [".venv"]</code> under
 <code>repo</code> and lists <code>.venv</code> (without a trailing
 slash) in <code>.gitignore</code>; the link is the main checkout's own
-virtualenv, shared by every stage — see <a
+virtualenv, shared by every stage. See <a
 href="configuration.html#python-repositories">configuration</a> before
 enabling it.</p>
 <p><strong>From v3.0.0 or v3.0.0-rc.2:</strong> select tag
@@ -4479,12 +4534,21 @@ customizations.</p>
 <h2 id="before-changing-an-adopting-repository">Before changing an
 adopting repository</h2>
 <p>Check the <a href="index.html#install">dependencies</a> before
-using the new helper: Python 3.9+, Bash 3.2+, Git 2.26+, jq and curl.
-Spec Kit refresh requires 1.2.2
-(<code>uv tool install specify-cli==1.2.2</code>); the shared scheduler
-needs Node.js 18+. Background stages need their selected provider CLIs
-and GitHub operations need <code>gh</code>. Current Codex app tasks do
-not require background provider CLIs or tmux.</p>
+using the new helper. Earlier docs incorrectly listed Git 2.26 as the
+runtime minimum. The runtime needs Git 2.36+ because the boundary lists
+worktrees with <code>git worktree list --porcelain -z</code>. The full
+test suite needs Git 2.45+ because the SIGKILL recovery test relies on
+<code>GIT_NO_LAZY_FETCH</code> to prevent downloads of missing objects.
+Git first honored this setting in 2.45. A merge-only worker test uses
+<code>git merge-tree --write-tree</code>, added in Git 2.38. The
+fixtures themselves need Git 2.28+ for <code>git init -b</code>. In
+production, merge-only worker reuse still requires Git 2.38+. The
+runtime also needs Python 3.9+, Bash 3.2+, jq and curl. Spec Kit refresh
+requires 1.2.2 (<code>uv tool install specify-cli==1.2.2</code>); the
+shared scheduler needs Node.js 18+. Background stages need their
+selected provider CLIs and GitHub operations need <code>gh</code>.
+Current Codex app tasks do not require background provider CLIs or
+tmux.</p>
 <ol type="1">
 <li>Inspect <code>git status</code>, the current branch and active
 worktrees. Record the installed source revision: doctor reports it as
@@ -4645,10 +4709,10 @@ option.</p>
 <p>For instruction files, Bureau manages only the region from
 <code>&lt;!-- bureau-init:begin --&gt;</code> to
 <code>&lt;!-- bureau-init:end --&gt;</code>. Text outside it is
-preserved. An older generated section — opened by
+preserved. An older generated section (opened by
 <code>&lt;!-- bureau-init managed --&gt;</code> or a variant such as
 <code>&lt;!-- bureau-init managed: regenerate via … --&gt;</code>,
-closed by <code>&lt;!-- end bureau-init managed --&gt;</code> — must be
+closed by <code>&lt;!-- end bureau-init managed --&gt;</code>) must be
 identified and delimited manually without enclosing unrelated user
 guidance: put <code>&lt;!-- bureau-init:begin --&gt;</code> and
 <code>&lt;!-- bureau-init:end --&gt;</code> in place of its old markers.

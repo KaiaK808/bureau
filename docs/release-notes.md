@@ -1,6 +1,6 @@
-# Bureau v3.13.1 — local Git checks run without GitHub tokens
+# Bureau v3.13.1 · local Git checks run without GitHub tokens
 
-**Published release · 2026-12-19 · source tag `v3.13.1`.** The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.1), "Bureau v3.13.1 — local Git checks run without GitHub tokens", was published on 2026-12-19 and marked latest. Annotated tag `v3.13.1` (tag object `1ef82d605b8025560588ff54f65fd94fb38b976c`) points at merge commit `dcea9db678901567a33b2bb1e950a02b8a5f0851` of [#230](https://github.com/KaiaK808/bureau/pull/230), merged on 2026-12-19. v3.13.1 is a patch release on [v3.13.0](release-notes-v3.13.0.md) with compatible fixes only.
+**Published release · 2026-12-19 · source tag `v3.13.1`.** The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.1) (v3.13.1, "local Git checks run without GitHub tokens"), was published on 2026-12-19 and marked latest. Annotated tag `v3.13.1` (tag object `1ef82d605b8025560588ff54f65fd94fb38b976c`) points at merge commit `dcea9db678901567a33b2bb1e950a02b8a5f0851` of [#230](https://github.com/KaiaK808/bureau/pull/230), merged on 2026-12-19. v3.13.1 is a patch release on [v3.13.0](release-notes-v3.13.0.md) with compatible fixes only.
 
 The release includes [#229](https://github.com/KaiaK808/bureau/pull/229) and [#228](https://github.com/KaiaK808/bureau/pull/228) in first-parent merge order through main `34f2305`. The [changelog](../CHANGELOG.md#3131---2026-12-19) includes both fragments. There are no fragmentless merges.
 
@@ -30,7 +30,9 @@ This patch adds no runtime file. The manual retains the [v3.12.3 archive](releas
 
 No Bureau configuration key, default, protocol value or dependency changes in v3.13.1. The new preparation checks reuse [exit 24](exit-codes.md) for a blocked environment. Configuration schema versions 1 and 2, Spec Kit 1.2.2 and the current-workspace prepare/finish protocol remain unchanged. `agents.merge_mode` still defaults to `auto`. The unattended Claude advisor remains off unless explicitly enabled.
 
-Bash 3.2+, Python 3.9+, Git 2.26+, jq and curl remain required. Merge-only worker reuse needs Git 2.38+ and the shared scheduler needs Node 18+. Existing provider and GitHub CLI authentication requirements remain. Semgrep, Trivy, merge-charter enrollment, acceptance declarations and local log scan/export stay optional. Test-wrapper stage routing stays dormant.
+**Current Git requirements.** Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+ because the boundary lists worktrees with `git worktree list --porcelain -z`. The full test suite needs Git 2.45+ because the SIGKILL recovery test relies on `GIT_NO_LAZY_FETCH` to prevent downloads of missing objects. Git first honored this setting in 2.45. A merge-only worker test uses `git merge-tree --write-tree`, added in Git 2.38. The fixtures themselves need Git 2.28+ for `git init -b`. In production, merge-only worker reuse still requires Git 2.38+.
+
+Bash 3.2+, Python 3.9+, jq and curl remain required. The shared scheduler needs Node 18+. Existing provider and GitHub CLI authentication requirements remain. Semgrep, Trivy, merge-charter enrollment, acceptance declarations and local log scan/export stay optional. Test-wrapper stage routing stays dormant.
 
 ## Upgrade an existing installation
 
@@ -70,7 +72,7 @@ The maintainer supplied the independent review, gate suite results, CI records, 
 | Final candidate/tag tested-tree comparison (`release_verify`) | Both `python3 scripts/release_verify.py e12f3ed e8b2efc` and `python3 scripts/release_verify.py e12f3ed v3.13.1` passed. The `templates/`, `tests/` and `scripts/` trees at the release head and tag are identical to those at tested head `e12f3ed`. |
 | Published-text pre-flight (`release_preflight`) | With generic rules, `scripts/release_preflight.py` reported 0 hits on `e8b2efc` and 0 on tag `v3.13.1` (644 text files). Private terms were not configured. |
 | Tag object and merge commit | Annotated tag `v3.13.1` (tag object `1ef82d605b8025560588ff54f65fd94fb38b976c`) points at merge commit `dcea9db678901567a33b2bb1e950a02b8a5f0851` of [#230](https://github.com/KaiaK808/bureau/pull/230), merged on 2026-12-19. |
-| Publication date | The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.1), "Bureau v3.13.1 — local Git checks run without GitHub tokens", was published on 2026-12-19 and marked latest. |
+| Publication date | The [GitHub Release](https://github.com/KaiaK808/bureau/releases/tag/v3.13.1) (v3.13.1, "local Git checks run without GitHub tokens"), was published on 2026-12-19 and marked latest. |
 | Manual live injection sample and adopter qualification | The manual live injection sample was not run. Adopter qualification remains pending. The maintained adopter is resyncing directly from v3.12.3 to v3.13.1, skipping v3.13.0. It will qualify the resync on its next eligible ticket using the [qualification recipe](migration.md#upgrade-from-v3130). A second adopting repository will stay on an earlier release until its next change. |
 
 This publication record follows the tag on main. The manual was regenerated with `python3 -B scripts/render_docs.py --ref v3.13.1` to keep repository links pinned to the release tag.
@@ -80,7 +82,7 @@ See [release tree verification](releases.md#verify-the-tested-release-trees) and
 ## Known limitations
 
 - Validation of the fix used local Git filters and disposable file remotes with dummy tokens. Live GitHub authentication was not tested.
-- The protected-settings check reads `git config --null --show-origin --list`. Support on the documented minimum Git 2.26 is based on Git's version history. Only a current Git version was executed.
+- The protected-settings check reads `git config --null --show-origin --list`. Support for this command at the runtime minimum is based on Git's version history. Only a current Git version was executed. This correction was not tested on Git 2.36 or 2.37. **Current Git requirements.** Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+ because the boundary lists worktrees with `git worktree list --porcelain -z`. The full test suite needs Git 2.45+ because the SIGKILL recovery test relies on `GIT_NO_LAZY_FETCH` to prevent downloads of missing objects. Git first honored this setting in 2.45. A merge-only worker test uses `git merge-tree --write-tree`, added in Git 2.38. The fixtures themselves need Git 2.28+ for `git init -b`. In production, merge-only worker reuse still requires Git 2.38+.
 - Command mediation, normal-login isolation and publication holds cannot contain arbitrary code running as the same user. Absolute executables, direct API calls, accessible credentials, replaced wrappers and private-state tampering remain outside the boundary. Keep agent credentials separate from merge authority and prevent direct base pushes on the server.
 - PR and ref snapshots can detect some persistent changes after completion. They cannot undo merges or other remote writes. Transient changes, other refs and other clones may escape detection. A bypass base push indistinguishable from an independent advance still returns 20.
 - Protected-path enforcement blocks subsequent Bureau publication and automatic merge. Local writes remain possible and held checkouts require human reconciliation. There are no protected-path exemptions. Unimported source templates, `SPEC.md` and CI workflows retain their separate policies.

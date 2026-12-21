@@ -10,14 +10,14 @@ Follow the [installation guide](README.md#install) for Claude, Codex, or both. T
 
 Open an [issue](https://github.com/KaiaK808/bureau/issues/new/choose) with the bug-report template. The template asks for the specific things I need to reproduce: selected provider version, OS, the exact command you ran, and what you expected vs. what happened. Bug reports without those details will be closed with a request for them.
 
-Do NOT file public issues for security vulnerabilities — see [SECURITY.md](SECURITY.md).
+Do NOT file public issues for security vulnerabilities. See [SECURITY.md](SECURITY.md).
 
 ## Send a PR
 
 - **Branch from `main`.** No forks-of-forks tangles.
-- **Run the tests before you push.** `bash tests/run.sh` must pass. See `AGENTS.md` for the harness structure and the CI coverage below. On a local machine, `python3 tests/run_suite.py --out DIR --tag TAG --project KEY` runs the same suite and reruns eligible failed files once, serially; see [the harness documentation](tests/README.md#local-full-suite-and-serial-reruns). Hosted CI and direct `tests/run.sh` calls never retry.
+- **Run the tests before you push.** The full test suite needs Git 2.45+ because the SIGKILL recovery test relies on `GIT_NO_LAZY_FETCH` to prevent downloads of missing objects. Git first honored this setting in 2.45. A merge-only worker test uses `git merge-tree --write-tree`, added in Git 2.38. The fixtures themselves need Git 2.28+ for `git init -b` to create temporary repositories on `main`. On older versions, setup can fail before the tests start. The runtime needs Git 2.36+ because the boundary lists worktrees with `git worktree list --porcelain -z`. Earlier docs incorrectly listed Git 2.26 as the runtime minimum. In production, merge-only worker reuse still requires Git 2.38+. `bash tests/run.sh` must pass. See `AGENTS.md` for the harness structure and the CI coverage below. On a local machine, `python3 tests/run_suite.py --out DIR --tag TAG --project KEY` runs the same suite and reruns eligible failed files once, serially; see [the harness documentation](tests/README.md#local-full-suite-and-serial-reruns). Hosted CI and direct `tests/run.sh` calls never retry.
 - **One focused change per PR.** Rebrand + genericize + hero image was three PRs, not one. This is the norm.
-- **PR body follows the existing recent pattern** — Summary, What changed, Test plan, After merge. Look at any of the merged PRs for the shape.
+- **Follow the recent PR format.** Use Summary, What changed, Test plan and After merge. Look at any of the merged PRs for the shape.
 - **No new dependencies without a plan.** The shared runtime uses Bash, stdlib Python and a small JavaScript scheduler; keep dependencies explicit and minimal.
 - **Release notes travel with user-facing changes.** Add one `changes/unreleased/<slug>.md` fragment following [the fragment format](changes/README.md), including adoption actions, compatibility/default changes and relevant limitations; run `python3 scripts/changelog.py check`. Do not add entries directly under `Unreleased` in [CHANGELOG.md](CHANGELOG.md). Update [the upgrade guide](docs/migration.md) when existing installs need a different command or conflict procedure. Do not invent a released version or mark pending work as shipped.
 - **Docs travel with code.** If you add a `.bureau.json` flag, it lands in `docs/configuration.md` in the same PR. If you add a script, it gets a header comment. This is enforced by review.
@@ -66,7 +66,7 @@ Bureau runs from a separate operator checkout pinned to a release tag. The execu
 
 The heart of the project is in `templates/scripts/` (the shell scripts that get installed into target repos) and `SKILL.md` (the portable installer skill followed by Claude Code and Codex). Everything else is docs, tests, or scaffolding.
 
-`AGENTS.md` is the maintainer's reference — read it before touching the pipeline scripts. It documents the invariants (never spawn `$CLAUDE` for Linear CRUD, branches resolved via the `bureau-branch` marker, exit codes are a protocol) that keep the system from silently wedging in cron.
+`AGENTS.md` is the maintainer's reference. Read it before touching the pipeline scripts. It documents the invariants (never spawn `$CLAUDE` for Linear CRUD, branches resolved via the `bureau-branch` marker, exit codes are a protocol) that keep the system from silently wedging in cron.
 
 ## Weekly baseline
 
@@ -80,7 +80,9 @@ Receipt calls written by `bureau-provider.py:run` retain their provider stage an
 
 ### Measurement limits
 
-Provider calls without retained receipts are not fully measured, so retained cost estimates can undercount. Manifests the report cannot validate can leave PR-linked measurements missing. Commits whose attribution it cannot verify are not counted as verified autonomous work; plain base merges require local objects and base refs plus Git 2.38+ to verify their parentage and automatic merge tree in a separate temporary store.
+Provider calls without retained receipts are not fully measured, so retained cost estimates can undercount. Manifests the report cannot validate can leave PR-linked measurements missing. Commits whose attribution it cannot verify are not counted as verified autonomous work.
+
+**Current Git requirements.** Earlier docs incorrectly listed Git 2.26 as the runtime minimum. The runtime needs Git 2.36+ because the boundary lists worktrees with `git worktree list --porcelain -z`. The full test suite needs Git 2.45+ because the SIGKILL recovery test relies on `GIT_NO_LAZY_FETCH` to prevent downloads of missing objects. Git first honored this setting in 2.45. A merge-only worker test uses `git merge-tree --write-tree`, added in Git 2.38. The fixtures themselves need Git 2.28+ for `git init -b`. In production, merge-only worker reuse still requires Git 2.38+. For plain base merges, the report needs Git 2.38+, local objects and base refs to verify parentage and the automatic merge tree in a separate temporary store.
 
 ## What's out of scope
 

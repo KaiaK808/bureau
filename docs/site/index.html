@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="3dd67d098bd3c274a709a2a5b3d54fb4d9c026bea6b7358263b4ac2ac91f1a46">
+<meta name="bureau-source-sha256" content="2d8befd05d6b3a6d513e8225fb11774e0cd15bed0f630d788fcfecdec740f770">
 <title>README · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -63,10 +63,22 @@ unfinished work are preserved. App tasks use their current checkout. See
 </thead>
 <tbody>
 <tr>
-<td>Python 3.9+, Bash 3.2+, Git 2.26+, jq, curl</td>
-<td>Installation and shared runtime. The shell filter needs Python on
-the system default PATH and <code>env</code> with <code>-0</code>;
-merge-only worker reuse needs Git 2.38+</td>
+<td>Python 3.9+, Bash 3.2+, Git 2.36+, jq, curl</td>
+<td>Installation and shared runtime. The runtime needs Git 2.36+ because
+the boundary lists worktrees with
+<code>git worktree list --porcelain -z</code>. Earlier docs incorrectly
+listed Git 2.26 as the runtime minimum. In production, merge-only worker
+reuse still requires Git 2.38+. In a partial clone with a promisor
+remote, read-only recovery requires Git 2.45 or later. Older Git
+versions ignore <code>GIT_NO_LAZY_FETCH</code> and may fetch missing
+objects lazily. The full test suite needs Git 2.45+ because the SIGKILL
+recovery test relies on <code>GIT_NO_LAZY_FETCH</code> to prevent
+downloads of missing objects. Git first honored this setting in 2.45. A
+merge-only worker test uses <code>git merge-tree --write-tree</code>,
+added in Git 2.38. The fixtures themselves need Git 2.28+ for
+<code>git init -b</code> to create temporary repositories on
+<code>main</code>. The shell filter needs Python on the system default
+PATH and <code>env</code> with <code>-0</code>.</td>
 </tr>
 <tr>
 <td><code>specify-cli</code> 1.2.2

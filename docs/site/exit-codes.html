@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="7fd684e1dbdb1619353879d4d8c898a551d5d1dca4564335be30f06c24bdddfd">
+<meta name="bureau-source-sha256" content="b68a450862d2a109636dcf496188b15536cca3142bdd7882df34538235817e69">
 <title>exit-codes · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -19,8 +19,8 @@
 alerts</h1>
 <p>Every pipeline script exits with a code that classifies its outcome.
 <code>queue-loop.sh</code> reads the code, maps it to an alert class,
-and (optionally) fires a Telegram message — throttled so a stuck issue
-doesn't spam you 30 times an hour.</p>
+and optionally sends a Telegram message. Throttling prevents a stuck
+issue from triggering 30 messages an hour.</p>
 <p>This page is the complete table + how the alerter behaves.</p>
 <p>Publisher authentication keeps the existing exit meanings:
 incomplete, unreadable or inconsistent snapshots and unknown review
@@ -69,7 +69,7 @@ publication boundary</a>.</p>
 <td>ok</td>
 <td>Pipeline completed successfully, or configured Done observed at a
 ticket checkpoint or mandatory background state guard</td>
-<td>—</td>
+<td>None</td>
 </tr>
 <tr>
 <td><code>2</code></td>
@@ -77,16 +77,16 @@ ticket checkpoint or mandatory background state guard</td>
 <td>No pickable issue in the polled state; from
 <code>merge-pipeline.sh</code> also: the merge gate is not yet decided
 (checks pending or not started, GitHub still computing, a gate read that
-failed, a head that moved after the gate checked it — the merge is
-pinned to that head with <code>--match-head-commit</code> —, a hold
-label <code>wip</code>/<code>blocked</code>/<code>needs-human</code> on
-the PR, conflicts the rebase stage resolves — never under the shepherd,
-whose ticket the queue's rebase stage skips); from
+failed, a head that moved after the gate checked it (the merge is pinned
+to that head with <code>--match-head-commit</code>), a hold label
+<code>wip</code>/<code>blocked</code>/<code>needs-human</code> on the
+PR, conflicts the rebase stage resolves outside the shepherd, whose
+ticket the queue's rebase stage skips); from
 <code>code-review-pipeline.sh</code> also: an APPROVE whose inline merge
-found its gate not yet decided — the approval is recorded, and the next
+found its gate not yet decided. The approval is recorded, and the next
 run checks the build and the gate again without a model review</td>
-<td>Normal — happens every tick when there's no work. The queue loop
-stays quiet; the shepherd waits for the gate (see below)</td>
+<td>Normal on every tick with no work. The queue loop stays quiet; the
+shepherd waits for the gate (see below)</td>
 </tr>
 <tr>
 <td><code>10</code></td>
@@ -100,8 +100,8 @@ stays quiet; the shepherd waits for the gate (see below)</td>
 <td>Uncommitted changes in the worktree; from
 <code>spec-pipeline.sh</code> also: <code>.specify/feature.json</code>
 unusable after speckit-specify</td>
-<td>Manual edits in <code>.worktrees/queue-&lt;mode&gt;/</code> — clean
-up before next tick. The spec stage prepares <code>feature.json</code>
+<td>Clean up manual edits in <code>.worktrees/queue-&lt;mode&gt;/</code>
+before the next tick. The spec stage prepares <code>feature.json</code>
 for the reserved directory before specify; a missing, malformed or
 redirected pointer afterwards ends with <code>11</code> and routes back
 to Triage through ordinary recovery, without a <code>needs-human</code>
@@ -259,10 +259,10 @@ bounded attempts. Modern Yarn/PnP, ambiguous lockfiles and a conflicting
 href="configuration.html#node-repositories">Node repositories</a>. The
 shepherd halts and alerts. Also: <code>agents.merge_mode</code> is
 <code>manual</code> but <code>linear.teams[0].states.merge</code> is not
-set — the review stage refuses at its start, before any paid review;
-configure the Merge state or set the mode to <code>auto</code> Also:
+set. The review stage refuses at its start, before any paid review;
+configure the Merge state or set the mode to <code>auto</code>. Also:
 <code>repo.untrusted_env</code> is not absent, <code>"default"</code> or
-<code>"clean"</code> — the provider check at the start of each model
+<code>"clean"</code>. The provider check at the start of each model
 stage and every command from the branch (build check, QA runs, Codex
 completion test, app tests) refuse before anything runs; fix the value.
 Also: <code>repo.untrusted_git_credentials</code> is not absent,
@@ -373,8 +373,8 @@ after exit 14</a>.</td>
 <td>timeout</td>
 <td>Provider exceeded time bound, or spec allocator lock acquisition
 exceeded <code>BUREAU_SPEC_LOCK_TIMEOUT</code> (default 300 s).
-Implement (since v3.2): the last pass that could run timed out — a
-timed-out pass with another pass left goes on to that pass instead</td>
+Implement (since v3.2): the last pass that could run timed out. If
+another pass remains, the pipeline continues to that pass</td>
 <td>For a spec lock timeout, inspect the printed lock path and stop or
 release its holder before retrying; the issue returns to Triage without
 specify work. For provider timeouts, inspect preserved progress and the
@@ -456,7 +456,7 @@ exception and bounded tick JSON described below. Reservations and the
 migration rules are documented in <a
 href="stage-protocol.html#file-overlap-admission">file admission</a>.</p>
 <p>Exit codes outside this table (e.g. <code>1</code>) classify as
-<code>error-1</code> — usually a bug in the pipeline script or an
+<code>error-1</code>, usually a bug in the pipeline script or an
 unhandled bash error.</p>
 <p><code>shepherd.sh</code> halts with a Telegram alert on every code
 except <code>0</code> and <code>2</code> (carry on) and <code>10</code>
@@ -552,8 +552,8 @@ human holds it: <code>needs-human</code> or the configured
 it could not write <code>needs-human</code>
 (<code>&lt;git common dir&gt;/bureau/needs-human-held/&lt;ISSUE&gt;</code>,
 checked first, without a Linear read). A held ticket ends the run with
-<code>25</code> and nothing written — no <code>shepherd-focused</code>,
-no <code>--from-stage</code> move, no comment, no alert — and a line on
+<code>25</code> and nothing written (no <code>shepherd-focused</code>,
+no <code>--from-stage</code> move, no comment, no alert). A line on
 stderr names the hold and how to release it; <code>--dry-run</code>
 answers the same way (the hold instead of a route, <code>25</code>). A
 hold left on a finished ticket changes nothing: without
@@ -571,7 +571,7 @@ also on the configured name and on a local hold.</p>
 produces the same terminal STATUS values (<code>COMPLETE</code> /
 <code>PARTIAL</code> / <code>NEEDS_HUMAN</code> / <code>STUCK</code> /
 <code>CAP_TIME</code> / <code>CI_MARKER</code>) and exits with the same
-codes the iter-loop path emits — <code>/goal</code> swaps the inner
+codes the iter-loop path emits. <code>/goal</code> swaps the inner
 control flow but the downstream PR / Linear / exit-code shape is
 identical. Same for <code>agents.headroom_wrap</code> (wraps the claude
 binary, not the script's exit logic) and
@@ -621,14 +621,16 @@ advisory: ticket checkpoint exits
 lane outcomes retain their existing meaning.</p>
 <p>The operator command
 <code>bureau-runtime.py recovery-report --repo &lt;repository&gt; --ticket &lt;ticket-id&gt;</code>
-returns 0 after printing a read-only report, including when leftovers
-exist. Malformed records and uncertain evidence are listed for
-inspection without changing that result. Usage and repository errors,
-including a timeout in either leading Git identity call, return nonzero
-with a diagnostic. Existing unregistered-worktree (21), local-commit
-(30), stale ownership and lease-release diagnostics point to it; their
-exits and control flow are unchanged. The command adds no start gate.
-See <a
+returns 0 after printing its report, including when leftovers exist. In
+a partial clone with a promisor remote, read-only recovery requires Git
+2.45 or later. Older Git versions ignore <code>GIT_NO_LAZY_FETCH</code>
+and may fetch missing objects lazily. Malformed records and uncertain
+evidence are listed for inspection without changing that result. Usage
+and repository errors, including a timeout in either leading Git
+identity call, return nonzero with a diagnostic. Existing
+unregistered-worktree (21), local-commit (30), stale ownership and
+lease-release diagnostics point to it; their exits and control flow are
+unchanged. The command adds no start gate. See <a
 href="troubleshooting.html#sigkill-left-a-process-hold-at-restart">SIGKILL
 recovery</a>.</p>
 <p>Exit 30 is a separate human hold, retained without a retry deadline
@@ -705,7 +707,7 @@ no-op. Dev environments never break because of it.</p>
 checkout)</li>
 <li>The pipeline that failed (<code>spec</code>, <code>qa</code>,
 etc.)</li>
-<li>The Linear issue identifier (<code>TEAM-123</code>)</li>
+<li>The Linear issue identifier</li>
 <li>The exit code class</li>
 <li>A short reason from the pipeline
 (<code>merge_origin_main_or_abort: non-trivial conflict on src/foo.ts</code>)</li>
@@ -766,10 +768,10 @@ returns 27, never an empty count.</p>
 <hr />
 <h2 id="see-also">See also</h2>
 <ul>
-<li><a href="configuration.html">Configuration</a> — every config
-knob</li>
-<li><a href="troubleshooting.html">Troubleshooting</a> — what to do when
-an alert fires</li>
+<li><a href="configuration.html">Configuration</a> explains the available
+settings.</li>
+<li><a href="troubleshooting.html">Troubleshooting</a> explains what to do
+when an alert fires.</li>
 </ul>
 <p>Model conflict repair is opt-in
 (<code>agents.conflict_resolver</code>). Both unresolved merge and
