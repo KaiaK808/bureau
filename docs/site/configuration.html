@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="80d37c8bd40c43b012fdd1cb70e5ff00515b70dbbb585927e80b25ba79fe22e0">
+<meta name="bureau-source-sha256" content="0f09c191d78bc8a9f8a7427d8c24e88df1dca4764089767145a59788d7c58c11">
 <title>configuration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -1975,6 +1975,11 @@ empty lists; unreadable or malformed files warn
 project/managed settings or plugin-declared servers and does not persist
 drift history. Resync the complete scripts scope and restart drivers;
 <code>--update</code> changes configuration only.</p>
+<p>Bureau automatically <a
+href="provider-runtime.html#codex-memory-in-background-stages">disables
+memory use and generation</a> for every background Codex child,
+including reviews, leaving personal settings and interactive sessions
+unchanged.</p>
 <p>For Codex, <code>sandbox: read-only</code> keeps the repository
 unwritable while allowing temporary files in a fresh private scratch
 directory outside it. Bureau launches <code>workspace-write</code> with
