@@ -3,7 +3,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ['README.md', 'docs/**', 'scripts/render_docs.py']
+    paths: ['README.md', 'docs/**', 'scripts/render_docs.py', 'scripts/docs-page.html']
   workflow_dispatch: # The job guard permits manual deployment only from main.
 
 permissions: {}

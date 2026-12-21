@@ -20,6 +20,35 @@ def sources():
     return {ROOT/'README.md':SITE/'index.html', **{p:SITE/(p.stem.lower()+'.html') for p in (ROOT/'docs').glob('*.md') if p.name != 'CODEX-SUPPORT-PLAN.md'}}
 
 
+def source_hash(repository,source):
+    # Hash each input separately so the boundaries between files are unambiguous.
+    inputs=(source,repository/'scripts/docs-page.html',repository/'scripts/render_docs.py')
+    return hashlib.sha256(b''.join(hashlib.sha256(path.read_bytes()).digest() for path in inputs)).hexdigest()
+
+
+def preview_directory(value):
+    path=Path(value)
+    if path.is_symlink():
+        raise argparse.ArgumentTypeError('must not be a symlink')
+    try:
+        path=path.resolve()
+        # A case-insensitive filesystem can spell the same checkout several ways.
+        for parent in (path,*path.parents):
+            try:
+                if parent.samefile(ROOT):
+                    raise argparse.ArgumentTypeError('must be outside the repository checkout')
+            except FileNotFoundError:
+                continue
+        if path.exists():
+            if not path.is_dir():
+                raise argparse.ArgumentTypeError('must be a directory')
+            if any(path.iterdir()):
+                raise argparse.ArgumentTypeError('directory must be empty')
+    except (OSError,RuntimeError) as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+    return path
+
+
 def validate_ref(ref):
     # One URL segment avoids ambiguous GitHub routes and encoded separators.
     if (not re.fullmatch(r'[A-Za-z0-9._-]+', ref) or ref in ('.', '..')
@@ -78,12 +107,15 @@ def rewrite_link(value, source, target, pages, ref, attribute='href', tree=None)
     else:
         # Normalize dot components without following filesystem aliases or symlinks.
         resolved=Path(os.path.abspath(source.parent/path))
+        # The offline copy lives in the repository. Site navigation uses index.html.
+        if resolved==SITE/'index.html' and attribute=='href':
+            resolved=SITE
         tree=tracked_tree() if tree is None else tree
         kind=tree.get(resolved.relative_to(ROOT).as_posix()) if resolved.is_relative_to(ROOT) else None
         if kind not in ('blob','tree'):
             raise ValueError('Invalid repository link in '+str(source.relative_to(ROOT))+': '+value)
         destination=pages.get(resolved,resolved)
-    if destination.is_relative_to(SITE):
+    if destination!=SITE and destination.is_relative_to(SITE):
         rewritten=quote(os.path.relpath(destination,target.parent),safe='/')
     else:
         rewritten=REPOSITORY+'/'+kind+'/'+quote(ref,safe='')+'/'+quote(destination.relative_to(ROOT).as_posix(),safe='/')
@@ -98,7 +130,8 @@ def rewrite_link(value, source, target, pages, ref, attribute='href', tree=None)
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ref',default='main',help='GitHub ref for repository links (default: main)')
-    parser.add_argument('--output-dir',type=Path,default=SITE,help='Directory for HTML and stylesheets (default: docs/site)')
+    parser.add_argument('--output-dir',type=preview_directory,default=SITE,
+                        help='New or empty directory outside the checkout, without a symlink at the destination (default: docs/site)')
     args=parser.parse_args()
     try:
         validate_ref(args.ref)
@@ -106,17 +139,16 @@ def main():
         parser.error(str(error))
     pages=sources()
     tree=tracked_tree()
-    # Keep logical site paths for links such as README's docs/site/index.html.
     # Only the write destination changes for a preview or Pages deployment.
-    output=args.output_dir.resolve()
+    output=args.output_dir
     if output!=SITE:
-        (output/'assets').mkdir(parents=True,exist_ok=True)
+        (output/'assets').mkdir(parents=True)
         for sheet in STYLESHEETS:
             shutil.copyfile(SITE/sheet,output/sheet)
     for source, target in pages.items():
         rendered=subprocess.check_output(['pandoc',str(source),'--from=gfm','--to=html5','--standalone',
             '--template',str(ROOT/'scripts/docs-page.html'),'--metadata','pagetitle='+source.stem,
-            '--metadata','sourcehash='+hashlib.sha256(source.read_bytes()).hexdigest()],text=True)
+            '--metadata','sourcehash='+source_hash(ROOT,source)],text=True)
         def link(match):
             attribute, raw=match.groups(); value=html.unescape(raw)
             rewritten=rewrite_link(value,source,target,pages,args.ref,attribute,tree)

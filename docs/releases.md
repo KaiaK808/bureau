@@ -434,11 +434,11 @@ For v2.0.0, the qualified integration baseline was [926015031cd95fa058dc159c8f92
 
 ### Field manual
 
-Ordinary PRs edit `README.md` and `docs/*.md` and leave the release snapshot in `docs/site` unchanged. Stage new pages and linked assets before running `bash tests/test_docs.sh`. The check uses Pandoc to render a temporary manual and validates its source hashes, links, anchors and embeds. On feature branches it also checks the snapshot against the PR base or the local merge base with `origin/main` or `main`.
+Ordinary PRs edit `README.md` and `docs/*.md` and leave the release snapshot in `docs/site` unchanged. Stage new pages and linked assets before running `bash tests/test_docs.sh`. The check uses Pandoc to render a temporary manual and validates its links, anchors and embeds. Each page hash covers its Markdown, the page template and the renderer. On feature branches the check compares the snapshot with the PR base or the local merge base with `origin/main` or `main`. Without either main ref, local checks skip the history comparison and still check the worktree and index.
 
-Pages checks out `main`, renders with `--ref main` into a fresh directory and uploads that directory. Pushes to `main` that change `README.md`, `docs/**` or `scripts/render_docs.py` trigger deployment. Manual dispatch is limited to `main`. Keep the Pages source set to GitHub Actions and restrict the `github-pages` environment to `main`.
+Pages checks out `main`, renders with `--ref main` into a fresh directory and uploads that directory. Pushes to `main` that change `README.md`, `docs/**`, `scripts/render_docs.py` or `scripts/docs-page.html` trigger deployment. The offline manual link opens the repository's `docs/site` directory at the rendered ref. Manual dispatch is limited to `main`. Keep the Pages source set to GitHub Actions and restrict the `github-pages` environment to `main`.
 
-Release PRs on `release/vX.Y.Z` and publication records on `docs/vX.Y.Z-release-record` commit the HTML manual with repository links pinned to the same tag. Replace `vX.Y.Z` with the actual version, including `-rc.N` for a candidate. The docs check also validates the checked-in pages on `release/**`, on release tags and on publication record branches. It checks generated repository links against the tag when the ref names a specific version. On a maintenance line such as `release/vX.Y.x`, supply the intended patch tag when rendering.
+PRs from or into `release/**` and publication records on `docs/vX.Y.Z-release-record` commit the HTML manual. The docs check validates the snapshot on those PRs, release branches, release tags and publication record branches. For `release/vX.Y.Z` and publication records, pin generated repository links to the named tag, including `-rc.N` for a candidate. For `release/vX.Y.x`, use a stable patch tag on that line, such as `v3.12.3` for `release/v3.12.x`.
 
 ## Before publishing
 

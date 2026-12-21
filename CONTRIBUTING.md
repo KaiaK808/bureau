@@ -28,11 +28,11 @@ Run `bash tests/test_goldens.sh ChangeTests` to check additions and removals aga
 
 ## Edit the field manual
 
-Edit `README.md` or `docs/*.md`, stage new pages and linked files, then run `bash tests/test_docs.sh`. With Pandoc on `PATH`, the check renders a temporary manual and verifies the pages, links, anchors and embedded files. Without Pandoc, local runs print one `SKIP` line for the rendering checks and still verify the Pages workflow, snapshot policy, link handling and Git index. CI requires Pandoc.
+Edit `README.md` or `docs/*.md`, stage new pages and linked files, then run `bash tests/test_docs.sh`. With Pandoc on `PATH`, the check renders a temporary manual and verifies the pages, links, anchors and embedded files. Local runs report a `SKIP` for rendering without Pandoc and a separate `SKIP` for feature branch history without a main ref. The worktree and index checks still run. CI requires Pandoc and the history needed for the comparison.
 
-To keep a preview, run `python3 -B scripts/render_docs.py --ref main --output-dir "$PREVIEW"` with Pandoc on `PATH` and `PREVIEW` set to an empty directory outside the checkout.
+To keep a preview, run `python3 -B scripts/render_docs.py --ref main --output-dir "$PREVIEW"` with Pandoc on `PATH`. Choose a new path or an empty directory outside the checkout. The renderer resolves parent symlinks and refuses a symlink at the destination.
 
-Leave the release snapshot in `docs/site` unchanged on feature branches. Pages renders from `main` after a matching push. Only release PRs and publication records run `python3 -B scripts/render_docs.py --ref vX.Y.Z` with the actual tag and commit the rendered site. See [the release procedure](docs/releases.md#before-publishing).
+Leave the release snapshot in `docs/site` unchanged on ordinary feature PRs. Pages renders from `main` after a matching push. Only release PRs and publication records run `python3 -B scripts/render_docs.py --ref vX.Y.Z` with the actual tag and commit the rendered site. PRs targeting a release branch count as release PRs. See [the release procedure](docs/releases.md#field-manual).
 
 ## CI coverage
 
