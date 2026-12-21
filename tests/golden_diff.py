@@ -1,31 +1,36 @@
-"""Check both sides of each decoded golden diff against its own source templates."""
-import ast
+"""Check both sides of each golden edit against offline captures with the same harness."""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import difflib
 import hashlib
+import io
 import json
 import os
+from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 
 import update_goldens as goldens
 
 
+# These paths select the fast path and label failures. Only captures authorize edits.
 REVIEW = 'code-review-pipeline.sh'
 IMPLEMENT = 'implement-pipeline.sh'
 UX = 'ux-pipeline.sh'
 QA = 'qa-pipeline.sh'
 STAGE = 'bureau-stage.md'
 SOURCES = {
-    goldens.IMPECCABLE: {'ux': (UX,), 'implement': (IMPLEMENT,), 'review': (REVIEW,)},
-    goldens.SEMGREP: {'prompts': (REVIEW, 'bureau-config.sh', 'bureau-provider.py', 'bureau-review-config.py'),
-                     'comment': (REVIEW, 'bureau-review.py'), 'review_policy': (REVIEW, 'bureau-review.py'),
-                     'verdict': (REVIEW,), STAGE: (STAGE,)},
-    goldens.TRIVY: {'normal': (QA,), 'no-harness': (QA,)},
-    goldens.BRIEF: {'text': ('bureau-acceptance.py',)},
-    goldens.ADR: {'text': (REVIEW,)},
-    goldens.LESSONS: {'IMPL_SYSTEM': (IMPLEMENT,), 'PROMPT': (IMPLEMENT,), 'QA_RESULT': (QA,)},
+    goldens.IMPECCABLE: (UX, IMPLEMENT, REVIEW),
+    goldens.SEMGREP: (REVIEW, 'bureau-config.sh', 'bureau-provider.py', 'bureau-review-config.py',
+                      'bureau-review.py', STAGE),
+    goldens.TRIVY: (QA,),
+    goldens.BRIEF: ('bureau-acceptance.py',),
+    goldens.ADR: (REVIEW,),
+    goldens.LESSONS: (IMPLEMENT, QA),
 }
 
 
@@ -76,44 +81,53 @@ def contents(root, revision, path):
     return (root / path).read_bytes().decode('utf-8')
 
 
-def python_lines(source, changed):
-    """Only whole string literals touching the diff can contribute text."""
-    def literals(node):
-        if isinstance(node, ast.JoinedStr):
-            return  # Literal pieces of an f-string are not complete lines.
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if not changed.isdisjoint(range(node.lineno, node.end_lineno + 1)):
-                yield from node.value.split('\n')
-        for child in ast.iter_child_nodes(node):
-            yield from literals(child)
-
-    return list(literals(ast.parse(source)))
+def inputs_changed(root, base, tip):
+    templates = {'templates/scripts/' + file for files in SOURCES.values() for file in files}
+    paths = [*SOURCES, *sorted(templates)]
+    # A local edit can undo a committed change. Check the two ranges separately.
+    committed = git(root, 'diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv',
+                    base, tip or 'HEAD', '--', *paths)
+    return bool(committed or git(root, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all',
+                                 '--', *paths))
 
 
-def template_changes(root, base, tip, template):
-    path = 'templates/scripts/' + template
-    patch = git(root, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
-                '--unified=0', base, *([tip] if tip else []), '--', path)
-    # Track both source positions. Ignore file headers, even for lines starting with ++.
-    positions = {}
-    changes = {'-': {}, '+': {}}
-    for line in patch.split('\n'):
-        hunk = re.match(r'^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@', line)
-        if hunk:
-            positions = {'-': int(hunk[1]), '+': int(hunk[2])}
-        elif line[:1] in positions:
-            side = line[0]
-            changes[side][positions[side]] = line[1:]
-            positions[side] += 1
-        elif positions and line.startswith(' '):
-            positions['-'] += 1
-            positions['+'] += 1
-    if template.endswith('.py'):
-        # A comment or a sibling literal can change on an otherwise unchanged line.
-        old, new = (python_lines(contents(root, rev, path), set(changes[side])) if changes[side] else []
-                    for side, rev in (('-', base), ('+', tip)))
-        return [(side, line) for side, _, line in changed_lines(old, new)]
-    return [(side, line) for side, lines in changes.items() for line in lines.values()]
+def archive(root, revision, destination, *paths):
+    data = subprocess.check_output(['git', 'archive', '--format=tar', revision, '--', *paths],
+                                   cwd=root, timeout=30)
+    with tarfile.open(fileobj=io.BytesIO(data)) as files:
+        for member in files:
+            path = Path(member.name)
+            if path.is_absolute() or '..' in path.parts or not (member.isdir() or member.isfile()):
+                raise ValueError(f'unexpected archive entry {member.name!r}')
+        files.extractall(destination)
+
+
+def capture(directory, names):
+    # Fixture modules bind paths and environment at import time. Each process
+    # sees one template tree and runs the same capture as a local update.
+    command = ('import json, sys; sys.path.insert(0, "tests"); import update_goldens as g; '
+               'json.dump(g.capture(sys.argv[1:]), sys.stdout)')
+    output = subprocess.check_output([sys.executable, '-B', '-c', command, *names], cwd=directory,
+                                     env=goldens.capture_environment(), timeout=240)
+    return json.loads(output)
+
+
+def capture_pair(root, base, tip):
+    with tempfile.TemporaryDirectory(prefix='bureau-golden-captures-') as temp:
+        before, after = Path(temp) / 'base', Path(temp) / 'head'
+        archive(root, base, before, 'templates/scripts')
+        if tip:
+            archive(root, tip, after, 'templates/scripts', 'tests')
+        else:
+            for path in ('templates/scripts', 'tests'):
+                shutil.copytree(root / path, after / path, ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copytree(after / 'tests', before / 'tests')
+        # The first two stage fixtures take about as long as the remaining four.
+        names = list(goldens.GENERATORS)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [(pool.submit(capture, side, names[:2]), pool.submit(capture, side, names[2:]))
+                    for side in (before, after)]
+            return tuple(first.result() | rest.result() for first, rest in jobs)
 
 
 def fields(name, data):
@@ -135,11 +149,12 @@ def fields(name, data):
             for index, child in enumerate(obj):
                 visit((*path, index), child)
         elif isinstance(obj, str):
-            if name == goldens.SEMGREP and path[0] == 'prompts':
+            if name == goldens.SEMGREP and path[:1] == ('prompts',):
                 for line in obj.split('\n'):
                     if line.startswith('{"scripts/bureau-stage.md": '):
                         document = json.loads(line)
                         if (list(document) != ['scripts/bureau-stage.md'] or json.dumps(document) != line
+                                or not isinstance(document['scripts/bureau-stage.md'], str)
                                 or (STAGE, *path) in result):
                             raise ValueError('unexpected embedded stage document')
                         result[(STAGE, *path)] = document['scripts/bureau-stage.md']
@@ -152,79 +167,33 @@ def fields(name, data):
     return result
 
 
-def prior_text(root, base, name, tracked):
+def prior_text(root, base, name, tracked, captured):
     if name in tracked:
-        return git(root, 'show', base + ':' + name)
-    # The first revision moves two inline expectations into data files. Verify
-    # their old bytes independently, without importing or executing base code.
+        return contents(root, base, name)
+    # The first revision moves two inline expectations into data files.
+    # Check the base capture against the old pins without importing base tests.
     if name == goldens.ADR:
-        source = git(root, 'show', base + ':tests/review_adr_test.py')
-        sentences = re.findall(r"^ +prompt = prompt\.replace\((b.+), b''\)$", source, re.M)
-        return b''.join(ast.literal_eval(s) for s in sentences if s.endswith(("\\n'", '\\n"'))).decode()
+        source = contents(root, base, 'tests/review_adr_test.py')
+        lines = captured.encode().splitlines(keepends=True)
+        if len(lines) == 3:
+            for line in lines:
+                _, found, source = source.partition(f"prompt = prompt.replace({line!r}, b'')")
+                if not found:
+                    raise ValueError(f'no matching inline guidance in {base}')
+            return captured
     if name == goldens.LESSONS:
-        source = git(root, 'show', base + ':tests/bounded_lessons_test.py')
-        pins = re.findall(r"'([\w-]+\.sh)', '(\w+)', (\d+),\s+'([0-9a-f]{64})'", source)
-        prompts = {}
-        for script, symbol, size, digest in pins:
-            template = git(root, 'show', base + ':templates/scripts/' + script)
-            body = template.split('  ' + symbol + '=', 1)[1]
-            body = body.split('--gate-context "$QA_GATE_CONTEXT" "', 1)[1] if symbol == 'QA_RESULT' else body[1:]
-            body = re.split(r'(?<!\\)"\)?\n', body, maxsplit=1)[0]
-            body = re.sub(r'\$\{\w+:\+[^}]*\}', '', body).replace('$IMPLEMENT_ANSWERS', '')
-            prompts[symbol] = expand_shell(body, name, '')
-            raw = prompts[symbol].encode()
-            if len(raw) != int(size) or hashlib.sha256(raw).hexdigest() != digest:
-                raise ValueError(f'could not recover the original {symbol} prompt from {script}')
-        if prompts.keys() != SOURCES[name].keys():
-            raise ValueError('missing original prompt pins')
-        return goldens.serialize(name, prompts)
-    raise ValueError(f'no golden in {base}')
-
-
-def expand_shell(line, name, previous):
-    """Bind each variable to its exact fixture value. Unknowns never match arbitrary text."""
-    variables = dict(ISSUE='<issue>', ISSUE_TITLE='Test issue', BRANCH='001-task', PR_NUMBER='99',
-                     SPEC_DIR='<repo>/specs/001-task/', TASKS_FILE='<repo>/specs/001-task/tasks.md',
-                     PR_BASE_REF='main', REVIEW_DIFF='<commit>...<commit>')
-    if name == goldens.LESSONS:
-        keys = ('ISSUE ISSUE_TITLE BRANCH SPEC_CONTEXT PROJECT_CONTEXT DESIGN_CONTEXT REVIEW_CONTEXT '
-                'ISSUE_DESC TASKS_FILE NEGATIVE_CONSTRAINTS TIMEOUT_NOTE TEST_CMD TEST_LOG_TAIL '
-                'QA_PROMPT_INTENT NEGATIVE_CONSTRAINTS_BODY SCRIPT_REPO QA_GATE_CONTEXT').split()
-        variables = {key: 'fixture-' + key for key in keys}
-        variables.update(QA_GATE_RULE='', IMPLEMENT_ANSWERS='', LESSONS_CONTEXT='')
-    elif name == goldens.SEMGREP:
-        variables.update(ISSUE_TITLE='Task 1', PR_NUMBER='1')
-    elif name == goldens.TRIVY:
-        variables.update(BRANCH='test-branch', TASKS_FILE='<fixture>/specs/001-test-branch/tasks.md',
-                         TEST_CMD=r"printf 'fixture gate\n'", TEST_LOG_TAIL='fixture gate')
-    if name in (goldens.SEMGREP, goldens.TRIVY):
-        issue = re.search(r'\b[A-Z]+-\d+\b', previous)
-        if issue:
-            variables['ISSUE'] = issue[0]
-    return goldens.double_quoted(line, variables)
-
-
-def render_lines(template, line, name, previous):
-    if template == STAGE or template.endswith('.py'):
-        yield line
-    else:
-        # Strip the assignment or provider invocation around the first line.
-        for prefix in ('--schema "$SCRIPT_REPO/scripts/bureau-ux.schema.json" "',
-                       '--gate-context "$QA_GATE_CONTEXT" "', '"${CLAUDE[@]}" "${CAVEMAN_PREFIX}'):
-            if prefix in line:
-                line = line.split(prefix, 1)[1]
-                if name == goldens.TRIVY and prefix.startswith('--gate-context'):
-                    line = '--schema <fixture>/scripts/bureau-qa.schema.json --gate-context <gate-context> ' + line
-                break
-        line = re.sub(r'^ *(?:PROMPT|IMPL_SYSTEM|REVIEW_HUMAN_FIELDS|SPEC_CONTEXT|REVIEW_COMMENT|QA_PROMPT_INTENT)="', '', line)
-        try:
-            yield expand_shell(re.sub(r'(?<!\\)((?:\\\\)*)"(?:\).*)?$', r'\1', line), name, previous)
-        except ValueError:
-            # Unsupported shell expressions cannot authorize either side of an edit.
-            return
+        source = contents(root, base, 'tests/bounded_lessons_test.py')
+        pins = re.findall(r"'[\w-]+\.sh', '(\w+)', (\d+),\s+'([0-9a-f]{64})'", source)
+        expected = {key: (int(size), digest) for key, size, digest in pins}
+        actual = {key: (len(text.encode()), hashlib.sha256(text.encode()).hexdigest())
+                  for key, text in captured.items()}
+        if expected and actual == expected:
+            return goldens.serialize(name, captured)
+    raise ValueError(f'no matching golden or inline expectations in {base}')
 
 
 def changed_lines(old, new):
+    old, new = old.split('\n'), new.split('\n')
     for op, a, b, c, d in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
         if op != 'equal':
             for index in range(a, b):
@@ -233,44 +202,51 @@ def changed_lines(old, new):
                 yield '+', index + 1, new[index]
 
 
+def compare(name, original, current, base_capture, head_capture):
+    before, after = fields(name, original), fields(name, current)
+    left = fields(name, goldens.serialize(name, base_capture))
+    right = fields(name, goldens.serialize(name, head_capture))
+    for other in (after, left, right):
+        if before.keys() != other.keys():
+            raise ValueError(f'changed field layout: {before.keys() ^ other.keys()}')
+    if list(before) != list(after):
+        raise ValueError('changed JSON field order')
+    failures = []
+    if name.endswith('.json') and goldens.serialize(name, json.loads(current)) != current:
+        failures.append('unexpected JSON serialization or duplicate key')
+    for path, text in after.items():
+        if path[0] != STAGE and not goldens.is_prompt(name, path):
+            if before[path] != text or right[path] != text:
+                expected = before[path] if before[path] != text else right[path]
+                for side, number, line in changed_lines(expected, text):
+                    failures.append(f'frozen field {path}:{number} changed: {side} {line!r}')
+            continue
+        if before[path] == text:
+            continue
+        available = Counter((side, line) for side, _, line in changed_lines(left[path], right[path]))
+        for side, number, line in changed_lines(before[path], text):
+            if available[side, line] <= 0:
+                failures.append(f'{path}:{number}: {side} {line!r} absent from capture diff')
+            available[side, line] -= 1
+    return failures
+
+
 def check(root):
     if SOURCES.keys() != goldens.GENERATORS.keys():
         raise AssertionError('every generated golden needs a template mapping')
     base, tip = comparison_range(root)
+    if not inputs_changed(root, base, tip):
+        print('Skipping prompt captures because no prompt template or regenerable golden changed.')
+        return []
+    left, right = capture_pair(root, base, tip)
     tracked = git(root, 'ls-tree', '-r', '--name-only', base, '--', *SOURCES).splitlines()
-    changes = {}
     failures = []
-    for name, mapping in SOURCES.items():
+    for name, templates in SOURCES.items():
         try:
+            original = prior_text(root, base, name, tracked, left[name])
             current = contents(root, tip, name)
-            original = prior_text(root, base, name, tracked)
-            if original == current:
-                continue
-            before, after = fields(name, original), fields(name, current)
-            if before.keys() != after.keys():
-                raise ValueError(f'changed field layout: {before.keys() ^ after.keys()}')
-            if list(before) != list(after):
-                raise ValueError('changed JSON field order')
-            if name.endswith('.json') and goldens.serialize(name, json.loads(current)) != current:
-                templates = sorted({t for sources in mapping.values() for t in sources})
-                failures.append(f'{name}: unexpected JSON serialization or duplicate key ({", ".join(templates)})')
+            errors = compare(name, original, current, left[name], right[name])
         except (OSError, ValueError) as exc:
-            templates = sorted({t for sources in mapping.values() for t in sources})
-            failures.append(f'{name}: {exc} ({", ".join(templates)})')
-            continue
-        for path, text in after.items():
-            if before[path] == text:
-                continue
-            sources = mapping[path[0]]
-            for source in sources:
-                if source not in changes:
-                    changes[source] = template_changes(root, base, tip, source)
-            available = Counter((side, rendered) for source in sources for side, line in changes[source]
-                                for rendered in render_lines(source, line, name, before[path]))
-            for side, number, line in changed_lines(before[path].split('\n'), text.split('\n')):
-                if available[side, line] <= 0:
-                    expected = ', '.join('templates/scripts/' + source for source in sources)
-                    direction = 'additions to' if side == '+' else 'removals from'
-                    failures.append(f'{name} {path}:{number}: {line!r} absent from {direction} {expected}')
-                available[side, line] -= 1
+            errors = [str(exc)]
+        failures.extend(f'{name}: {error} ({", ".join(templates)})' for error in errors)
     return failures

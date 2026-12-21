@@ -57,37 +57,19 @@ def brief():
         return case.disabled_brief()
 
 
-def double_quoted(text, variables):
-    """Decode the supported Bash double-quoted forms in one pass, without executing shell code."""
-    def expand(match):
-        escaped, braced, default, bare = match.groups()
-        if escaped is not None:
-            return '' if escaped == '\n' else escaped
-        key = braced or bare
-        if key not in variables:
-            raise ValueError(f'unsupported prompt expression: {match[0]}')
-        if default is not None and not variables[key]:
-            return double_quoted(default, variables)
-        return variables[key]
-
-    # An escaped dollar or a dollar in a fixture value must never be expanded again.
-    token = (r'\\(["\\`$\n])'                       # Double-quote escapes and line continuations.
-             r'|\$\{([a-zA-Z_]\w*)(?::-([^}]*))?\}'  # Braced parameter with optional default.
-             r'|\$([a-zA-Z_]\w*)'                    # Bare parameter.
-             r'|["`]|\$(?=[{(@*#?$!0-9-])')          # Reject other expressions.
-    return re.sub(token, expand, text, flags=re.ASCII)
-
-
 def adr():
+    from review_adr_test import PipelineTests
+    with fixture(PipelineTests()) as case:
+        case.config['agents']['review_adr_context'] = False
+        prompt = case.review()['verdict'].decode('utf-8')
     # Only these two additions to the released merger are normalized in the ADR test.
     # Keep both boundaries explicit so a new exception needs review.
-    source = (ROOT / 'templates/scripts/code-review-pipeline.sh').read_text()
-    rules = source.partition('\nVerdict rules:\n')[2]
+    rules = prompt.partition('\nVerdict rules:\n')[2]
     questions = re.search(r'^- BLOCK: .*\n([^\n]+\n[^\n]+\n)\nDefer MINOR ', rules, re.M)
     checks = re.search(r'^Report bugs .*\n([^\n]+\n)Each fixes_needed ', rules, re.M)
     if not questions or not checks:
         raise ValueError('review merger normalization boundaries changed')
-    return double_quoted(questions[1] + checks[1], {})
+    return questions[1] + checks[1]
 
 
 def lessons():
@@ -107,6 +89,13 @@ def serialize(name, value):
     return value
 
 
+def is_prompt(name, path):
+    return (name in (BRIEF, ADR, LESSONS)
+            or name == SEMGREP and len(path) == 2 and path[0] == 'prompts'
+            or name == TRIVY and path in (('normal', 'prompt'), ('no-harness', 'prompt'))
+            or name == IMPECCABLE and len(path) == 3 and path[-1] == 'prompt')
+
+
 def prompt_update(name, captured):
     """Keep the original layout and replace only existing prompt strings."""
     if name not in (SEMGREP, TRIVY, IMPECCABLE):
@@ -122,10 +111,7 @@ def prompt_update(name, captured):
             return {key: merge(old[key], new[key], (*path, key)) for key in old}
         if isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
             return [merge(a, b, (*path, i)) for i, (a, b) in enumerate(zip(old, new))]
-        prompt = (name == SEMGREP and len(path) == 2 and path[0] == 'prompts'
-                  or name == TRIVY and path in (('normal', 'prompt'), ('no-harness', 'prompt'))
-                  or name == IMPECCABLE and len(path) == 3 and path[-1] == 'prompt')
-        if prompt and isinstance(old, str) and isinstance(new, str):
+        if is_prompt(name, path) and isinstance(old, str) and isinstance(new, str):
             return new
         if old != new or type(old) is not type(new):
             raise ValueError(f'{name}: frozen field {path} changed, review it by hand')
@@ -186,18 +172,28 @@ def write_golden(name, data):
     print('updated', name)
 
 
-def main(args):
-    names = targets(args)
-    # Check opt-in and CI first. Import fixtures only after clearing stage inputs.
-    for key in list(os.environ):
-        if key not in ('PATH', 'HOME', 'LANG', 'TMPDIR'):
-            del os.environ[key]
-    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
-                      GIT_ALLOW_PROTOCOL='file', PYTHONDONTWRITEBYTECODE='1')
+def capture_environment():
+    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'TMPDIR') if k in os.environ}
+    return dict(env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
+                GIT_ALLOW_PROTOCOL='file', PYTHONDONTWRITEBYTECODE='1')
+
+
+def capture(names, verbose=False):
+    """Run in a fresh process. Import fixtures only after clearing stage inputs."""
+    env = capture_environment()
+    os.environ.clear()
+    os.environ.update(env)
     captures = {}
     for name in names:
-        print('capturing', name, flush=True)
+        if verbose:
+            print('capturing', name, flush=True)
         captures[name] = GENERATORS[name]()
+    return captures
+
+
+def main(args):
+    names = targets(args)
+    captures = capture(names, verbose=True)
     outputs = {name: prompt_update(name, value) for name, value in captures.items()}
     for name, data in outputs.items():
         write_golden(name, data)

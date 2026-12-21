@@ -13,10 +13,12 @@ Run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally from th
 | `trivy-disabled-qa.json` | `normal.prompt` and `no-harness.prompt` | Both `calls` logs, including comments and routing |
 | `absent-lessons.json` | Implementation and QA prompts | None |
 | `qa-changed-tests/disabled-brief.md` | Acceptance brief | None |
-| `review-adr-normalization.txt` | Three decoded merger guidance lines | None |
+| `review-adr-normalization.txt` | Three guidance lines from the captured merger prompt | None |
 | `review-legacy/`, `review-merge/`, `semgrep-disabled-merge.json`, `qa-changed-tests/disabled-requests.json` | None | Entire files |
 
-Run `bash tests/test_goldens.sh ChangeTests` for the read-only check. Added and removed lines must match the same side of the source template diff. The guard checks decoded JSON fields separately, including the embedded review stage document. It reads Python string literals from the syntax tree and decodes double-quoted Bash prompt text without running a pipeline. New expressions may need an exact fixture substitution in `golden_diff.py`. The complete `test_goldens.sh` also exercises regeneration and refusal cases in temporary copies.
+Run `bash tests/test_goldens.sh ChangeTests` for the read-only guard. It runs the updater's six offline captures against the comparison base and again against the head or local working tree. Both runs use the head's test harness, fixtures and scrubbed environment. Each added or removed golden line needs a matching addition or removal in the same captured field. The guard counts duplicate lines separately and decodes JSON fields, including the embedded review stage document. Edits to the harness alone cannot explain a golden change.
+
+The guard prints one line and skips captures when neither the Git range nor the working tree changes a prompt template listed in `tests/golden_diff.py` or one of the six regenerable goldens above. One local macOS measurement took 0.11 seconds on that path and 42.66 seconds with both sets of captures. The complete `bash tests/test_goldens.sh` also tests refusal cases and runs the updater and consumer tests in temporary repositories.
 
 Local checks include working tree edits. Feature branches use the merge base with `origin/main`. Main and release checkouts use `HEAD^`, also the reported fallback when no merge base is available. In CI, pull requests use the merge base with `origin/$GITHUB_BASE_REF`. Pushes compare the event's before and after commits. A new branch uses the merge base with the repository's default branch. Keep enough Git history for the selected range.
 
