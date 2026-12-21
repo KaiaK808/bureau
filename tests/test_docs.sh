@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 python3 -B "$ROOT/scripts/changelog.py" check
 python3 -B - "$ROOT" "$@" <<'PY'
-import hashlib, importlib.util, os, pathlib, re, shutil, subprocess, sys, tempfile
+import contextlib, hashlib, importlib.util, io, os, pathlib, re, shutil, subprocess, sys, tempfile
 from functools import lru_cache
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, unquote, urlsplit
@@ -49,11 +49,11 @@ def snapshot_policy(repository,env):
     if record:
         return True,record[1]
     if branch!='main' or head:
-        check_feature_site(repository,ref)
+        check_feature_site(repository,ref,env)
     return False,None
 
 
-def check_feature_site(repository,ref):
+def check_feature_site(repository,ref,env):
     # Check committed changes separately so an unstaged reversal cannot hide one.
     message='Only release PRs and publication records may change the docs/site snapshot. Submit Markdown changes without regenerated pages.'
     status=git(repository,'status','--porcelain','-z','--no-renames','--untracked-files=all','--','docs/site')
@@ -65,10 +65,16 @@ def check_feature_site(repository,ref):
         candidates=['refs/remotes/origin/main','refs/heads/main']
         available=git(repository,'for-each-ref','--format=%(refname)',*candidates).splitlines()
         main=next((name for name in candidates if name in available),None)
-        assert main,'Need origin/main or main to check the branch for docs/site changes'
-        base=git(repository,'merge-base',main,'HEAD')
-    changed=git(repository,'diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',base,'HEAD','--','docs/site')
-    paths.update(path for path in changed.split('\0') if path)
+        if not main and env.get('CI')!='true' and env.get('GITHUB_ACTIONS')!='true':
+            # A checkout of one commit, such as a bundle, has no base to compare; CI keeps the full check.
+            print('SKIP committed docs/site changes since main (no origin/main or main ref)')
+            base=None
+        else:
+            assert main,'Need origin/main or main to check the branch for docs/site changes'
+            base=git(repository,'merge-base',main,'HEAD')
+    if base:
+        changed=git(repository,'diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',base,'HEAD','--','docs/site')
+        paths.update(path for path in changed.split('\0') if path)
     paths.discard('docs/site/README.md')  # Hand-written contributor instructions.
     assert not paths,message+'\n'+'\n'.join(sorted(paths))
 
@@ -364,6 +370,20 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     fixture_git('checkout','-q','main')
     fixture_git('merge','--no-ff','-qm','PR merge','feat/manual')
     rejects_site_edit('PR merge against its base',dict(pr,GITHUB_HEAD_REF='feat/manual'))
+    # A clone without main keeps the worktree check and skips only history outside CI.
+    lone=seed.parent/'lone'
+    fixture_git('clone','-q','--no-hardlinks','--single-branch','--branch','feat/manual',*git_maintenance.CLONE_CONFIG,str(seed),str(lone))
+    git_maintenance.disable(lone)
+    assert not git(lone,'for-each-ref','refs/heads/main','refs/remotes/origin/main'),'Fixture clone must lack main'
+    for flag in ('CI','GITHUB_ACTIONS'):
+        rejects('missing main in '+flag,lambda flag=flag:check_manual(lone,{flag:'true'}),'Need origin/main or main')
+    out=io.StringIO()
+    with contextlib.redirect_stdout(out):
+        check_manual(lone,{})
+    assert out.getvalue()=='SKIP committed docs/site changes since main (no origin/main or main ref)\n',out.getvalue()
+    (lone/'docs/site/extra.html').write_text('Extra page')
+    with contextlib.redirect_stdout(io.StringIO()):
+        rejects('untracked page without main',lambda:check_manual(lone,{}),'Only release PRs and publication records')
     print('PASS feature snapshot changes rejected in worktree, index, history and PR merge')
 
     # Exercise exact index additions on a clean clone of the original release.
@@ -436,7 +456,9 @@ if sys.argv[2:]!=['--pandoc-probe']:
         result=without_pandoc()
         assert result.returncode==0,result
         lines=result.stdout.splitlines()
-        skips=[line for line in lines if line.startswith('SKIP')]
+        # A checkout without main adds the history skip; nothing else may be skipped.
+        history='SKIP committed docs/site changes since main (no origin/main or main ref)'
+        skips=[line for line in lines if line.startswith('SKIP') and line!=history]
         assert len(skips)==1,lines
         for part in ('fresh manual','fixture renders','Markdown links and anchors','release pin comparison',
                      'CLI renders','Pandoc missing from PATH'):
