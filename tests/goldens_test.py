@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -78,6 +79,68 @@ class GoldenTests(Repository):
         for directory in ('templates', 'tests'):
             shutil.copytree(ROOT / directory, self.repo / directory, ignore=shutil.ignore_patterns('__pycache__'))
 
+    def test_gate_command_changes_the_qa_capture(self):
+        self.replace('templates/scripts/bureau-gates.py', 'return [configured]',
+                     "return ['env ' + configured if stage == 'qa' else configured]")
+        failures = golden_diff.check(self.repo)
+        self.assertTrue(any(goldens.TRIVY in f and 'env printf' in f for f in failures), failures)
+        self.commit()
+        self.assertTrue(golden_diff.inputs_changed(self.repo, 'origin/main', None))
+
+    def test_stored_policy_changes_the_review_capture(self):
+        self.replace('templates/scripts/bureau-supervision.py', "record['review_policy'] = args.review_policy",
+                     "record['review_policy'] = 'changed-' + args.review_policy")
+        pending = golden_diff.inputs_changed(self.repo, 'origin/main', None)
+        self.commit()
+        failures = golden_diff.check(self.repo)
+        self.assertTrue(any(goldens.SEMGREP in f and 'review_policy' in f and 'changed-' in f for f in failures), failures)
+        self.assertTrue(pending)
+
+    def test_timeout_cleans_up_fixture_and_process_group(self):
+        inherited = self.repo / 'tmp'
+        inherited.mkdir()
+        ready = self.repo / 'ready'
+        setup = 'with fixture(StageTests()) as case:'
+        self.replace('tests/update_goldens.py', setup, setup + '''
+        import subprocess
+        assert case.provider.is_file() and case.collect.is_file() and case.scratch.is_dir()
+        child = subprocess.Popen(['sleep', '5'], stdout=subprocess.DEVNULL)
+        (ROOT / 'ready').write_text(json.dumps([os.getpid(), os.getpgrp(), child.pid,
+                                                os.environ['TMPDIR'], str(case.root)]))
+        try:
+            child.wait()
+        finally:
+            child.wait(timeout=1)''')
+        self.commit()
+        communicate = subprocess.Popen.communicate
+
+        def timeout_after_setup(process, *args, **kwargs):
+            if kwargs.get('timeout'):
+                deadline = time.monotonic() + 10
+                while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.02)
+                kwargs['timeout'] = .1
+            return communicate(process, *args, **kwargs)
+
+        with patch.dict(os.environ, TMPDIR=str(inherited)), patch.object(tempfile, 'tempdir', str(inherited)), \
+                patch.object(subprocess.Popen, 'communicate', timeout_after_setup):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                golden_diff.capture(self.repo, [goldens.IMPECCABLE])
+        leader, group, child, scratch, fixture = json.loads(ready.read_text())
+        ready.unlink()
+        with self.subTest('processes'):
+            with self.assertRaises(ProcessLookupError):
+                os.kill(child, 0)
+            self.assertEqual(leader, group)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(leader, 0)
+        with self.subTest('scratch'):
+            self.assertEqual(Path(fixture).parent, Path(scratch))
+            self.assertFalse(Path(scratch).is_relative_to(self.repo))
+            self.assertFalse(Path(scratch).exists())
+        self.assertEqual(list(inherited.iterdir()), [])
+        self.assertEqual(self.git('status', '--porcelain', '-uall'), '')
+
     def test_opt_in_and_ci_refusals_precede_writes(self):
         target = self.repo / goldens.LESSONS
         target.write_text('stale\n')
@@ -122,12 +185,11 @@ class GoldenTests(Repository):
                 for key in keys[:-1]:
                     obj = obj[key]
                 obj[keys[-1]] += ' changed'
-                # Even a matching change on both sides of the capture diff
-                # cannot turn a frozen value into a regenerable prompt.
-                failures = golden_diff.compare(name, original.decode(), goldens.serialize(name, capture),
-                                               json.loads(original), capture)
-                self.assertTrue(any('frozen field' in f and str(keys) in f for f in failures), failures)
-                with patch.dict(goldens.GENERATORS, {name: lambda: capture}):
+                # Head capture drift must fail whether the golden was edited to match or left alone.
+                for current in (goldens.serialize(name, capture), original.decode()):
+                    failures = golden_diff.compare(name, original.decode(), current, json.loads(original), capture)
+                    self.assertTrue(any('frozen field' in f and str(keys) in f for f in failures), failures)
+                with patch.object(goldens, 'capture_one', return_value=capture):
                     with self.assertRaisesRegex(ValueError, keys[-1]):
                         goldens.main([name])
                 self.assertEqual(path.read_bytes(), original)
@@ -166,13 +228,13 @@ class GoldenTests(Repository):
         victim = outside / path.name
         victim.write_text('preserve\n')
 
-        def capture():
+        def capture(directory, name):
             path.parent.rename(self.repo / 'saved')
             path.parent.symlink_to(outside)
             return 'replacement\n'
 
         with patch.dict(os.environ, OPT_IN), patch.object(goldens, 'ROOT', self.repo), \
-                patch.dict(goldens.GENERATORS, {goldens.BRIEF: capture}):
+                patch.object(goldens, 'capture_one', capture):
             with self.assertRaises(ValueError):
                 goldens.main([goldens.BRIEF])
         self.assertEqual(victim.read_text(), 'preserve\n')
@@ -182,7 +244,10 @@ class GoldenTests(Repository):
         # Exercise all six real generators in one update and one provenance check.
         adr = 'PipelineTests.test_disabled_adr_keeps_legacy_merger_schema_wire_and_prompt_context'
         review = 'templates/scripts/code-review-pipeline.sh'
-        guidance = (self.repo / review).read_text().split('\nDefer MINOR ', 1)[0].splitlines()[-2]
+        specialist = (self.repo / review).read_text().split('REVIEW_HUMAN_FIELDS="', 1)[1].split('"\n', 1)[0]
+        self.replace(review, specialist, specialist + '\nDefer MINOR suggestions that do not affect the decision.')
+        merger = (self.repo / review).read_text().split('\nMERGED_RAW=$(BUREAU_PROVIDER_PHASE=verdict ', 1)[1]
+        guidance = merger.split('\nVerdict rules:\n', 1)[1].split('\n\n', 1)[0]
         self.replace(review, guidance, guidance + r' Keep the \"list\" concise.')
         stale = self.command('tests/review_adr_test.py', adr)
         self.assertEqual(stale.returncode, 1, stale.stderr)
@@ -200,8 +265,6 @@ class GoldenTests(Repository):
         stage = 'templates/scripts/bureau-stage.md'
         heading = (self.repo / stage).read_text().splitlines()[0]
         self.replace(stage, heading, heading + ' (fixture)')
-        first = (self.repo / review).read_text().split('REVIEW_HUMAN_FIELDS="', 1)[1].splitlines()[0]
-        self.replace(review, first, first + ' Name the decision maker.')
 
         qa = 'templates/scripts/qa-pipeline.sh'
         marker = '--gate-context "$QA_GATE_CONTEXT" "'
@@ -283,7 +346,7 @@ class ProvenanceTests(Repository):
     def populate(self):
         tests = self.repo / 'tests'
         tests.mkdir()
-        for name in ('git_maintenance.py', 'golden_diff.py', 'goldens_test.py', 'update_goldens.py'):
+        for name in ('git_maintenance.py', 'golden_diff.py', 'goldens_test.py', 'process_helpers.py', 'update_goldens.py'):
             shutil.copy(ROOT / 'tests' / name, tests)
         marker = "if __name__ == '__main__':"
         self.replace('tests/update_goldens.py', marker, SYNTHETIC_GENERATORS + marker)
@@ -300,7 +363,7 @@ class ProvenanceTests(Repository):
             path.write_text(goldens.serialize(name, value))
 
     def test_skip_only_when_range_and_worktree_are_unrelated(self):
-        path = self.repo / 'templates/scripts/unrelated.sh'
+        path = self.repo / 'tests/unrelated.sh'
         path.write_text('echo unrelated\n')
         self.commit()
         (self.repo / 'tests/extra.txt').write_text('Harness only\n')
@@ -311,14 +374,13 @@ class ProvenanceTests(Repository):
         self.assertEqual(len(output.getvalue().splitlines()), 1)
         self.assertIn('Skipping prompt captures', output.getvalue())
 
-        source = self.repo / 'templates/scripts/ux-pipeline.sh'
-        original = source.read_text()
-        source.write_text(original + '# template only\n')
+        source = self.repo / 'templates/new.md'
+        source.write_text('Template only\n')
         with patch.object(golden_diff, 'capture_pair', wraps=golden_diff.capture_pair) as capture:
             self.assertEqual(golden_diff.check(self.repo), [])
             capture.assert_called_once()
             self.commit()
-            source.write_text(original)
+            source.unlink()
             self.assertEqual(golden_diff.check(self.repo), [])
             self.assertEqual(capture.call_count, 2)
 
@@ -340,9 +402,8 @@ class ProvenanceTests(Repository):
             else:
                 path.write_text(path.read_text() + 'Unexplained addition\n')
         failures = golden_diff.check(self.repo)
-        for name, keys in example.items():
-            template = golden_diff.SOURCES[name][0]
-            self.assertTrue(any(name in f and template in f and 'Unexplained addition' in f for f in failures), failures)
+        for name in example:
+            self.assertTrue(any(name in f and 'Unexplained addition' in f for f in failures), failures)
 
     def edit_ux(self, transform):
         path = self.repo / goldens.IMPECCABLE
@@ -432,8 +493,9 @@ echo Closing''')
             self.assertTrue(any(case in f and f"+ {line!r}" in f for f in failures), failures)
 
     def test_wrong_template_partial_match_and_duplicate_lines_fail(self):
-        self.edit_ux(lambda text: text + 'Fixture line\nFixture line\n')
         self.replace('templates/scripts/implement-pipeline.sh', 'echo Implement', 'echo Fixture line')
+        self.update(goldens.IMPECCABLE)
+        self.edit_ux(lambda text: text + 'Fixture line\nFixture line\n')
         ux = 'templates/scripts/ux-pipeline.sh'
         self.replace(ux, 'echo Closing', 'echo Closing\necho Fixture line with extra text')
         self.assertEqual(len(golden_diff.check(self.repo)), 2)
@@ -466,7 +528,7 @@ echo Closing''')
         result = self.command('tests/goldens_test.py', 'ChangeTests')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('Unexpected comment', result.stderr)
-        self.assertIn('code-review-pipeline.sh', result.stderr)
+        self.assertIn(goldens.SEMGREP, result.stderr)
         path.write_text(goldens.serialize(goldens.SEMGREP, data) + 'Malformed addition\n')
         self.assertIn('Malformed addition', '\n'.join(golden_diff.check(self.repo)))
 

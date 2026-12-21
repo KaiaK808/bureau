@@ -5,7 +5,13 @@ import os
 from pathlib import Path
 import re
 import secrets
+import signal
+import subprocess
 import sys
+import tempfile
+import time
+
+from process_helpers import process_group_running
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -172,29 +178,67 @@ def write_golden(name, data):
     print('updated', name)
 
 
-def capture_environment():
-    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'TMPDIR') if k in os.environ}
-    return dict(env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
+def capture_directory(checkout, parent=None):
+    parent = Path(parent or tempfile.gettempdir()).resolve()
+    if parent.is_relative_to(checkout.resolve()):
+        parent = Path('/tmp').resolve()
+        if parent.is_relative_to(checkout.resolve()):
+            raise ValueError('capture needs a temporary directory outside the checkout')
+    return tempfile.TemporaryDirectory(prefix='bureau-golden-', dir=parent)
+
+
+def capture_environment(scratch):
+    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG') if k in os.environ}
+    return dict(env, TMPDIR=scratch, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
                 GIT_ALLOW_PROTOCOL='file', PYTHONDONTWRITEBYTECODE='1')
 
 
-def capture(names, verbose=False):
-    """Run in a fresh process. Import fixtures only after clearing stage inputs."""
-    env = capture_environment()
-    os.environ.clear()
-    os.environ.update(env)
-    captures = {}
-    for name in names:
-        if verbose:
-            print('capturing', name, flush=True)
-        captures[name] = GENERATORS[name]()
-    return captures
+def worker(name):
+    # Unwind the fixture handlers that own nested stage process groups.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    json.dump(GENERATORS[name](), sys.stdout)
+
+
+def stop_capture(process):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            process.wait()
+            return
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            if process.poll() is not None and not process_group_running(process.pid):
+                return
+            time.sleep(.02)
+    raise RuntimeError(f'capture process group {process.pid} did not exit')
+
+
+def capture_one(directory, name, parent=None):
+    # Import the selected checkout's harness only after clearing stage inputs.
+    command = ('import sys; sys.path.insert(0, "tests"); import update_goldens as g; '
+               'g.worker(sys.argv[1])')
+    with capture_directory(directory, parent) as scratch, tempfile.TemporaryFile(dir=scratch) as output:
+        # A surviving descendant can hold a pipe open after a failed worker exits.
+        with subprocess.Popen([sys.executable, '-B', '-c', command, name], cwd=directory,
+                              env=capture_environment(scratch), stdout=output, start_new_session=True) as process:
+            try:
+                process.communicate(timeout=240)
+                if process.returncode:
+                    raise subprocess.CalledProcessError(process.returncode, process.args)
+                output.seek(0)
+                return json.load(output)
+            except BaseException:
+                stop_capture(process)
+                raise
 
 
 def main(args):
     names = targets(args)
-    captures = capture(names, verbose=True)
-    outputs = {name: prompt_update(name, value) for name, value in captures.items()}
+    outputs = {}
+    for name in names:
+        print('capturing', name, flush=True)
+        outputs[name] = prompt_update(name, capture_one(ROOT, name))
     for name, data in outputs.items():
         write_golden(name, data)
 

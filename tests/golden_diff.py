@@ -12,26 +12,11 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 
 import update_goldens as goldens
 
 
-# These paths select the fast path and label failures. Only captures authorize edits.
-REVIEW = 'code-review-pipeline.sh'
-IMPLEMENT = 'implement-pipeline.sh'
-UX = 'ux-pipeline.sh'
-QA = 'qa-pipeline.sh'
 STAGE = 'bureau-stage.md'
-SOURCES = {
-    goldens.IMPECCABLE: (UX, IMPLEMENT, REVIEW),
-    goldens.SEMGREP: (REVIEW, 'bureau-config.sh', 'bureau-provider.py', 'bureau-review-config.py',
-                      'bureau-review.py', STAGE),
-    goldens.TRIVY: (QA,),
-    goldens.BRIEF: ('bureau-acceptance.py',),
-    goldens.ADR: (REVIEW,),
-    goldens.LESSONS: (IMPLEMENT, QA),
-}
 
 
 def git(root, *args):
@@ -82,8 +67,7 @@ def contents(root, revision, path):
 
 
 def inputs_changed(root, base, tip):
-    templates = {'templates/scripts/' + file for files in SOURCES.values() for file in files}
-    paths = [*SOURCES, *sorted(templates)]
+    paths = ['templates/', *goldens.GENERATORS]
     # A local edit can undo a committed change. Check the two ranges separately.
     committed = git(root, 'diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv',
                     base, tip or 'HEAD', '--', *paths)
@@ -102,30 +86,24 @@ def archive(root, revision, destination, *paths):
         files.extractall(destination)
 
 
-def capture(directory, names):
-    # Fixture modules bind paths and environment at import time. Each process
-    # sees one template tree and runs the same capture as a local update.
-    command = ('import json, sys; sys.path.insert(0, "tests"); import update_goldens as g; '
-               'json.dump(g.capture(sys.argv[1:]), sys.stdout)')
-    output = subprocess.check_output([sys.executable, '-B', '-c', command, *names], cwd=directory,
-                                     env=goldens.capture_environment(), timeout=240)
-    return json.loads(output)
+def capture(directory, names, parent=None):
+    return {name: goldens.capture_one(directory, name, parent) for name in names}
 
 
 def capture_pair(root, base, tip):
-    with tempfile.TemporaryDirectory(prefix='bureau-golden-captures-') as temp:
+    with goldens.capture_directory(root) as temp:
         before, after = Path(temp) / 'base', Path(temp) / 'head'
-        archive(root, base, before, 'templates/scripts')
+        archive(root, base, before, 'templates')
         if tip:
-            archive(root, tip, after, 'templates/scripts', 'tests')
+            archive(root, tip, after, 'templates', 'tests')
         else:
-            for path in ('templates/scripts', 'tests'):
+            for path in ('templates', 'tests'):
                 shutil.copytree(root / path, after / path, ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copytree(after / 'tests', before / 'tests')
         # The first two stage fixtures take about as long as the remaining four.
         names = list(goldens.GENERATORS)
         with ThreadPoolExecutor(max_workers=4) as pool:
-            jobs = [(pool.submit(capture, side, names[:2]), pool.submit(capture, side, names[2:]))
+            jobs = [(pool.submit(capture, side, names[:2], temp), pool.submit(capture, side, names[2:], temp))
                     for side in (before, after)]
             return tuple(first.result() | rest.result() for first, rest in jobs)
 
@@ -222,6 +200,9 @@ def compare(name, original, current, base_capture, head_capture):
                     failures.append(f'frozen field {path}:{number} changed: {side} {line!r}')
             continue
         if before[path] == text:
+            if left[path] != right[path] and right[path] != text:
+                for side, number, line in changed_lines(text, right[path]):
+                    failures.append(f'{path}:{number}: unchanged golden differs from capture: {side} {line!r}')
             continue
         available = Counter((side, line) for side, _, line in changed_lines(left[path], right[path]))
         for side, number, line in changed_lines(before[path], text):
@@ -232,21 +213,19 @@ def compare(name, original, current, base_capture, head_capture):
 
 
 def check(root):
-    if SOURCES.keys() != goldens.GENERATORS.keys():
-        raise AssertionError('every generated golden needs a template mapping')
     base, tip = comparison_range(root)
     if not inputs_changed(root, base, tip):
-        print('Skipping prompt captures because no prompt template or regenerable golden changed.')
+        print('Skipping prompt captures because no file under templates/ or regenerable golden changed.')
         return []
     left, right = capture_pair(root, base, tip)
-    tracked = git(root, 'ls-tree', '-r', '--name-only', base, '--', *SOURCES).splitlines()
+    tracked = git(root, 'ls-tree', '-r', '--name-only', base, '--', *goldens.GENERATORS).splitlines()
     failures = []
-    for name, templates in SOURCES.items():
+    for name in goldens.GENERATORS:
         try:
             original = prior_text(root, base, name, tracked, left[name])
             current = contents(root, tip, name)
             errors = compare(name, original, current, left[name], right[name])
         except (OSError, ValueError) as exc:
             errors = [str(exc)]
-        failures.extend(f'{name}: {error} ({", ".join(templates)})' for error in errors)
+        failures.extend(f'{name}: {error}' for error in errors)
     return failures

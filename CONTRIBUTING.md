@@ -24,7 +24,7 @@ Do NOT file public issues for security vulnerabilities — see [SECURITY.md](SEC
 
 After an intentional prompt or acceptance brief change, run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally and review the generated changes alongside their templates. Append exact repository-relative fixture paths to refresh a subset. The updater refuses CI runs and stops before writing if a capture changes a frozen field. Review that field separately.
 
-Run `bash tests/test_goldens.sh ChangeTests` to check additions and removals against offline captures of both template revisions with the same harness. The guard skips both passes when the Git range and working tree leave the prompt templates and six regenerable goldens untouched. The [test guide](tests/README.md#prompt-goldens) lists field ownership, timings and the complete test command.
+Run `bash tests/test_goldens.sh ChangeTests` to check additions and removals against offline captures of both template revisions with the same harness. The guard skips both passes only when the Git range and working tree leave every file under `templates/` and all six regenerable goldens untouched. The [test guide](tests/README.md#prompt-goldens) lists field ownership, timings and the complete test command.
 
 ## CI coverage
 

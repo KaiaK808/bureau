@@ -4,7 +4,7 @@ Shell-based smoke tests for the pipeline scripts under `templates/scripts/`.
 
 ## Prompt goldens
 
-Run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally from the repository root after changing template wording. Optional arguments select exact repository-relative paths. The offline captures inherit only `PATH`, `HOME`, `LANG` and `TMPDIR` from the caller. If a capture changes a frozen field, the updater names the field and stops before writing any file. Review that change by hand. Paths below are relative to `tests/fixtures/`.
+Run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally from the repository root after changing template wording. Optional arguments select exact repository-relative paths. Offline captures inherit only `PATH`, `HOME` and `LANG` from the caller. The guard and updater give each capture a private `TMPDIR` outside the checkout. If a capture changes a frozen field, the updater names the field and stops before writing any file. Review that change by hand. Paths below are relative to `tests/fixtures/`.
 
 | Fixture | Regenerated text | Frozen comparisons |
 |---|---|---|
@@ -16,9 +16,9 @@ Run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally from th
 | `review-adr-normalization.txt` | Three guidance lines from the captured merger prompt | None |
 | `review-legacy/`, `review-merge/`, `semgrep-disabled-merge.json`, `qa-changed-tests/disabled-requests.json` | None | Entire files |
 
-Run `bash tests/test_goldens.sh ChangeTests` for the read-only guard. It runs the updater's six offline captures against the comparison base and again against the head or local working tree. Both runs use the head's test harness, fixtures and scrubbed environment. Each added or removed golden line needs a matching addition or removal in the same captured field. The guard counts duplicate lines separately and decodes JSON fields, including the embedded review stage document. Edits to the harness alone cannot explain a golden change.
+Run `bash tests/test_goldens.sh ChangeTests` for the read-only guard. It runs the updater's six offline captures against the comparison base and again against the head or local working tree. Both runs use the head's test harness, fixtures and scrubbed environment. Each added or removed golden line needs a matching addition or removal in the same captured field. The guard counts duplicate lines separately and decodes JSON fields, including the embedded review stage document. The guard also reports an unchanged field when its capture changes between revisions and the head capture differs from the golden. Edits to the harness alone cannot explain a golden change.
 
-The guard prints one line and skips captures when neither the Git range nor the working tree changes a prompt template listed in `tests/golden_diff.py` or one of the six regenerable goldens above. One local macOS measurement took 0.11 seconds on that path and 42.66 seconds with both sets of captures. The complete `bash tests/test_goldens.sh` also tests refusal cases and runs the updater and consumer tests in temporary repositories.
+The guard prints one line and skips captures only when neither the Git range nor the working tree changes a file under `templates/` or one of the six regenerable goldens above. One local macOS measurement took 0.11 seconds on that path and 42.66 seconds with both sets of captures. The complete `bash tests/test_goldens.sh` also tests refusal cases and runs the updater and consumer tests in temporary repositories.
 
 Local checks include working tree edits. Feature branches use the merge base with `origin/main`. Main and release checkouts use `HEAD^`, also the reported fallback when no merge base is available. In CI, pull requests use the merge base with `origin/$GITHUB_BASE_REF`. Pushes compare the event's before and after commits. A new branch uses the merge base with the repository's default branch. Keep enough Git history for the selected range.
 
