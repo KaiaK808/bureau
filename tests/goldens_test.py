@@ -40,6 +40,13 @@ class ChangeTests(unittest.TestCase):
             with patch.object(goldens, 'process_group_running', return_value=True):
                 with self.assertRaises(PermissionError):
                     goldens.stop_capture(process)
+        # The last zombie can be reaped between the signal and the inspection.
+        reaped = unittest.mock.Mock(pid=4242)
+        with patch.object(goldens.os, 'killpg', side_effect=[PermissionError(1, 'Operation not permitted'),
+                                                           ProcessLookupError(3, 'No such process')]), \
+                patch.object(goldens, 'process_group_running', return_value=True):
+            goldens.stop_capture(reaped)
+        reaped.wait.assert_called_once_with()
 
 
 class Repository(unittest.TestCase):

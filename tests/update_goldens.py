@@ -199,6 +199,16 @@ def worker(name):
     json.dump(GENERATORS[name](), sys.stdout)
 
 
+def group_gone(group):
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def stop_capture(process):
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
@@ -207,8 +217,8 @@ def stop_capture(process):
             process.wait()
             return
         except PermissionError:
-            # macOS reports EPERM for a group that holds only zombies.
-            if process_group_running(process.pid):
+            # macOS reports EPERM for a group that holds only zombies; the last one can be reaped while we look.
+            if process_group_running(process.pid) and not group_gone(process.pid):
                 raise
             process.wait()
             return
