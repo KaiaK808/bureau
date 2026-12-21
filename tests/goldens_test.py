@@ -141,6 +141,31 @@ class GoldenTests(Repository):
         self.assertEqual(list(inherited.iterdir()), [])
         self.assertEqual(self.git('status', '--porcelain', '-uall'), '')
 
+    def test_successful_capture_ends_background_children(self):
+        ready = self.repo / 'ready'
+        setup = 'with fixture(StageTests()) as case:'
+        self.replace('tests/update_goldens.py', setup, setup + '''
+        import subprocess
+        child = subprocess.Popen(['sleep', '30'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+        (ROOT / 'ready').write_text(json.dumps([child.pid, os.environ['TMPDIR']]))''')
+        self.commit()
+        captured = golden_diff.capture(self.repo, [goldens.IMPECCABLE])
+        self.assertIn(goldens.IMPECCABLE, captured)
+        child, scratch = json.loads(ready.read_text())
+        ready.unlink()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(.05)
+        else:
+            self.fail(f'background child {child} survived a successful capture')
+        self.assertFalse(Path(scratch).exists())
+        self.assertEqual(self.git('status', '--porcelain', '-uall'), '')
+
     def test_opt_in_and_ci_refusals_precede_writes(self):
         target = self.repo / goldens.LESSONS
         target.write_text('stale\n')

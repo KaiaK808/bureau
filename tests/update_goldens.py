@@ -224,13 +224,13 @@ def capture_one(directory, name, parent=None):
                               env=capture_environment(scratch), stdout=output, start_new_session=True) as process:
             try:
                 process.communicate(timeout=240)
-                if process.returncode:
-                    raise subprocess.CalledProcessError(process.returncode, process.args)
-                output.seek(0)
-                return json.load(output)
-            except BaseException:
+            finally:
+                # End the whole group after a clean exit too, before the scratch root is removed.
                 stop_capture(process)
-                raise
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, process.args)
+            output.seek(0)
+            return json.load(output)
 
 
 def main(args):
