@@ -1,0 +1,3 @@
+section: Added
+
+- Maintainers can regenerate prompt goldens with offline fixtures. **Upgrade:** After changing a prompt or acceptance brief, run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally and include the reviewed fixtures with the template change. Review any reported frozen field by hand. Existing installations need no resync. The guard checks additions and removals in each field by running the same offline harness against both template revisions. It needs the relevant Git history and skips both passes when neither the comparison range nor the working tree touches a file under `templates/` or a regenerable golden. The prompt goldens section in `tests/README.md` lists field ownership and measured costs.

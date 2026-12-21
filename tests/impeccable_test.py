@@ -426,12 +426,16 @@ subprocess.run(['git','-C',str(repo),'push','-q','origin','001-task'],check=True
         for path in remaining: path.unlink()
         return value
 
-    def assert_disabled_prompts(self, stage, value):
+    @staticmethod
+    def disabled_prompts(value):
         actual = sorted((c['phase'], re.sub(r'\b[a-f0-9]{40}\b', '<commit>',
                         c['prompt'].replace(value['sandbox'], '<repo>').replace('TEST-1', '<issue>')))
                         for c in value['captures'])
+        return [dict(phase=phase, prompt=prompt) for phase, prompt in actual]
+
+    def assert_disabled_prompts(self, stage, value):
         golden = json.loads((FIXTURES / 'disabled-prompts.json').read_text())[stage]
-        self.assertEqual(actual, [(c['phase'], c['prompt']) for c in golden])
+        self.assertEqual(self.disabled_prompts(value), golden)
 
     def test_off_prompts_are_byte_identical_to_golden(self):
         for stage in ('ux', 'implement', 'review'):

@@ -87,12 +87,15 @@ class ReviewPipelineTests(unittest.TestCase):
         stops=json.loads((self.repo/'.git/bureau/review-stops.json').read_text())
         return dict(prompts=prompts, comment=normalize(body,self.root),verdict=re.search(r'\*\*Verdict\*\*: (\w+)',body)[1],review_policy=stops['T-1']['review_policy'])
 
-    def test_off_prompts_comment_verdict_and_reuse_identity_match_golden(self):
-        golden=json.loads((ROOT/'tests/fixtures/semgrep-disabled-review.json').read_text())
+    def off_snapshot(self):
         self.f.config.pop('review',None)
         _,body,capture=self.run_review(20)
-        self.assertEqual(self.snapshot(body,capture),golden)
         self.assertEqual(self.calls(),[]);self.assertEqual(self.receipts(),[])
+        return self.snapshot(body,capture)
+
+    def test_off_prompts_comment_verdict_and_reuse_identity_match_golden(self):
+        golden=json.loads((ROOT/'tests/fixtures/semgrep-disabled-review.json').read_text())
+        self.assertEqual(self.off_snapshot(),golden)
 
     def test_explicitly_disabled_matches_golden(self):
         self.f.config['review']['semgrep']['enabled']=False

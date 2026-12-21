@@ -22,6 +22,10 @@ Do NOT file public issues for security vulnerabilities. See [SECURITY.md](SECURI
 - **Release notes travel with user-facing changes.** Add one `changes/unreleased/<slug>.md` fragment following [the fragment format](changes/README.md), including adoption actions, compatibility/default changes and relevant limitations; run `python3 scripts/changelog.py check`. Do not add entries directly under `Unreleased` in [CHANGELOG.md](CHANGELOG.md). Update [the upgrade guide](docs/migration.md) when existing installs need a different command or conflict procedure. Do not invent a released version or mark pending work as shipped.
 - **Docs travel with code.** If you add a `.bureau.json` flag, it lands in `docs/configuration.md` in the same PR. If you add a script, it gets a header comment. This is enforced by review.
 
+After an intentional prompt or acceptance brief change, run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally and review the generated changes alongside their templates. Append exact repository-relative fixture paths to refresh a subset. The updater refuses CI runs and stops before writing if a capture changes a frozen field. Review that field separately.
+
+Run `bash tests/test_goldens.sh ChangeTests` to check additions and removals against offline captures of both template revisions with the same harness. The guard skips both passes only when the Git range and working tree leave every file under `templates/` and all six regenerable goldens untouched. The [test guide](tests/README.md#prompt-goldens) lists field ownership, timings and the complete test command.
+
 ## CI coverage
 
 Every new guard test must ship a negative control that fails on the unchanged code, and the pull request must name that control.

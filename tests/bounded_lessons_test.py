@@ -223,34 +223,33 @@ class LessonsTests(unittest.TestCase):
                 self.assertEqual(err, '')
                 self.assertEqual((out, err), self.context(text))
 
-    def test_absent_lessons_keeps_base_prompt_bytes(self):
+    def absent_prompts(self):
         out, err = self.context(tasks=None)
         self.assertEqual((out, err), ('', ''))
-        # Frozen complete prompt bytes without lessons (refreshed for the marked-answer context slot).
-        cases = (('implement-pipeline.sh', 'IMPL_SYSTEM', 3795,
-                  '1fc2e0a8026e9881fd37fcb399103a99c295b032af87f04ea826be82254dfaf7'),
-                 ('implement-pipeline.sh', 'PROMPT', 3775,
-                  '372535777e698474f29f7eb59b5becf9b3717f02fcb1781d481a89c3cdedabf9'),
-                 ('qa-pipeline.sh', 'QA_RESULT', 1485,
-                  '7714cd52d30505c96e37667b2df43e76900eb13bf9e23aaaa37747d1175fc543'))
+        cases = (('implement-pipeline.sh', 'IMPL_SYSTEM'), ('implement-pipeline.sh', 'PROMPT'),
+                 ('qa-pipeline.sh', 'QA_RESULT'))
         variables = ('ISSUE ISSUE_TITLE BRANCH SPEC_CONTEXT PROJECT_CONTEXT DESIGN_CONTEXT REVIEW_CONTEXT '
                      'ISSUE_DESC TASKS_FILE NEGATIVE_CONSTRAINTS TIMEOUT_NOTE TEST_CMD TEST_LOG_TAIL '
                      'QA_PROMPT_INTENT NEGATIVE_CONSTRAINTS_BODY SCRIPT_REPO QA_GATE_CONTEXT').split()
         env = {**os.environ, **{name: 'fixture-' + name for name in variables}, 'LESSONS_CONTEXT': out, 'IMPLEMENT_ANSWERS': ''}
-        for name, symbol, size, digest in cases:
-            with self.subTest(symbol=symbol):
-                source = (SCRIPTS / name).read_text()
-                prefix = '  ' + symbol + '=' + ('$("${CLAUDE[@]}"' if symbol == 'QA_RESULT' else '"')
-                source = source[source.index(prefix):]
-                assignment = re.match(r'(?s).*?(?<!\\)"\)?\n', source)
-                self.assertIsNotNone(assignment)
-                script = 'capture_prompt() { printf "%s" "${@: -1}"; }; CLAUDE=(capture_prompt)\n'
-                script += assignment.group(0) + '\nprintf "%s" "$' + symbol + '"\n'
-                proc = subprocess.run(['bash', '-c', script], cwd=self.repo, env=env,
-                                      capture_output=True, timeout=15)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertEqual(len(proc.stdout), size)
-                self.assertEqual(hashlib.sha256(proc.stdout).hexdigest(), digest)
+        prompts = {}
+        for name, symbol in cases:
+            source = (SCRIPTS / name).read_text()
+            prefix = '  ' + symbol + '=' + ('$("${CLAUDE[@]}"' if symbol == 'QA_RESULT' else '"')
+            source = source[source.index(prefix):]
+            assignment = re.match(r'(?s).*?(?<!\\)"\)?\n', source)
+            self.assertIsNotNone(assignment, symbol)
+            script = 'capture_prompt() { printf "%s" "${@: -1}"; }; CLAUDE=(capture_prompt)\n'
+            script += assignment.group(0) + '\nprintf "%s" "$' + symbol + '"\n'
+            proc = subprocess.run(['bash', '-c', script], cwd=self.repo, env=env,
+                                  capture_output=True, timeout=15)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            prompts[symbol] = proc.stdout.decode('utf-8')
+        return prompts
+
+    def test_absent_lessons_keeps_base_prompt_bytes(self):
+        golden = json.loads((ROOT / 'tests/fixtures/absent-lessons.json').read_text())
+        self.assertEqual(self.absent_prompts(), golden)
 
     def test_globs_metadata_alias_and_path_union(self):
         text = (lesson('ALIAS_MATCH', globs=['src/**/*.py'])
