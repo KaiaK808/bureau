@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="99893c12be5576bf63dbcb41e3c2e855be7e144b2fa55e885723b331a2049943">
+<meta name="bureau-source-sha256" content="a14019b9d4661baedb93b885f3f75599d42b6727761e6ba4dc14e73fb7ce0d56">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -484,6 +484,32 @@ configuration still applies. Doctor remains read-only and does not
 persist a drift baseline in the installation record. Compare installed
 script drift, resync the complete scripts scope and restart drivers to
 adopt these checks and the memory guard.</p>
+<h2 id="codex-memory-in-background-stages">Codex memory in background
+stages</h2>
+<p>Bureau inherits the operator's Codex home. To keep earlier sessions
+from influencing an independent review, every background
+<code>codex exec</code> gets <code>--disable memories</code>,
+<code>-c memories.generate_memories=false</code> and
+<code>-c memories.use_memories=false</code>. These command-line settings
+take precedence over <code>config.toml</code> for that child under both
+<code>default</code> and <code>clean</code> filtering. They cover
+reviewers, follow-up passes, helpers and retries. Bureau leaves the
+login check, saved memories, profile and interactive Codex sessions
+unchanged. If the CLI rejects an option, Bureau reports the error
+without retrying unguarded.</p>
+<p>On 21 December 2026 the operator reported that Codex CLI 0.177.4
+listed <code>memories</code> as stable and enabled in the operator's
+Codex home in <code>codex features list</code>. A probe with an empty
+Codex home listed it as off. Both
+<code>codex -c features.memories=false features list</code> and
+<code>codex --disable memories features list</code> showed it
+disabled.</p>
+<p>The listings establish the feature setting. A live
+<code>codex exec</code> run with all three options on Codex CLI 0.177.4
+completed normally on the same day. Offline tests capture the arguments
+received by a fake Codex executable and detect removal of each override.
+Actual memory reads or writes during unattended runs and compatibility
+with other CLI versions remain unverified.</p>
 <h2 id="codex-implementation-sandbox-gate">Codex implementation sandbox
 gate</h2>
 <p>Opt-in <code>agents.providers.codex.gate_outside_sandbox</code>

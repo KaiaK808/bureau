@@ -42,6 +42,9 @@ CODEX_RECONNECT_ERRORS = '''{"type":"error","message":"Reconnecting... 1/5 (unex
 {"type":"error","message":"Reconnecting... 3/5 (unexpected status 503 Service Unavailable)"}
 '''
 CODEX_COMPLETED = '{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":3}}\n'
+CODEX_MEMORY_PAIRS = (('--disable', 'memories'),
+                      ('-c', 'memories.generate_memories=false'),
+                      ('-c', 'memories.use_memories=false'))
 
 
 class LoginCheckTests(unittest.TestCase):
@@ -316,7 +319,7 @@ else:
     def run_wrapped_provider(self,patch,*extra,code=0,**env):
         # Instrument the actual adapter in a separate process: allocation and
         # lifecycle failures still run main(), its exit handling and cleanup.
-        for capture in ('allocation.json','tmpdir.json'): (self.root/capture).unlink(missing_ok=True)
+        for capture in ('allocation.json','tmpdir.json','parent-env.json'): (self.root/capture).unlink(missing_ok=True)
         source='''import importlib.util, json, os, pathlib, signal, sys
 spec=importlib.util.spec_from_file_location('provider',sys.argv[1])
 p=importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
@@ -1391,6 +1394,190 @@ p.subprocess.Popen=fail_popen
             allocate.assert_not_called()
         self.assertEqual(env,{'TMPDIR':str(self.root)})
 
+    def prepare_codex_memory_profiles(self):
+        # Do not inherit caller settings, stage overrides or provider credentials.
+        self.memory_base = self.env['BUREAU_PROVIDER_CONFIG_BASE']
+        self.env = dict(PATH=self.env['PATH'], FAKE_ROOT=str(self.root), PYTHONDONTWRITEBYTECODE='1')
+        for profile in ('absent', 'enabled'):
+            home = self.root/profile/'codex home'
+            (home/'memories').mkdir(parents=True)
+            (home/'memories'/'fixture.txt').write_bytes(b'synthetic memory\n')
+            if profile == 'enabled':
+                (home/'config.toml').write_text('[features]\nmemories = true\n[memories]\n'
+                                                'generate_memories = true\nuse_memories = true\n')
+
+        # Record even unexpected calls. This CLI accepts missing overrides so
+        # the same successful execution is available to the removal control.
+        (self.bin/'codex').write_text('#!'+sys.executable+r'''
+import json, os, sys
+from pathlib import Path
+root = Path(os.environ['CODEX_FAKE_ROOT'])
+argv = sys.argv[1:]
+with (root/'calls.jsonl').open('a') as calls:
+    record = dict(argv=argv, cwd=os.getcwd(), home=os.environ.get('HOME'), codex_home=os.environ.get('CODEX_HOME'),
+                  marker=os.environ.get('DEFAULT_ONLY'), tmpdir=os.environ.get('TMPDIR'))
+    print(json.dumps(record), file=calls)
+if argv[0] == 'login': sys.exit(0)
+(root/'stdin.txt').write_text(sys.stdin.read())
+if 'CODEX_REJECT' in os.environ:
+    print(os.environ['CODEX_REJECT'], file=sys.stderr)
+    sys.exit(1)
+Path(argv[argv.index('-o')+1]).write_text(os.environ['CODEX_FINAL'])
+print(os.environ['CODEX_STREAM'], end='')
+''')
+
+    def codex_profile_snapshot(self, home):
+        # Include directory entries, file contents and the absence of config.toml.
+        return {path.relative_to(home): path.read_bytes() if path.is_file() else None
+                for path in home.rglob('*')}
+
+    def codex_memory_call(self, profile, mode, stage, phase, attempt):
+        key = '/'.join((profile, mode, stage, phase, attempt))
+        capture = self.root/'calls'/key
+        capture.mkdir(parents=True)  # A reused case or capture is an error.
+        self.config.write_text(json.dumps({'agents': {'runner': 'codex'}, 'repo': {'untrusted_env': mode}}))
+        home = self.root/profile
+        before = self.codex_profile_snapshot(home)
+        env = dict(HOME=str(home), CODEX_HOME=str(home/'codex home'), DEFAULT_ONLY='present',
+                   CODEX_FAKE_ROOT=str(capture), BUREAU_PROVIDER_LOG_DIR=str(capture/'logs'),
+                   CODEX_FINAL='fixture response', CODEX_STREAM=CODEX_COMPLETED)
+        args = ['--stage', stage]
+        protected = stage in ('code_review', 'qa') or (stage == 'conflict_resolver' and attempt == 'pinned')
+        if protected:
+            env['BUREAU_PROVIDER_CONFIG_BASE'] = self.memory_base
+        if phase == 'verdict':
+            args += ['--schema', str(ROOT/'templates/scripts/bureau-review.schema.json')]
+            env['CODEX_FINAL'] = json.dumps(dict(verdict='APPROVE', bugs=0, security_issues=0,
+                                                missing_acceptance=[], fixes_needed=[], summary='Fixture',
+                                                comment='', findings=[], insights=[]))
+        if stage == 'code_review' and phase != 'verdict':
+            args += ['--phase', phase]
+            env['BUREAU_PROVIDER_PHASE'] = 'unused'
+        elif phase != stage:
+            env['BUREAU_PROVIDER_PHASE'] = phase
+        refused = phase == 'finding_verifier'
+        if attempt == 'failed':
+            env['CODEX_STREAM'] = '{"type":"turn.failed","error":{"message":"fixture failure"}}\n'
+        if attempt == 'rejected':
+            env['CODEX_REJECT'] = "unknown option '--disable'"
+        failed = attempt in ('failed', 'rejected')
+        result = self.run_wrapped_provider('', *args, code=22 if refused or failed else 0, **env)
+        self.assertEqual(self.codex_profile_snapshot(home), before, key)
+        calls = [json.loads(line) for line in (capture/'calls.jsonl').read_text().splitlines()]
+        self.assertEqual([call['argv'][0] for call in calls], ['login'] if refused else ['login', 'exec'], key)
+        self.assertEqual(calls[0]['argv'], ['login', 'status'], key)
+        for call in calls:
+            self.assertEqual(call['marker'], 'present' if mode == 'default' else None, key)
+            self.assertEqual((call['home'], call['codex_home']), (env['HOME'], env['CODEX_HOME']), key)
+        if refused:
+            self.assertIn('tool-free finding verifier is unavailable for this runner', result.stderr)
+            return
+
+        child = calls[1]
+        argv = child['argv']
+        evidence, = (capture/'logs').iterdir()
+        self.assertEqual(argv.count('-o'), 1, key)
+        self.assertEqual(argv[argv.index('-o')+1], str(evidence/'final.txt'), key)
+        metadata = json.loads((evidence/'result.json').read_text())
+        self.assertEqual((metadata['stage'], metadata['phase'], metadata['evidence']),
+                         (stage, p.e.tag(phase), str(evidence)), key)
+        self.assertEqual(metadata['outcome'], 'provider-error' if failed else 'complete', key)
+        self.assertEqual(metadata['provider_exit'], 1 if attempt == 'rejected' else 0, key)
+        if attempt == 'rejected':
+            self.assertIn(env['CODEX_REJECT'], (evidence/'stderr.log').read_text(), key)
+        else:
+            self.assertEqual((evidence/'final.txt').read_text(), env['CODEX_FINAL'], key)
+            self.assertEqual((evidence/'stdout.log').read_text(), env['CODEX_STREAM'], key)
+        prompt = (capture/'stdin.txt').read_text()
+        self.assertEqual('These instructions come from PR base '+self.memory_base in prompt, protected, key)
+        suffix = []
+        if protected:
+            suffix += ['--ignore-rules', '-c', 'project_doc_max_bytes=0', '-c', 'project_doc_fallback_filenames=[]',
+                       '-c', 'features.hooks=false']
+        if phase == 'verdict':
+            self.assertEqual(json.loads(result.stdout), json.loads(env['CODEX_FINAL']))
+            suffix += ['--output-schema', str(evidence/'codex-schema.json')]
+        if stage in ('code_review', 'research', 'upstream_summary'):
+            scratch = Path(child['cwd'])
+            self.assertEqual(child['tmpdir'], str(scratch), key)
+            self.assertNotIn(self.root, (scratch, *scratch.parents), key)
+            self.assertNotIn(scratch, self.root.parents, key)
+            self.assertEqual(metadata['sandbox_workspace'], 'private-scratch', key)
+            suffix += ['--skip-git-repo-check', '-c', 'sandbox_workspace_write.writable_roots=[]',
+                       '-c', 'sandbox_workspace_write.network_access=false',
+                       '-c', 'sandbox_workspace_write.exclude_slash_tmp=true',
+                       '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=false']
+        else:
+            self.assertEqual(child['cwd'], str(self.root), key)
+            self.assertEqual(metadata['sandbox_workspace'], 'repository', key)
+        prefix = ['exec', '--json', '-C', child['cwd'], '-s', 'workspace-write', '-o', str(evidence/'final.txt')]
+        return key, argv, prefix, suffix
+
+    def assert_codex_memory_overrides(self, key, argv, prefix, suffix):
+        missing = [' '.join(pair) for pair in CODEX_MEMORY_PAIRS if pair not in zip(argv, argv[1:])]
+        if missing:
+            self.fail(key+' missing '+', '.join(missing))
+        # Match the entire command, including option positions. This also
+        # rejects detached values, duplicates and later --enable/--config.
+        guards = [arg for pair in CODEX_MEMORY_PAIRS for arg in pair]
+        self.assertEqual(argv, prefix + guards + suffix + ['-'], key)
+
+    def test_codex_memory_overrides_for_all_stages(self):
+        self.prepare_codex_memory_profiles()
+        roles = ('correctness', 'security', 'performance')
+        cases = [('code_review', role+suffix, '1') for suffix in ('', '_late') for role in roles]
+        # Model both review helper outcomes. Only exit 3 needs a verdict child.
+        fallback = {0: [], 3: [('code_review', 'verdict', 'fallback')]}
+        cases += fallback[0] + fallback[3]
+        cases += [('spec', phase, '1') for phase in ('specify', 'plan', 'tasks', 'digest')]
+        cases += [(stage, stage, '1') for stage in ('spec_review', 'research', 'ux', 'copy', 'qa',
+                                                   'upstream_port', 'upstream_summary')]
+        cases += [('conflict_resolver', 'conflict_resolver', base) for base in ('pinned', 'unpinned')]
+        cases += [('implement', 'implement', 'failed'), ('implement', 'implement', 'retry')]
+        self.assertEqual(len(set(cases)), 22)
+        launches = []
+        for profile in ('absent', 'enabled'):
+            for mode in ('default', 'clean'):
+                self.codex_memory_call(profile, mode, 'code_review', 'finding_verifier', 'refused')
+                for stage, phase, attempt in cases:
+                    with self.subTest(profile=profile, mode=mode, stage=stage, phase=phase, attempt=attempt):
+                        launches.append(self.codex_memory_call(profile, mode, stage, phase, attempt))
+        self.assertEqual(len(launches), 88)
+        for call in launches:
+            self.assert_codex_memory_overrides(*call)
+
+        # A CLI rejecting the switch must never trigger an unguarded retry.
+        rejection = self.codex_memory_call('enabled', 'clean', 'implement', 'implement', 'rejected')
+        self.assert_codex_memory_overrides(*rejection)
+
+    def test_codex_memory_overrides_negative_control(self):
+        self.prepare_codex_memory_profiles()
+        review = ('enabled', 'clean', 'code_review', 'correctness')
+        self.assert_codex_memory_overrides(*self.codex_memory_call(*review, 'guarded'))
+
+        def literals(pairs):
+            return ', '.join(repr(arg) for pair in pairs for arg in pair)
+
+        anchor = literals(CODEX_MEMORY_PAIRS)
+        variants = [CODEX_MEMORY_PAIRS] + [(pair,) for pair in CODEX_MEMORY_PAIRS]
+        for index, removed in enumerate(variants):
+            with self.subTest(removed=removed):
+                attempt = 'removed-'+str(index)
+                control = self.root/attempt
+                shutil.copytree(SCRIPT.parent, control)
+                adapter = control/SCRIPT.name
+                source = adapter.read_text()
+                self.assertEqual(source.count(anchor), 1)
+                remaining = literals(pair for pair in CODEX_MEMORY_PAIRS if pair not in removed)
+                adapter.write_text(source.replace(anchor, remaining, 1))
+                with patch(__name__+'.SCRIPT', adapter):
+                    call = self.codex_memory_call(*review, attempt)
+                # Only a missing-option failure after a successful call counts.
+                with self.assertRaises(AssertionError) as failure:
+                    self.assert_codex_memory_overrides(*call)
+                expected = ', '.join(' '.join(pair) for pair in removed)
+                self.assertEqual(str(failure.exception), '/'.join((*review, attempt))+' missing '+expected)
+
     def test_workspace_write_codex_keeps_exact_argv_and_temp_environment(self):
         schema=self.root/'schema.json'
         schema.write_text(json.dumps(dict(type='object',additionalProperties=False,
@@ -1403,7 +1590,8 @@ p.subprocess.Popen=fail_popen
                                   **{'BUREAU_CODEX_MODEL_'+stage.upper():'fixture-model',
                                      'BUREAU_REASONING_'+stage.upper():'high','BUREAU_SANDBOX_'+stage.upper():'workspace-write'})
                 args=json.loads((self.root/'argv.json').read_text()); evidence,metadata=self.evidence()
-                expected=['exec','--json','-C',str(self.root),'-s','workspace-write','-o',str(evidence/'final.txt')]
+                expected=['exec','--json','-C',str(self.root),'-s','workspace-write','-o',str(evidence/'final.txt'),
+                          '--disable','memories','-c','memories.generate_memories=false','-c','memories.use_memories=false']
                 if stage in ('qa','code_review'):
                     expected+=['--ignore-rules','-c','project_doc_max_bytes=0','-c','project_doc_fallback_filenames=[]',
                                '-c','features.hooks=false']
@@ -2250,16 +2438,20 @@ p.Path.open=refuse_transcript_read
                     self.assertFalse((self.root/'evidence').exists())
 
     def test_codex_effort_is_unchanged(self):
+        def effort_settings():
+            argv=json.loads((self.root/'argv.json').read_text())
+            self.assertNotIn('--effort',argv)
+            return [value for flag,value in zip(argv,argv[1:])
+                    if flag=='-c' and value.partition('=')[0]=='model_reasoning_effort']
+
         for effort in ('none','minimal','low','medium','high','xhigh','max','ultra'):
             with self.subTest(effort=effort):
                 self.config.write_text(json.dumps({'agents':{'runner':'codex','implement':{'reasoning_effort':effort}}}))
                 self.run_provider()
-                argv=json.loads((self.root/'argv.json').read_text())
-                self.assertEqual(argv[argv.index('-c')+1],'model_reasoning_effort='+json.dumps(effort))
-                self.assertNotIn('--effort',argv)
+                self.assertEqual(effort_settings(),['model_reasoning_effort='+json.dumps(effort)])
         self.config.write_text(json.dumps({'agents':{'runner':'codex'}}))
         self.run_provider()
-        self.assertNotIn('-c',json.loads((self.root/'argv.json').read_text()))
+        self.assertEqual(effort_settings(),[])
         with self.assertRaises(ValueError): p.configuration('implement',{'agents':{'runner':'codex'}},{'BUREAU_REASONING_IMPLEMENT':'extreme'})
 
     def test_describe_reports_the_effort_for_both_runners(self):

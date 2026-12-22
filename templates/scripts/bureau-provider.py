@@ -684,7 +684,8 @@ def _run(options, prompt, system, repo, evidence, schema=None):
         system += '\n\n' + guard.trusted_instructions(os.environ.get('BUREAU_PROVIDER_CONFIG_BASE'), runner, repo)
     final = evidence / 'final.txt'
     if runner == 'codex':
-        command = ['codex', 'exec', '--json', '-C', str(repo), '-s', options['sandbox'], '-o', str(final)]
+        command = ['codex', 'exec', '--json', '-C', str(repo), '-s', options['sandbox'], '-o', str(final),
+                   '--disable', 'memories', '-c', 'memories.generate_memories=false', '-c', 'memories.use_memories=false']
         if protected:
             command += ['--ignore-rules', '-c', 'project_doc_max_bytes=0',
                         '-c', 'project_doc_fallback_filenames=[]', '-c', 'features.hooks=false']
