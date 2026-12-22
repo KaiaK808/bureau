@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="ed18940322066b3cb029b7e4a15a7c8d1af2ef7e09f7545f2e686c719bed256f">
+<meta name="bureau-source-sha256" content="584f4dd3dc8b98bfbb281daddf14698a3739e0fc126d094c74303a0f8a379558">
 <title>provider-runtime · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -498,8 +498,10 @@ login check, saved memories, profile and interactive Codex sessions
 unchanged. If the CLI rejects an option, Bureau reports the error
 without retrying unguarded.</p>
 <p>On 21 December 2026 the operator reported that Codex CLI 0.177.4
-listed <code>memories</code> as stable and enabled by default in
-<code>codex features list</code>. Both
+listed <code>memories</code> as stable and enabled in the operator's
+Codex home in <code>codex features list</code>. A probe with an empty
+Codex home listed it as off, so whether memories start enabled depends
+on the operator's configuration. Both
 <code>codex -c features.memories=false features list</code> and
 <code>codex --disable memories features list</code> showed it
 disabled.</p>
