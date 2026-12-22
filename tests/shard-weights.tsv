@@ -1,5 +1,9 @@
-# Per-file timings from two complete hosted Linux/macOS runs (2026-11-07).
+# Baseline timings from two complete hosted Linux/macOS runs (2026-11-07).
 # Slowest successful observation per file/OS, rounded up with update_shard_weights.py.
+# Linux floors for test_inline_merge_result.sh, test_insight_comment_privacy.sh,
+# test_judged_stage_results.sh and test_ticket_kill_switch.sh come from serial runs
+# on the self-hosted Linux suite host in December 2026, the slowest Linux environment
+# observed for these files. Round the slowest observation × 1.5 / 3 up to a multiple of 10 s.
 # Future unmeasured cells use the other OS or 60s Linux / 120s macOS.
 # Hold-answer driver: local macOS measurement, 95.21s rounded up; Linux unmeasured.
 # Acceptance-contract driver: unmeasured on both platforms; use fallback estimates.
@@ -92,13 +96,13 @@ test_implement_rework_feedback.sh	27	127
 test_implement_timeout_pass.sh	19	80
 test_in_flight_count.sh	20	33
 test_inline_merge_regressions.sh	-	736
-test_inline_merge_result.sh	60	416
-test_insight_comment_privacy.sh	202	382
+test_inline_merge_result.sh	320	416
+test_insight_comment_privacy.sh	320	382
 test_installation.sh	14	26
 test_installer_sources.sh	6	11
 test_interrupt_grace.sh	81	138
 test_interrupted_run_resume.sh	17	32
-test_judged_stage_results.sh	167	949
+test_judged_stage_results.sh	360	949
 test_label_lookup.sh	7	16
 test_linear_implement_matcher.sh	3	4
 test_linear_lists.sh	8	10
@@ -199,7 +203,7 @@ test_ticket_budget_hardening.sh	44	120
 test_ticket_budget_hardening_negative_control.sh	6	15
 test_ticket_budget_negative_control.sh	4	20
 test_ticket_budget_pipeline.sh	72	189
-test_ticket_kill_switch.sh	386	765
+test_ticket_kill_switch.sh	580	765
 test_untrusted_env.sh	47	160
 test_untrusted_env_bureau.sh	7	24
 test_worktree_deps.sh	3	6

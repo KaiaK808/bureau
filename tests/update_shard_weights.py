@@ -1,4 +1,8 @@
-"""Merge successful timing TSVs into the matching OS weights, rounding up."""
+"""Merge successful timing TSVs into the matching OS weights, rounding up.
+
+Hosted timings can lower the four self-hosted Linux weights. After merging,
+restore the minimums in tests/README.md and run bash tests/test_run_deadlines.sh.
+"""
 import argparse
 import csv
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
