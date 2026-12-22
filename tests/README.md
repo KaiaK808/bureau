@@ -65,20 +65,19 @@ Otherwise no rerun starts. Deadlines retain the original rule and any explicit
 lists the remaining files as not attempted. HEAD and worktree cleanliness are
 checked at the start, after shards, after each rerun and before green publication.
 
-Output includes `suite-TAG-s1.log`, `suite-TAG-s2.log` (with default two shards),
-`suite-TAG-rerun-<file>.log` and atomic `suite-TAG-result.json`. Schema version 1
-records SHA, tag/project, shard selections, attempts/deadlines/cleanup, first-pass
-failures, rerun paths, recovered files and files not attempted. States/exits are
-`passed` or `passed_after_serial_rerun` (0), `failed` (1), `invalid` or usage/I/O
-error (2), and `cancelled` (130). SIGINT, SIGTERM and SIGHUP stop new work, signal
-active runners for their own cleanup, and wait up to 50 seconds before killing a
-stuck runner, with a further three-second reap deadline per forced kill.
-Finalization blocks those signals and checks pending cancellation again after
-fsync, immediately before replacing the result. The green replace is the commit
-point: a signal held across it cannot change the receipt or its exit code.
-Failed publication removes any old result and attempts a non-green receipt;
-if that also fails, stderr reports the error and the exit is 2 (130 when
-cancelled). A missing result never means green.
+Output includes `suite-TAG-s1.log`, `suite-TAG-s2.log` (with the default two shards), `suite-TAG-rerun-<file>.log` and the atomic receipt `suite-TAG-result.json`. Schema version 1 records the tested commit (`sha`) and its root Git tree (`tree`) as 40-digit hexadecimal IDs. It also records the tag, project, shard selections, attempts, deadlines, cleanup, first-pass failures, rerun paths, recovered files and files not attempted.
+
+The green states are `passed` and `passed_after_serial_rerun` (exit 0). Other outcomes are `failed` (1), `invalid` or usage/I/O error (2), and `cancelled` (130). SIGINT, SIGTERM and SIGHUP stop new work, signal active runners for their own cleanup, and wait up to 50 seconds before killing a stuck runner, with a further three-second reap deadline per forced kill.
+
+Finalization blocks those signals and checks pending cancellation again after fsync, immediately before replacing the result. Once a green receipt replaces the result, a pending signal cannot change the receipt or its exit code. Failed publication removes any old result and attempts a non-green receipt. If that also fails, stderr reports the error and the exit is 2 (130 when cancelled). A missing result never means green.
+
+After [verifying the original receipt](../docs/migration.md#optional-offline-tools-and-local-suite-wrappers), run the helper in the repository containing both commits. Replace `HEAD` with the candidate ref if needed.
+
+```bash
+python3 scripts/suite_inherit.py "$SUITE_OUTPUT/suite-sample-result.json" HEAD
+```
+
+The helper checks the recorded `tree` against the commit named by `sha` and the candidate commit. Any commit with exactly the tested tree can inherit (exit 0), including the tested commit itself or an empty commit on top of it. Any tree difference, even a single byte under `docs/`, prevents inheritance (exit 1). Older version 1 receipts without `tree` cannot be used for inheritance.
 
 A recovered file has reason `failed_in_parallel_passed_serially`: an **observed
 file-level flake**, not a proven cause. Detached processes that left their test's
@@ -105,11 +104,8 @@ the lock, a non-empty ledger without a trailing newline or a malformed proposal
 is rejected before append or resolution, without automatic repair. Proposals
 require a matching lowercase hex ID, file, open/resolved status, non-empty SHA
 and run-tag lists, creation time and a resolution time only when resolved.
-Ledger or proposal validation/persistence errors prevent recovered green. The code calls no Linear,
-GitHub or network service. A maintainer wrapper reads the proposal outbox and must
-validate schema, tag/project, expected SHA, complete attempts and the state before
-accepting local green; wrapper/desk adoption is separate from this checkout and
-cannot override red hosted checks.
+
+Ledger or proposal validation/persistence errors prevent recovered green. The code calls no Linear, GitHub or network service. A maintainer wrapper reads the proposal outbox and must validate the schema, tag, project, expected commit and tree, complete attempts and state before accepting local green. Wrapper adoption is separate from this checkout and cannot override red hosted checks.
 
 `BUREAU_TEST_RESULTS=path` optionally makes `run_test_files.py` append one JSON
 line per selection: `file`, `outcome` (`PASS`, `FAIL`, `TIMEOUT`, `MISSING`),

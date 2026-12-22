@@ -469,6 +469,8 @@ python3 scripts/release_verify.py "$BUREAU_TESTED_REF" "$BUREAU_RELEASE_REF"
 
 The stdlib-only verifier resolves both refs to trees and refuses any difference in `templates/`, `tests/` or `scripts/`, including additions, deletions and mode changes. It excludes only `scripts/release_verify.py` and `tests/test_release_verify.sh`, prints differing paths and fails on invalid refs or Git errors. Documentation-only changes pass; the verifier proves tree identity, not that tests ran. If protected paths differ, run the full checks on the new head and record a new tested ref before publishing. Review changes outside these paths separately, including workflows and references.
 
+For full-suite inheritance, `scripts/suite_inherit.py` applies a separate, stricter rule and accepts a new head only when its entire Git tree matches the tested commit, including documentation.
+
 Run `bash tests/test_release_verify.sh` for its temporary-repository regression test. It covers identical trees, a changed template, documentation-only edits, script/test changes, additions/deletions/modes, the two exclusions and invalid refs. Fixtures disable automatic Git maintenance and are removed after the test.
 
 ## Pre-flight the published text
