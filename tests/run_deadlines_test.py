@@ -294,24 +294,41 @@ echo "orphan $pid survived its kill"; exit 1
             'test_ticket_kill_switch.sh': 1142,
         }
         weights = runner.read_weights(ROOT / 'tests/shard-weights.tsv')
+        names = list(slowest)
+        for name in names:
+            self.plant(name, 'exit 0\n')
+        previous = Path.cwd()
+        try:
+            os.chdir(self.fixture)
+            # runner.main reads the real weights next to run_test_files.py, so a
+            # regression in how it picks or floors the estimate fails here too.
+            with patch.dict(os.environ, {'RUNNER_OS':'Linux'}, clear=True), \
+                    patch.object(runner, 'run_file', return_value=('PASS', .1)) as run, redirect_stdout(io.StringIO()):
+                self.assertEqual(runner.main(names), 0)
+        finally:
+            os.chdir(previous)
+        deadlines = {call.args[0]: call.args[1] for call in run.call_args_list}
+        self.assertEqual(sorted(deadlines), sorted(names))
         for name, seconds in slowest.items():
             with self.subTest(file=name):
                 linux, _ = weights[name]
                 self.assertIsNotNone(linux)
                 required_deadline = 1.5 * seconds
-                self.assertGreaterEqual(max(600, 3 * linux), required_deadline)
+                self.assertGreaterEqual(deadlines[name], required_deadline)
                 # Hosted timing updates must also preserve the rounded minimum.
                 self.assertGreaterEqual(linux, 10 * math.ceil(required_deadline / 3 / 10))
 
     def test_sleep_past_deadline_fails(self):
-        self.plant('test_sleep.sh', 'exec sleep 3\n')
+        # The sleeper outlives the deadline by far, so a descheduled runner still sees it running.
+        self.plant('test_sleep.sh', 'exec sleep 60\n')
         completed = subprocess.run(
             [sys.executable, '-I', 'run_test_files.py', 'test_sleep.sh'],
             cwd=self.fixture, env=dict(self.env, RUNNER_OS='Linux', BUREAU_TEST_FILE_TIMEOUT='1'),
-            text=True, capture_output=True, timeout=10)
+            text=True, capture_output=True, timeout=30)
         self.assertEqual(completed.returncode, 1, completed.stdout + completed.stderr)
-        self.assertIn('TIMEOUT  test_sleep.sh (deadline 1s)', completed.stdout)
-        self.assertIn('FAIL  test_sleep.sh', completed.stdout)
+        lines = completed.stdout.splitlines()
+        self.assertIn('TIMEOUT  test_sleep.sh (deadline 1s)', lines, completed.stdout)
+        self.assertIn('FAIL  test_sleep.sh', lines, completed.stdout)
 
     def test_weighted_defaults_use_os_estimates_and_floor(self):
         names = ['test_linux.sh', 'test_macos.sh', 'test_small.sh', 'test_unknown.sh']
