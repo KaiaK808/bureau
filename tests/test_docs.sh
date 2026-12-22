@@ -394,12 +394,16 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     # Only resolution exposes the checkout ancestor above this link's target.
     docs_alias=seed.parent/'docs-alias'
     docs_alias.symlink_to(seed/'docs',target_is_directory=True)
+    # A dangling link that spells a climb must not reach a symlink beyond it.
+    jump=seed.parent/'jump'
+    jump.symlink_to('missing/..',target_is_directory=True)
     alternate=seed.parent/'MANUAL'
     if not alternate.exists():alternate.symlink_to(seed,target_is_directory=True)
     for path,reason in (('.','outside'),('docs/site','outside'),(checkout/'preview','outside'),
                         (docs_alias/'preview','outside'),(alternate/'preview','outside'),
-                        (missing/'..'/'manual/docs/preview',"'..'"),(used,'empty'),(used/'index.html','directory'),
-                        (alias,'symlink'),(missing/'..'/'alias',"'..'"),(alias/'..'/'preview',"'..'")):
+                        (missing/'..'/'manual/docs/preview',"'..'"),(used,'empty'),(used/'index.html','must be a directory'),
+                        (alias,'symlink'),(missing/'..'/'alias',"'..'"),(alias/'..'/'preview',"'..'"),
+                        (jump/'alias','parent directory must exist'),(missing/'preview','parent directory must exist')):
         result=subprocess.run([sys.executable,'-B',str(cli),'--output-dir',str(path)],cwd=seed,
                               capture_output=True,text=True,timeout=10)
         assert result.returncode==2 and '--output-dir' in result.stderr and reason in result.stderr,(path,result)

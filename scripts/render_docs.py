@@ -29,14 +29,25 @@ def source_hash(repository,source):
 def preview_directory(value):
     given=Path(value)
     # A '..' after a missing or linked component can hide a symlink from lstat,
-    # so the spelled path may not climb at all. Ancestors may be symlinks
-    # (macOS /tmp and /var are); the resolved checks below still apply.
+    # so the spelled path may not climb at all.
     if '..' in given.parts:
         raise argparse.ArgumentTypeError("must not contain '..'")
-    if given.is_symlink():
+    # Without '..', abspath only drops '.' components and trailing slashes.
+    spelled=Path(os.path.abspath(given))
+    if not spelled.name:
+        raise argparse.ArgumentTypeError('must name a directory')
+    try:
+        # Ancestors may be symlinks (macOS /tmp and /var are), but they must
+        # resolve to an existing directory; a dangling link cannot hide a climb.
+        parent=spelled.parent.resolve(strict=True)
+    except (OSError,RuntimeError) as error:
+        raise argparse.ArgumentTypeError(f'parent directory must exist: {error}') from error
+    if not parent.is_dir():
+        raise argparse.ArgumentTypeError('parent must be a directory')
+    path=parent/spelled.name
+    if path.is_symlink():
         raise argparse.ArgumentTypeError('must not be a symlink')
     try:
-        path=given.resolve()
         # A case-insensitive filesystem can spell the same checkout several ways.
         for parent in (path,*path.parents):
             try:
@@ -136,7 +147,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ref',default='main',help='GitHub ref for repository links (default: main)')
     parser.add_argument('--output-dir',type=preview_directory,default=SITE,
-                        help="New or empty directory outside the checkout; the path may not contain '..' or end in a symlink (default: docs/site)")
+                        help="New or empty directory outside the checkout under an existing parent; the path may not contain '..' or end in a symlink (default: docs/site)")
     args=parser.parse_args()
     try:
         validate_ref(args.ref)

@@ -30,7 +30,7 @@ Run `bash tests/test_goldens.sh ChangeTests` to check additions and removals aga
 
 Edit `README.md` or `docs/*.md`, stage new pages and linked files, then run `bash tests/test_docs.sh`. With Pandoc on `PATH`, the check renders a temporary manual and verifies the pages, links, anchors and embedded files. Local runs report a `SKIP` for rendering without Pandoc and a separate `SKIP` for feature branch history without a main ref. The worktree and index checks still run. CI requires Pandoc and the history needed for the comparison.
 
-To keep a preview, run `python3 -B scripts/render_docs.py --ref main --output-dir "$PREVIEW"` with Pandoc on `PATH`. Choose a new path or an empty directory outside the checkout. The renderer refuses a preview path that contains `..` or ends in a symlink, and checks the resolved path.
+To keep a preview, run `python3 -B scripts/render_docs.py --ref main --output-dir "$PREVIEW"` with Pandoc on `PATH`. Choose a new path or an empty directory outside the checkout, under a parent directory that exists. The renderer refuses a preview path that contains `..` or ends in a symlink, resolves the parent fully, and checks the result.
 
 Leave the release snapshot in `docs/site` unchanged on ordinary feature PRs. Pages renders from `main` after a matching push. Only release PRs and publication records run `python3 -B scripts/render_docs.py --ref vX.Y.Z` with the actual tag and commit the rendered site. PRs targeting a release branch count as release PRs. See [the release procedure](docs/releases.md#field-manual).
 
