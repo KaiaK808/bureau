@@ -27,11 +27,16 @@ def source_hash(repository,source):
 
 
 def preview_directory(value):
-    path=Path(value)
-    if path.is_symlink():
+    given=Path(value)
+    # A '..' after a missing or linked component can hide a symlink from lstat,
+    # so the spelled path may not climb at all. Ancestors may be symlinks
+    # (macOS /tmp and /var are); the resolved checks below still apply.
+    if '..' in given.parts:
+        raise argparse.ArgumentTypeError("must not contain '..'")
+    if given.is_symlink():
         raise argparse.ArgumentTypeError('must not be a symlink')
     try:
-        path=path.resolve()
+        path=given.resolve()
         # A case-insensitive filesystem can spell the same checkout several ways.
         for parent in (path,*path.parents):
             try:
@@ -131,7 +136,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ref',default='main',help='GitHub ref for repository links (default: main)')
     parser.add_argument('--output-dir',type=preview_directory,default=SITE,
-                        help='New or empty directory outside the checkout, without a symlink at the destination (default: docs/site)')
+                        help="New or empty directory outside the checkout; the path may not contain '..' or end in a symlink (default: docs/site)")
     args=parser.parse_args()
     try:
         validate_ref(args.ref)

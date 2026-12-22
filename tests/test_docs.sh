@@ -29,10 +29,15 @@ def git(repository,*args):
 
 
 version=r'v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?'
+maintenance_line=r'v[0-9]+\.[0-9]+\.x'
+
+
+def is_release_branch(branch):
+    return branch.startswith('release/') or re.fullmatch(maintenance_line,branch) is not None
 
 
 def release_target(branch):
-    if branch.startswith('release/'):
+    if is_release_branch(branch):
         return branch.removeprefix('release/')
     record=re.fullmatch(rf'docs/({version})-release-record',branch)
     return record[1] if record else None
@@ -43,7 +48,7 @@ def snapshot_policy(repository,env):
     ref=env.get('GITHUB_REF','')
     head=env.get('GITHUB_HEAD_REF')
     base=env.get('GITHUB_BASE_REF','')
-    if base.startswith('release/') and env.get('GITHUB_EVENT_NAME','pull_request') in ('pull_request','pull_request_target'):
+    if is_release_branch(base) and env.get('GITHUB_EVENT_NAME','pull_request') in ('pull_request','pull_request_target'):
         branch=base
     elif head:
         branch=head
@@ -225,7 +230,7 @@ def check_manual(repository,env):
         assert re.fullmatch(version,tag),f'Pin the offline manual to a release tag, got {tag}'
         # A versioned PR into a maintenance line must satisfy both branches.
         for expected in {target,release_target(env.get('GITHUB_HEAD_REF',''))} - {None}:
-            if re.fullmatch(r'v[0-9]+\.[0-9]+\.x',expected):
+            if re.fullmatch(maintenance_line,expected):
                 assert re.fullmatch(re.escape(expected[:-1])+r'[0-9]+',tag),f'Expected a patch tag for {expected}, got {tag}'
             elif re.fullmatch(version,expected):
                 assert tag==expected,f'Regenerate docs/site with --ref {expected} to pin the release links'
@@ -383,16 +388,28 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     empty.mkdir()
     alias=seed.parent/'alias'
     alias.symlink_to(empty,target_is_directory=True)
+    missing=seed.parent/'missing'
     checkout=seed.parent/'checkout'
     checkout.symlink_to(seed,target_is_directory=True)
+    # Only resolution exposes the checkout ancestor above this link's target.
+    docs_alias=seed.parent/'docs-alias'
+    docs_alias.symlink_to(seed/'docs',target_is_directory=True)
     alternate=seed.parent/'MANUAL'
     if not alternate.exists():alternate.symlink_to(seed,target_is_directory=True)
     for path,reason in (('.','outside'),('docs/site','outside'),(checkout/'preview','outside'),
-                        (alternate/'preview','outside'),(used,'empty'),(used/'index.html','directory'),(alias,'symlink')):
+                        (docs_alias/'preview','outside'),(alternate/'preview','outside'),
+                        (missing/'..'/'manual/docs/preview',"'..'"),(used,'empty'),(used/'index.html','directory'),
+                        (alias,'symlink'),(missing/'..'/'alias',"'..'"),(alias/'..'/'preview',"'..'")):
         result=subprocess.run([sys.executable,'-B',str(cli),'--output-dir',str(path)],cwd=seed,
                               capture_output=True,text=True,timeout=10)
         assert result.returncode==2 and '--output-dir' in result.stderr and reason in result.stderr,(path,result)
     assert not git(seed,'status','--porcelain'),'Refused output changed the checkout'
+    # A linked ancestor is allowed when the resolved target is a new directory outside the checkout.
+    linked=subprocess.run([sys.executable,'-B',str(cli),'--output-dir',str(alias/'preview')],cwd=seed,
+                          capture_output=True,text=True,timeout=10)
+    assert linked.returncode!=2 or '--output-dir' not in linked.stderr,linked
+    if (empty/'preview').exists():shutil.rmtree(empty/'preview')
+    assert not missing.exists() and not (seed/'docs/preview').exists() and not (seed.parent/'preview').exists()
     assert not list(empty.iterdir()) and list(used.iterdir())==[used/'index.html']
     assert (used/'index.html').read_text()=='Keep this page'
     print('PASS explicit output refuses checkout paths, non-empty directories, files and symlinks before writing')
@@ -417,8 +434,10 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     feature_pr=dict(pr,GITHUB_HEAD_REF='feat/manual')
     version_pr=dict(feature_pr,GITHUB_BASE_REF='release/v1.2.3')
     maintenance_pr=dict(feature_pr,GITHUB_BASE_REF='release/v1.2.x')
-    for event in (version_pr,maintenance_pr):
-        rejects('stale PR into '+event['GITHUB_BASE_REF'],lambda:check_manual(seed,event),'Stale exit-codes.html')
+    maintenance_prs=(maintenance_pr,dict(feature_pr,GITHUB_BASE_REF='v1.2.x'),dict(pr,GITHUB_HEAD_REF='v1.2.x'))
+    for event in (version_pr,*maintenance_prs):
+        label=event['GITHUB_HEAD_REF']+' -> '+event['GITHUB_BASE_REF']
+        rejects('stale PR '+label,lambda:check_manual(seed,event),'Stale exit-codes.html')
     fixture_git('tag','-a','v1.2.3','-m','Stale release')
     fixture_git('checkout','-qb','feat/tag-event')
     push={'GITHUB_EVENT_NAME':'push','GITHUB_REF':'refs/tags/v1.2.3'}
@@ -438,15 +457,16 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
         path.write_text(saved)
     for ref,reason in (('main','release tag'),('candidate','release tag'),('v1.3.4','patch tag'),(tag,'patch tag')):
         page.write_text(pinned.replace('/'+tag+'/','/'+ref+'/'))
-        rejects('maintenance pin '+ref,lambda:check_manual(seed,maintenance),reason)
-        rejects('maintenance PR pin '+ref,lambda:check_manual(seed,maintenance_pr),reason)
+        for event in (maintenance,*maintenance_prs):
+            rejects('maintenance pin '+ref+' for '+str(event),lambda:check_manual(seed,event),reason)
     page.write_text(pinned.replace('/'+tag+'/','/v1.2.4/'))
     rejects('wrong version for release base',lambda:check_manual(seed,version_pr),'--ref v1.2.3')
     check_manual(seed,maintenance)
     release_page=pinned.replace('/'+tag+'/','/v1.2.3/')
     page.write_text(release_page)
     check_manual(seed,version_pr)
-    check_manual(seed,maintenance_pr)
+    for event in maintenance_prs:
+        check_manual(seed,event)
     rejects('wrong release head into maintenance',lambda:check_manual(seed,dict(maintenance_pr,GITHUB_HEAD_REF='release/v1.2.4')),'--ref v1.2.4')
     if have_pandoc:
         page.write_text(release_page.replace('/blob/v1.2.3/','/blob/main/'))

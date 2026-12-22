@@ -438,7 +438,7 @@ Ordinary PRs edit `README.md` and `docs/*.md` and leave the release snapshot in 
 
 Pages checks out `main`, renders with `--ref main` into a fresh directory and uploads that directory. Pushes to `main` that change `README.md`, `docs/**`, `scripts/render_docs.py` or `scripts/docs-page.html` trigger deployment. The offline manual link opens the repository's `docs/site` directory at the rendered ref. Manual dispatch is limited to `main`. Keep the Pages source set to GitHub Actions and restrict the `github-pages` environment to `main`.
 
-PRs from or into `release/**` and publication records on `docs/vX.Y.Z-release-record` commit the HTML manual. The docs check validates the snapshot on those PRs, release branches, release tags and publication record branches. For `release/vX.Y.Z` and publication records, pin generated repository links to the named tag, including `-rc.N` for a candidate. For `release/vX.Y.x`, use a stable patch tag on that line, such as `v3.12.3` for `release/v3.12.x`.
+Commit the HTML manual for PRs from or into `release/**` or `vX.Y.x` and for publication records on `docs/vX.Y.Z-release-record`. The docs check validates the snapshot on those PRs, release branches, release tags and publication record branches. For `release/vX.Y.Z` and publication records, pin generated repository links to the named tag, including `-rc.N` for a candidate. For `release/vX.Y.x` or `vX.Y.x`, use a stable patch tag on that line, such as `v3.12.3` for either `release/v3.12.x` or `v3.12.x`.
 
 ## Before publishing
 
