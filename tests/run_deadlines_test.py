@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import csv
 import inspect
 import io
+import math
 import os
 from pathlib import Path
 import shutil
@@ -283,6 +284,34 @@ echo "orphan $pid survived its kill"; exit 1
                 self.assertNotEqual(completed.returncode, 0)
                 self.assertIn('BUREAU_TEST_FILE_TIMEOUT', completed.stderr)
                 self.assertFalse((self.fixture / 'executed').exists())
+
+    def test_linux_deadlines_cover_serial_runtimes(self):
+        # Slowest observed serial runtimes (seconds) on self-hosted Linux in December 2026.
+        slowest = {
+            'test_inline_merge_result.sh': 630,
+            'test_insight_comment_privacy.sh': 632,
+            'test_judged_stage_results.sh': 708,
+            'test_ticket_kill_switch.sh': 1142,
+        }
+        weights = runner.read_weights(ROOT / 'tests/shard-weights.tsv')
+        for name, seconds in slowest.items():
+            with self.subTest(file=name):
+                linux, _ = weights[name]
+                self.assertIsNotNone(linux)
+                required_deadline = 1.5 * seconds
+                self.assertGreaterEqual(max(600, 3 * linux), required_deadline)
+                # Hosted timing updates must also preserve the rounded minimum.
+                self.assertGreaterEqual(linux, 10 * math.ceil(required_deadline / 3 / 10))
+
+    def test_sleep_past_deadline_fails(self):
+        self.plant('test_sleep.sh', 'exec sleep 3\n')
+        completed = subprocess.run(
+            [sys.executable, '-I', 'run_test_files.py', 'test_sleep.sh'],
+            cwd=self.fixture, env=dict(self.env, RUNNER_OS='Linux', BUREAU_TEST_FILE_TIMEOUT='1'),
+            text=True, capture_output=True, timeout=10)
+        self.assertEqual(completed.returncode, 1, completed.stdout + completed.stderr)
+        self.assertIn('TIMEOUT  test_sleep.sh (deadline 1s)', completed.stdout)
+        self.assertIn('FAIL  test_sleep.sh', completed.stdout)
 
     def test_weighted_defaults_use_os_estimates_and_floor(self):
         names = ['test_linux.sh', 'test_macos.sh', 'test_small.sh', 'test_unknown.sh']

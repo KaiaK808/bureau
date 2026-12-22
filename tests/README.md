@@ -165,6 +165,17 @@ Unmeasured files without data and existing comments stay intact; new rows retain
 a dash for the other OS. An interrupted run may have only partial timings, so its
 artifact must not be used even if all recorded rows passed.
 
+Hosted timings can overwrite weights from the slower self-hosted Linux suite host. After merging, raise any Linux values below these floors and keep higher measurements. The floors use the slowest December 2026 serial run for each file, multiplied by 1.5, divided by 3 and rounded up to the next 10 seconds.
+
+| Test file | Minimum Linux weight (s) |
+| --- | ---: |
+| `test_inline_merge_result.sh` | 320 |
+| `test_insight_comment_privacy.sh` | 320 |
+| `test_judged_stage_results.sh` | 360 |
+| `test_ticket_kill_switch.sh` | 580 |
+
+Run `bash tests/test_run_deadlines.sh` to check the deadlines and `bash tests/test_run_shards.sh` to check the new shard balance.
+
 Each test runs in an isolated `mktemp -d` sandbox with a real `git init`. Linear/GitHub helpers are stubbed via `tests/lib/stub-bureau-config.sh` (substituted for the real `bureau-config.sh` when the pipeline sources it). `$CLAUDE` is replaced with `tests/lib/fake_claude.sh`, which emits fixture JSON from `tests/fixtures/` and optionally creates real git commits to exercise the commit-count signal in the stuck detector.
 
 ## Mutation controls
