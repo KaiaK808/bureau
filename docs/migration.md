@@ -1212,14 +1212,14 @@ from pathlib import Path
 print(json.dumps(sorted(p.name for p in Path('tests').glob('test_*.sh') if p.is_file())))
 PYTHON
 )
+SUITE_TREE=$(git rev-parse "$SUITE_SHA^{tree}")
 SUITE_RECEIPT="$SUITE_OUTPUT/suite-$SUITE_TAG-result.json"
-jq -e --arg sha "$SUITE_SHA" --arg tag "$SUITE_TAG" --arg project "$SUITE_PROJECT" \
+jq -e --arg sha "$SUITE_SHA" --arg tree "$SUITE_TREE" --arg tag "$SUITE_TAG" --arg project "$SUITE_PROJECT" \
   --argjson files "$SUITE_FILES" --argjson shards "$SUITE_SHARDS" '
-  . as $r |
-  [.shards[].files[]] as $selected |
+  . as $r | [.shards[].files[]] as $selected |
   [.attempts | to_entries[] | select(.value[0].outcome != "PASS") | .key] | sort as $failed |
   $r |
-  .schema_version == 1 and .sha == $sha and .tag == $tag and .project == $project and
+  .schema_version == 1 and .sha == $sha and .tree == $tree and .tag == $tag and .project == $project and
   (.state == "passed" or .state == "passed_after_serial_rerun") and
   ($files | length > 0) and (.shards | length == $shards) and
   ($selected | sort) == $files and ($selected | unique | length) == ($selected | length) and
@@ -1285,6 +1285,8 @@ Only after verification succeeds, inspect and handle each open proposal, then ac
 ```sh
 python3 -B tests/run_suite.py --state-dir "$SUITE_STATE" --project "$SUITE_PROJECT" --resolve-proposal ID
 ```
+
+To check a later `HEAD` against the verified receipt, run `python3 scripts/suite_inherit.py "$SUITE_OUTPUT/suite-$SUITE_TAG-result.json" HEAD` in the same repository. The helper exits 0 only if the receipt is green and its `tree` matches the entire Git tree of both the recorded commit and the candidate. It exits 1 with a `refused:` reason for any difference, including documentation edits, or if an older version 1 receipt lacks `tree`.
 
 See the [complete receipt/proposal contract](../tests/README.md#local-full-suite-and-serial-reruns). Recovered green is an observed file-level flake, not a cause; hosted CI and direct `tests/run.sh` never retry.
 

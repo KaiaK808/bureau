@@ -193,6 +193,7 @@ test_stage_pipe_early_exit.sh	19	41
 test_stage_system_text.sh	1	2
 test_status.sh	-	1
 test_stop_before_merge.sh	22	109
+test_suite_inherit.sh	-	-
 test_supervision.sh	1	2
 test_supervision_isolated.sh	27	85
 test_supervision_pipeline.sh	256	646

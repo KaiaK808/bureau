@@ -89,11 +89,20 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(result['rerun_logs'], {}, result)
         self.assertFalse(list(self.out.glob('*-rerun-*.log')))
 
+    def test_receipt_records_tested_commit_and_tree(self):
+        self.commit()
+        child, result = self.run_suite()
+        self.assert_state(child, result, 'passed', 0)
+        self.assertEqual(result['schema_version'], 1)
+        self.assertEqual(result['sha'], self.git('rev-parse', 'HEAD'))
+        self.assertEqual(result['tree'], self.git('rev-parse', 'HEAD^{tree}'))
+
     def test_fail_once_is_observed_file_flake(self):
         self.fail_once()
         self.commit()
         child, result = self.run_suite()
         self.assert_state(child, result, 'passed_after_serial_rerun', 0)
+        self.assertEqual(result['tree'], self.git('rev-parse', 'HEAD^{tree}'))
         self.assertEqual(result['recovered'], {'test_a.sh': 'failed_in_parallel_passed_serially'})
         self.assertEqual(result['first_pass_failures'], ['test_a.sh'])
         self.assertEqual([a['outcome'] for a in result['attempts']['test_a.sh']], ['FAIL', 'PASS'])

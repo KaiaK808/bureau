@@ -154,7 +154,7 @@ class Suite:
         self.args = args
         self.cancelled = False
         self.active = []
-        self.result = dict(schema_version=1, state='invalid', sha=None, tag=args.tag,
+        self.result = dict(schema_version=1, state='invalid', sha=None, tree=None, tag=args.tag,
                            project=args.project, shards=[], attempts={}, first_pass_failures=[],
                            rerun_logs={}, not_attempted=[], recovered={})
 
@@ -208,6 +208,7 @@ class Suite:
     def execute(self, scratch):
         result, args = self.result, self.args
         result['sha'] = git('rev-parse', 'HEAD')
+        result['tree'] = git('rev-parse', 'HEAD^{tree}')
         integrity(result['sha'])
         env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
         env.pop('BUREAU_TEST_RESULTS', None)

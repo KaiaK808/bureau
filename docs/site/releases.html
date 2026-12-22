@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="2f0a4a81b7821304e8e2cb117c2bbc5e44b31b520fe668c09140b59508825529">
+<meta name="bureau-source-sha256" content="78149ec3ada18ff117ab01dff2754f3b6d9d7bf5faed2ed089d30b3da1d49399">
 <title>releases · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2586,6 +2586,9 @@ the verifier proves tree identity, not that tests ran. If protected
 paths differ, run the full checks on the new head and record a new
 tested ref before publishing. Review changes outside these paths
 separately, including workflows and references.</p>
+<p>For full-suite inheritance, <code>scripts/suite_inherit.py</code>
+applies a separate, stricter rule and accepts a new head only when its
+entire Git tree matches the tested commit, including documentation.</p>
 <p>Run <code>bash tests/test_release_verify.sh</code> for its
 temporary-repository regression test. It covers identical trees, a
 changed template, documentation-only edits, script/test changes,

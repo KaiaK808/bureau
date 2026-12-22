@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="03aac3cb1833f5134f7913c34480a9a5fc377fe42f1b26d979a87ec4b689047c">
+<meta name="bureau-source-sha256" content="cfaefd374ddd60c2b7ac6c7eac9d55fcdcb2e9fcddd9c684222d424005e5e9a4">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2489,14 +2489,14 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb83-1"><a href="#
 <span id="cb83-10"><a href="#cb83-10" aria-hidden="true" tabindex="-1"></a><span class="st">print(json.dumps(sorted(p.name for p in Path(&#39;tests&#39;).glob(&#39;test_*.sh&#39;) if p.is_file())))</span></span>
 <span id="cb83-11"><a href="#cb83-11" aria-hidden="true" tabindex="-1"></a><span class="st">PYTHON</span></span>
 <span id="cb83-12"><a href="#cb83-12" aria-hidden="true" tabindex="-1"></a><span class="st">)</span></span>
-<span id="cb83-13"><a href="#cb83-13" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_RECEIPT=&quot;$SUITE_OUTPUT/suite-$SUITE_TAG-result.json&quot;</span></span>
-<span id="cb83-14"><a href="#cb83-14" aria-hidden="true" tabindex="-1"></a><span class="st">jq -e --arg sha &quot;$SUITE_SHA&quot; --arg tag &quot;$SUITE_TAG&quot; --arg project &quot;$SUITE_PROJECT&quot; \</span></span>
-<span id="cb83-15"><a href="#cb83-15" aria-hidden="true" tabindex="-1"></a><span class="st">  --argjson files &quot;$SUITE_FILES&quot; --argjson shards &quot;$SUITE_SHARDS&quot; &#39;</span></span>
-<span id="cb83-16"><a href="#cb83-16" aria-hidden="true" tabindex="-1"></a><span class="st">  . as $r |</span></span>
-<span id="cb83-17"><a href="#cb83-17" aria-hidden="true" tabindex="-1"></a><span class="st">  [.shards[].files[]] as $selected |</span></span>
+<span id="cb83-13"><a href="#cb83-13" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_TREE=$(git rev-parse &quot;$SUITE_SHA^{tree}&quot;)</span></span>
+<span id="cb83-14"><a href="#cb83-14" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_RECEIPT=&quot;$SUITE_OUTPUT/suite-$SUITE_TAG-result.json&quot;</span></span>
+<span id="cb83-15"><a href="#cb83-15" aria-hidden="true" tabindex="-1"></a><span class="st">jq -e --arg sha &quot;$SUITE_SHA&quot; --arg tree &quot;$SUITE_TREE&quot; --arg tag &quot;$SUITE_TAG&quot; --arg project &quot;$SUITE_PROJECT&quot; \</span></span>
+<span id="cb83-16"><a href="#cb83-16" aria-hidden="true" tabindex="-1"></a><span class="st">  --argjson files &quot;$SUITE_FILES&quot; --argjson shards &quot;$SUITE_SHARDS&quot; &#39;</span></span>
+<span id="cb83-17"><a href="#cb83-17" aria-hidden="true" tabindex="-1"></a><span class="st">  . as $r | [.shards[].files[]] as $selected |</span></span>
 <span id="cb83-18"><a href="#cb83-18" aria-hidden="true" tabindex="-1"></a><span class="st">  [.attempts | to_entries[] | select(.value[0].outcome != &quot;PASS&quot;) | .key] | sort as $failed |</span></span>
 <span id="cb83-19"><a href="#cb83-19" aria-hidden="true" tabindex="-1"></a><span class="st">  $r |</span></span>
-<span id="cb83-20"><a href="#cb83-20" aria-hidden="true" tabindex="-1"></a><span class="st">  .schema_version == 1 and .sha == $sha and .tag == $tag and .project == $project and</span></span>
+<span id="cb83-20"><a href="#cb83-20" aria-hidden="true" tabindex="-1"></a><span class="st">  .schema_version == 1 and .sha == $sha and .tree == $tree and .tag == $tag and .project == $project and</span></span>
 <span id="cb83-21"><a href="#cb83-21" aria-hidden="true" tabindex="-1"></a><span class="st">  (.state == &quot;passed&quot; or .state == &quot;passed_after_serial_rerun&quot;) and</span></span>
 <span id="cb83-22"><a href="#cb83-22" aria-hidden="true" tabindex="-1"></a><span class="st">  ($files | length &gt; 0) and (.shards | length == $shards) and</span></span>
 <span id="cb83-23"><a href="#cb83-23" aria-hidden="true" tabindex="-1"></a><span class="st">  ($selected | sort) == $files and ($selected | unique | length) == ($selected | length) and</span></span>
@@ -2570,6 +2570,13 @@ field.</p>
 proposal, then acknowledge it with its real ID:</p>
 <div class="sourceCode" id="cb84"><pre
 class="sourceCode sh"><code class="sourceCode bash"><span id="cb84-1"><a href="#cb84-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> tests/run_suite.py <span class="at">--state-dir</span> <span class="st">&quot;</span><span class="va">$SUITE_STATE</span><span class="st">&quot;</span> <span class="at">--project</span> <span class="st">&quot;</span><span class="va">$SUITE_PROJECT</span><span class="st">&quot;</span> <span class="at">--resolve-proposal</span> ID</span></code></pre></div>
+<p>To check a later <code>HEAD</code> against the verified receipt, run
+<code>python3 scripts/suite_inherit.py "$SUITE_OUTPUT/suite-$SUITE_TAG-result.json" HEAD</code>
+in the same repository. The helper exits 0 only if the receipt is green
+and its <code>tree</code> matches the entire Git tree of both the
+recorded commit and the candidate. It exits 1 with a
+<code>refused:</code> reason for any difference, including documentation
+edits, or if an older version 1 receipt lacks <code>tree</code>.</p>
 <p>See the <a
 href="https://github.com/KaiaK808/bureau/blob/v3.13.1/tests/README.md#local-full-suite-and-serial-reruns">complete
 receipt/proposal contract</a>. Recovered green is an observed file-level
