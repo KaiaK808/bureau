@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="bureau-source-sha256" content="c629638c7661b40797e5bb7634a410ad876d9501996cd12890c6fe54427b93c9">
+<meta name="bureau-source-sha256" content="03aac3cb1833f5134f7913c34480a9a5fc377fe42f1b26d979a87ec4b689047c">
 <title>migration · Bureau</title>
 <link rel="stylesheet" href="assets/colors_and_type.css">
 <link rel="stylesheet" href="assets/docs.css">
@@ -2469,65 +2469,90 @@ class="sourceCode sh"><code class="sourceCode bash"><span id="cb82-1"><a href="#
 <span id="cb82-5"><a href="#cb82-5" aria-hidden="true" tabindex="-1"></a><span class="va">SUITE_SHARDS</span><span class="op">=</span>2</span>
 <span id="cb82-6"><a href="#cb82-6" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> tests/run_suite.py <span class="at">--out</span> <span class="st">&quot;</span><span class="va">$SUITE_OUTPUT</span><span class="st">&quot;</span> <span class="at">--tag</span> <span class="st">&quot;</span><span class="va">$SUITE_TAG</span><span class="st">&quot;</span> <span class="dt">\</span></span>
 <span id="cb82-7"><a href="#cb82-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">--project</span> <span class="st">&quot;</span><span class="va">$SUITE_PROJECT</span><span class="st">&quot;</span> <span class="at">--state-dir</span> <span class="st">&quot;</span><span class="va">$SUITE_STATE</span><span class="st">&quot;</span> <span class="at">--shards</span> <span class="st">&quot;</span><span class="va">$SUITE_SHARDS</span><span class="st">&quot;</span></span></code></pre></div>
-<p>These commands are for scheduled local validation by maintainers. Use
-a complete checkout without sparse checkout or hidden index entries. The
-runner refuses hosted CI, shard, manifest and Git repository overrides
-even when the variables are empty. After the suite exits 0, keep
-exclusive admission and run this read-only verifier from the same clean
-source repository root in the same shell. The helper checks the receipt
-against the tested commit, its tracked tests and the candidate tree. The
-wrapper also checks the expected run identity, shard count, on-disk
-selection and proposal outbox. Stop on a missing receipt, any error or a
-nonzero exit.</p>
+<p>These commands are for the maintainer's scheduled validation, not
+adopter steps or prerequisites to editing release docs. The orchestrator
+refuses hosted-CI/shard/manifest variables even when empty. After the
+suite command exits 0, keep exclusive admission and run this read-only
+verifier from the same clean source repository root, in the same shell.
+It discovers the full selection without invoking any test driver. Stop
+on a missing receipt, any error or a nonzero exit:</p>
 <div class="sourceCode" id="cb83"><pre
 class="sourceCode sh"><code class="sourceCode bash"><span id="cb83-1"><a href="#cb83-1" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">SUITE_OUTPUT</span> <span class="va">SUITE_STATE</span> <span class="va">SUITE_TAG</span> <span class="va">SUITE_PROJECT</span> <span class="va">SUITE_SHARDS</span></span>
 <span id="cb83-2"><a href="#cb83-2" aria-hidden="true" tabindex="-1"></a><span class="fu">bash</span> <span class="op">&lt;&lt;&#39;BASH&#39;</span></span>
 <span id="cb83-3"><a href="#cb83-3" aria-hidden="true" tabindex="-1"></a><span class="st">set -eu</span></span>
-<span id="cb83-4"><a href="#cb83-4" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_RECEIPT=&quot;$SUITE_OUTPUT/suite-$SUITE_TAG-result.json&quot;</span></span>
-<span id="cb83-5"><a href="#cb83-5" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_SHA=$(git rev-parse HEAD)</span></span>
-<span id="cb83-6"><a href="#cb83-6" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_STATUS=$(git -c status.showUntrackedFiles=all status --porcelain --untracked-files=all --ignore-submodules=none)</span></span>
-<span id="cb83-7"><a href="#cb83-7" aria-hidden="true" tabindex="-1"></a><span class="st">[ -z &quot;$SUITE_STATUS&quot; ]</span></span>
-<span id="cb83-8"><a href="#cb83-8" aria-hidden="true" tabindex="-1"></a><span class="st">python3 -B scripts/suite_inherit.py &quot;$SUITE_RECEIPT&quot; HEAD &gt; /dev/null</span></span>
-<span id="cb83-9"><a href="#cb83-9" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_FILES=$(python3 -B - &lt;&lt;&#39;PYTHON&#39;</span></span>
-<span id="cb83-10"><a href="#cb83-10" aria-hidden="true" tabindex="-1"></a><span class="st">import json</span></span>
-<span id="cb83-11"><a href="#cb83-11" aria-hidden="true" tabindex="-1"></a><span class="st">from pathlib import Path</span></span>
-<span id="cb83-12"><a href="#cb83-12" aria-hidden="true" tabindex="-1"></a><span class="st">print(json.dumps(sorted(p.name for p in Path(&#39;tests&#39;).glob(&#39;test_*.sh&#39;) if p.is_file())))</span></span>
-<span id="cb83-13"><a href="#cb83-13" aria-hidden="true" tabindex="-1"></a><span class="st">PYTHON</span></span>
-<span id="cb83-14"><a href="#cb83-14" aria-hidden="true" tabindex="-1"></a><span class="st">)</span></span>
-<span id="cb83-15"><a href="#cb83-15" aria-hidden="true" tabindex="-1"></a><span class="st">jq -e --arg sha &quot;$SUITE_SHA&quot; --arg tag &quot;$SUITE_TAG&quot; --arg project &quot;$SUITE_PROJECT&quot; \</span></span>
-<span id="cb83-16"><a href="#cb83-16" aria-hidden="true" tabindex="-1"></a><span class="st">  --argjson files &quot;$SUITE_FILES&quot; --argjson shards &quot;$SUITE_SHARDS&quot; &#39;</span></span>
-<span id="cb83-17"><a href="#cb83-17" aria-hidden="true" tabindex="-1"></a><span class="st">  .sha == $sha and .tag == $tag and .project == $project and</span></span>
-<span id="cb83-18"><a href="#cb83-18" aria-hidden="true" tabindex="-1"></a><span class="st">  (.shards | length == $shards) and (.attempts | keys) == $files</span></span>
-<span id="cb83-19"><a href="#cb83-19" aria-hidden="true" tabindex="-1"></a><span class="st">&#39; &quot;$SUITE_RECEIPT&quot; &gt; /dev/null</span></span>
-<span id="cb83-20"><a href="#cb83-20" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb83-21"><a href="#cb83-21" aria-hidden="true" tabindex="-1"></a><span class="st"># Check every outbox record before consuming or acknowledging any proposal.</span></span>
-<span id="cb83-22"><a href="#cb83-22" aria-hidden="true" tabindex="-1"></a><span class="st">for proposal in &quot;$SUITE_STATE&quot;/proposals/*.json; do</span></span>
-<span id="cb83-23"><a href="#cb83-23" aria-hidden="true" tabindex="-1"></a><span class="st">  [ -f &quot;$proposal&quot; ] || continue</span></span>
-<span id="cb83-24"><a href="#cb83-24" aria-hidden="true" tabindex="-1"></a><span class="st">  id=${proposal##*/}</span></span>
-<span id="cb83-25"><a href="#cb83-25" aria-hidden="true" tabindex="-1"></a><span class="st">  id=${id%.json}</span></span>
-<span id="cb83-26"><a href="#cb83-26" aria-hidden="true" tabindex="-1"></a><span class="st">  jq -e --arg id &quot;$id&quot; &#39;</span></span>
-<span id="cb83-27"><a href="#cb83-27" aria-hidden="true" tabindex="-1"></a><span class="st">    def timestamp: type == &quot;string&quot; and</span></span>
-<span id="cb83-28"><a href="#cb83-28" aria-hidden="true" tabindex="-1"></a><span class="st">      (sub(&quot;\\.[0-9]+&quot;; &quot;&quot;) | sub(&quot;\\+00:00$&quot;; &quot;Z&quot;) | fromdateiso8601 | type == &quot;number&quot;);</span></span>
-<span id="cb83-29"><a href="#cb83-29" aria-hidden="true" tabindex="-1"></a><span class="st">    .id == $id and (.id | test(&quot;^[a-f0-9]{32}$&quot;)) and</span></span>
-<span id="cb83-30"><a href="#cb83-30" aria-hidden="true" tabindex="-1"></a><span class="st">    (.file | type == &quot;string&quot; and length &gt; 0) and</span></span>
-<span id="cb83-31"><a href="#cb83-31" aria-hidden="true" tabindex="-1"></a><span class="st">    (.status == &quot;open&quot; or .status == &quot;resolved&quot;) and</span></span>
-<span id="cb83-32"><a href="#cb83-32" aria-hidden="true" tabindex="-1"></a><span class="st">    all(.shas, .run_tags; type == &quot;array&quot; and length &gt; 0 and all(.[]; type == &quot;string&quot; and length &gt; 0)) and</span></span>
-<span id="cb83-33"><a href="#cb83-33" aria-hidden="true" tabindex="-1"></a><span class="st">    (.created_at | timestamp) and</span></span>
-<span id="cb83-34"><a href="#cb83-34" aria-hidden="true" tabindex="-1"></a><span class="st">    (if .status == &quot;open&quot; then (has(&quot;resolved_at&quot;) | not) else (.resolved_at | timestamp) end)</span></span>
-<span id="cb83-35"><a href="#cb83-35" aria-hidden="true" tabindex="-1"></a><span class="st">  &#39; &quot;$proposal&quot; &gt; /dev/null</span></span>
-<span id="cb83-36"><a href="#cb83-36" aria-hidden="true" tabindex="-1"></a><span class="st">done</span></span>
-<span id="cb83-37"><a href="#cb83-37" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb83-38"><a href="#cb83-38" aria-hidden="true" tabindex="-1"></a><span class="st"># Every receipt reference must exist and identify a recovered file.</span></span>
-<span id="cb83-39"><a href="#cb83-39" aria-hidden="true" tabindex="-1"></a><span class="st">for id in $(jq -r &#39;.proposal_ids // [] | .[]&#39; &quot;$SUITE_RECEIPT&quot;); do</span></span>
-<span id="cb83-40"><a href="#cb83-40" aria-hidden="true" tabindex="-1"></a><span class="st">  jq -e --slurpfile receipt &quot;$SUITE_RECEIPT&quot; --arg id &quot;$id&quot; &#39;</span></span>
-<span id="cb83-41"><a href="#cb83-41" aria-hidden="true" tabindex="-1"></a><span class="st">    .id == $id and (.file as $f | $receipt[0].recovered | has($f))</span></span>
-<span id="cb83-42"><a href="#cb83-42" aria-hidden="true" tabindex="-1"></a><span class="st">  &#39; &quot;$SUITE_STATE/proposals/$id.json&quot; &gt; /dev/null</span></span>
-<span id="cb83-43"><a href="#cb83-43" aria-hidden="true" tabindex="-1"></a><span class="st">done</span></span>
-<span id="cb83-44"><a href="#cb83-44" aria-hidden="true" tabindex="-1"></a><span class="st">[ &quot;$SUITE_SHA&quot; = &quot;$(git rev-parse HEAD)&quot; ]</span></span>
-<span id="cb83-45"><a href="#cb83-45" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_STATUS=$(git -c status.showUntrackedFiles=all status --porcelain --untracked-files=all --ignore-submodules=none)</span></span>
-<span id="cb83-46"><a href="#cb83-46" aria-hidden="true" tabindex="-1"></a><span class="st">[ -z &quot;$SUITE_STATUS&quot; ]</span></span>
-<span id="cb83-47"><a href="#cb83-47" aria-hidden="true" tabindex="-1"></a><span class="st">printf &#39;%s\n&#39; true</span></span>
-<span id="cb83-48"><a href="#cb83-48" aria-hidden="true" tabindex="-1"></a><span class="op">BASH</span></span></code></pre></div>
+<span id="cb83-4"><a href="#cb83-4" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_SHA=$(git rev-parse HEAD)</span></span>
+<span id="cb83-5"><a href="#cb83-5" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_STATUS=$(git status --porcelain)</span></span>
+<span id="cb83-6"><a href="#cb83-6" aria-hidden="true" tabindex="-1"></a><span class="st">[ -z &quot;$SUITE_STATUS&quot; ]</span></span>
+<span id="cb83-7"><a href="#cb83-7" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_FILES=$(python3 -B - &lt;&lt;&#39;PYTHON&#39;</span></span>
+<span id="cb83-8"><a href="#cb83-8" aria-hidden="true" tabindex="-1"></a><span class="st">import json</span></span>
+<span id="cb83-9"><a href="#cb83-9" aria-hidden="true" tabindex="-1"></a><span class="st">from pathlib import Path</span></span>
+<span id="cb83-10"><a href="#cb83-10" aria-hidden="true" tabindex="-1"></a><span class="st">print(json.dumps(sorted(p.name for p in Path(&#39;tests&#39;).glob(&#39;test_*.sh&#39;) if p.is_file())))</span></span>
+<span id="cb83-11"><a href="#cb83-11" aria-hidden="true" tabindex="-1"></a><span class="st">PYTHON</span></span>
+<span id="cb83-12"><a href="#cb83-12" aria-hidden="true" tabindex="-1"></a><span class="st">)</span></span>
+<span id="cb83-13"><a href="#cb83-13" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_RECEIPT=&quot;$SUITE_OUTPUT/suite-$SUITE_TAG-result.json&quot;</span></span>
+<span id="cb83-14"><a href="#cb83-14" aria-hidden="true" tabindex="-1"></a><span class="st">jq -e --arg sha &quot;$SUITE_SHA&quot; --arg tag &quot;$SUITE_TAG&quot; --arg project &quot;$SUITE_PROJECT&quot; \</span></span>
+<span id="cb83-15"><a href="#cb83-15" aria-hidden="true" tabindex="-1"></a><span class="st">  --argjson files &quot;$SUITE_FILES&quot; --argjson shards &quot;$SUITE_SHARDS&quot; &#39;</span></span>
+<span id="cb83-16"><a href="#cb83-16" aria-hidden="true" tabindex="-1"></a><span class="st">  . as $r |</span></span>
+<span id="cb83-17"><a href="#cb83-17" aria-hidden="true" tabindex="-1"></a><span class="st">  [.shards[].files[]] as $selected |</span></span>
+<span id="cb83-18"><a href="#cb83-18" aria-hidden="true" tabindex="-1"></a><span class="st">  [.attempts | to_entries[] | select(.value[0].outcome != &quot;PASS&quot;) | .key] | sort as $failed |</span></span>
+<span id="cb83-19"><a href="#cb83-19" aria-hidden="true" tabindex="-1"></a><span class="st">  $r |</span></span>
+<span id="cb83-20"><a href="#cb83-20" aria-hidden="true" tabindex="-1"></a><span class="st">  .schema_version == 1 and .sha == $sha and .tag == $tag and .project == $project and</span></span>
+<span id="cb83-21"><a href="#cb83-21" aria-hidden="true" tabindex="-1"></a><span class="st">  (.state == &quot;passed&quot; or .state == &quot;passed_after_serial_rerun&quot;) and</span></span>
+<span id="cb83-22"><a href="#cb83-22" aria-hidden="true" tabindex="-1"></a><span class="st">  ($files | length &gt; 0) and (.shards | length == $shards) and</span></span>
+<span id="cb83-23"><a href="#cb83-23" aria-hidden="true" tabindex="-1"></a><span class="st">  ($selected | sort) == $files and ($selected | unique | length) == ($selected | length) and</span></span>
+<span id="cb83-24"><a href="#cb83-24" aria-hidden="true" tabindex="-1"></a><span class="st">  (.attempts | keys) == $files and .not_attempted == [] and</span></span>
+<span id="cb83-25"><a href="#cb83-25" aria-hidden="true" tabindex="-1"></a><span class="st">  .first_pass_failures == $failed and ($failed | length &lt;= 5) and</span></span>
+<span id="cb83-26"><a href="#cb83-26" aria-hidden="true" tabindex="-1"></a><span class="st">  (.recovered | keys) == $failed and (.rerun_logs | keys) == $failed and</span></span>
+<span id="cb83-27"><a href="#cb83-27" aria-hidden="true" tabindex="-1"></a><span class="st">  .state == (if ($failed | length) == 0 then &quot;passed&quot; else &quot;passed_after_serial_rerun&quot; end) and</span></span>
+<span id="cb83-28"><a href="#cb83-28" aria-hidden="true" tabindex="-1"></a><span class="st">  all(.shards[]; . as $s |</span></span>
+<span id="cb83-29"><a href="#cb83-29" aria-hidden="true" tabindex="-1"></a><span class="st">    (.files | type == &quot;array&quot; and length &gt; 0) and (.log | type == &quot;string&quot; and length &gt; 0) and</span></span>
+<span id="cb83-30"><a href="#cb83-30" aria-hidden="true" tabindex="-1"></a><span class="st">    .exit_code == (if any(.files[]; . as $f | $r.attempts[$f][0].outcome != &quot;PASS&quot;) then 1 else 0 end) and</span></span>
+<span id="cb83-31"><a href="#cb83-31" aria-hidden="true" tabindex="-1"></a><span class="st">    all(.files[]; . as $f | $r.attempts[$f][0].log == $s.log)) and</span></span>
+<span id="cb83-32"><a href="#cb83-32" aria-hidden="true" tabindex="-1"></a><span class="st">  all(.attempts | to_entries[]; .key as $f | .value as $a |</span></span>
+<span id="cb83-33"><a href="#cb83-33" aria-hidden="true" tabindex="-1"></a><span class="st">    ($a | type == &quot;array&quot;) and $a[0].phase == &quot;parallel&quot; and</span></span>
+<span id="cb83-34"><a href="#cb83-34" aria-hidden="true" tabindex="-1"></a><span class="st">    (if $a[0].outcome == &quot;PASS&quot; then ($a | length) == 1</span></span>
+<span id="cb83-35"><a href="#cb83-35" aria-hidden="true" tabindex="-1"></a><span class="st">     else ($a | length) == 2 and $a[1].phase == &quot;serial&quot; and $a[1].outcome == &quot;PASS&quot; and</span></span>
+<span id="cb83-36"><a href="#cb83-36" aria-hidden="true" tabindex="-1"></a><span class="st">       $a[1].deadline == $a[0].deadline and $a[1].log == $r.rerun_logs[$f] and</span></span>
+<span id="cb83-37"><a href="#cb83-37" aria-hidden="true" tabindex="-1"></a><span class="st">       $r.recovered[$f] == &quot;failed_in_parallel_passed_serially&quot; end) and</span></span>
+<span id="cb83-38"><a href="#cb83-38" aria-hidden="true" tabindex="-1"></a><span class="st">    all($a[]; .file == $f and .cleanup_ok == true and</span></span>
+<span id="cb83-39"><a href="#cb83-39" aria-hidden="true" tabindex="-1"></a><span class="st">      (.outcome == &quot;PASS&quot; or .outcome == &quot;FAIL&quot; or .outcome == &quot;TIMEOUT&quot;) and</span></span>
+<span id="cb83-40"><a href="#cb83-40" aria-hidden="true" tabindex="-1"></a><span class="st">      (.deadline | type == &quot;number&quot; and . &gt; 0 and floor == .) and</span></span>
+<span id="cb83-41"><a href="#cb83-41" aria-hidden="true" tabindex="-1"></a><span class="st">      (.elapsed_seconds | type == &quot;number&quot; and . &gt;= 0 and isfinite) and</span></span>
+<span id="cb83-42"><a href="#cb83-42" aria-hidden="true" tabindex="-1"></a><span class="st">      (.log | type == &quot;string&quot; and length &gt; 0))) and</span></span>
+<span id="cb83-43"><a href="#cb83-43" aria-hidden="true" tabindex="-1"></a><span class="st">  (if ($failed | length) &gt; 0</span></span>
+<span id="cb83-44"><a href="#cb83-44" aria-hidden="true" tabindex="-1"></a><span class="st">   then (.proposal_ids | type == &quot;array&quot; and all(.[]; type == &quot;string&quot; and test(&quot;^[a-f0-9]{32}$&quot;)) and</span></span>
+<span id="cb83-45"><a href="#cb83-45" aria-hidden="true" tabindex="-1"></a><span class="st">     length == (unique | length))</span></span>
+<span id="cb83-46"><a href="#cb83-46" aria-hidden="true" tabindex="-1"></a><span class="st">   else (has(&quot;proposal_ids&quot;) | not) end)</span></span>
+<span id="cb83-47"><a href="#cb83-47" aria-hidden="true" tabindex="-1"></a><span class="st">&#39; &quot;$SUITE_RECEIPT&quot; &gt; /dev/null</span></span>
+<span id="cb83-48"><a href="#cb83-48" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb83-49"><a href="#cb83-49" aria-hidden="true" tabindex="-1"></a><span class="st"># Check every outbox record before consuming or acknowledging any proposal.</span></span>
+<span id="cb83-50"><a href="#cb83-50" aria-hidden="true" tabindex="-1"></a><span class="st">for proposal in &quot;$SUITE_STATE&quot;/proposals/*.json; do</span></span>
+<span id="cb83-51"><a href="#cb83-51" aria-hidden="true" tabindex="-1"></a><span class="st">  [ -f &quot;$proposal&quot; ] || continue</span></span>
+<span id="cb83-52"><a href="#cb83-52" aria-hidden="true" tabindex="-1"></a><span class="st">  id=${proposal##*/}</span></span>
+<span id="cb83-53"><a href="#cb83-53" aria-hidden="true" tabindex="-1"></a><span class="st">  id=${id%.json}</span></span>
+<span id="cb83-54"><a href="#cb83-54" aria-hidden="true" tabindex="-1"></a><span class="st">  jq -e --arg id &quot;$id&quot; &#39;</span></span>
+<span id="cb83-55"><a href="#cb83-55" aria-hidden="true" tabindex="-1"></a><span class="st">    def timestamp: type == &quot;string&quot; and</span></span>
+<span id="cb83-56"><a href="#cb83-56" aria-hidden="true" tabindex="-1"></a><span class="st">      (sub(&quot;\\.[0-9]+&quot;; &quot;&quot;) | sub(&quot;\\+00:00$&quot;; &quot;Z&quot;) | fromdateiso8601 | type == &quot;number&quot;);</span></span>
+<span id="cb83-57"><a href="#cb83-57" aria-hidden="true" tabindex="-1"></a><span class="st">    .id == $id and (.id | test(&quot;^[a-f0-9]{32}$&quot;)) and</span></span>
+<span id="cb83-58"><a href="#cb83-58" aria-hidden="true" tabindex="-1"></a><span class="st">    (.file | type == &quot;string&quot; and length &gt; 0) and</span></span>
+<span id="cb83-59"><a href="#cb83-59" aria-hidden="true" tabindex="-1"></a><span class="st">    (.status == &quot;open&quot; or .status == &quot;resolved&quot;) and</span></span>
+<span id="cb83-60"><a href="#cb83-60" aria-hidden="true" tabindex="-1"></a><span class="st">    all(.shas, .run_tags; type == &quot;array&quot; and length &gt; 0 and all(.[]; type == &quot;string&quot; and length &gt; 0)) and</span></span>
+<span id="cb83-61"><a href="#cb83-61" aria-hidden="true" tabindex="-1"></a><span class="st">    (.created_at | timestamp) and</span></span>
+<span id="cb83-62"><a href="#cb83-62" aria-hidden="true" tabindex="-1"></a><span class="st">    (if .status == &quot;open&quot; then (has(&quot;resolved_at&quot;) | not) else (.resolved_at | timestamp) end)</span></span>
+<span id="cb83-63"><a href="#cb83-63" aria-hidden="true" tabindex="-1"></a><span class="st">  &#39; &quot;$proposal&quot; &gt; /dev/null</span></span>
+<span id="cb83-64"><a href="#cb83-64" aria-hidden="true" tabindex="-1"></a><span class="st">done</span></span>
+<span id="cb83-65"><a href="#cb83-65" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb83-66"><a href="#cb83-66" aria-hidden="true" tabindex="-1"></a><span class="st"># Every receipt reference must exist and identify a recovered file.</span></span>
+<span id="cb83-67"><a href="#cb83-67" aria-hidden="true" tabindex="-1"></a><span class="st">for id in $(jq -r &#39;.proposal_ids // [] | .[]&#39; &quot;$SUITE_RECEIPT&quot;); do</span></span>
+<span id="cb83-68"><a href="#cb83-68" aria-hidden="true" tabindex="-1"></a><span class="st">  jq -e --slurpfile receipt &quot;$SUITE_RECEIPT&quot; --arg id &quot;$id&quot; &#39;</span></span>
+<span id="cb83-69"><a href="#cb83-69" aria-hidden="true" tabindex="-1"></a><span class="st">    .id == $id and (.file as $f | $receipt[0].recovered | has($f))</span></span>
+<span id="cb83-70"><a href="#cb83-70" aria-hidden="true" tabindex="-1"></a><span class="st">  &#39; &quot;$SUITE_STATE/proposals/$id.json&quot; &gt; /dev/null</span></span>
+<span id="cb83-71"><a href="#cb83-71" aria-hidden="true" tabindex="-1"></a><span class="st">done</span></span>
+<span id="cb83-72"><a href="#cb83-72" aria-hidden="true" tabindex="-1"></a><span class="st">[ &quot;$SUITE_SHA&quot; = &quot;$(git rev-parse HEAD)&quot; ]</span></span>
+<span id="cb83-73"><a href="#cb83-73" aria-hidden="true" tabindex="-1"></a><span class="st">SUITE_STATUS=$(git status --porcelain)</span></span>
+<span id="cb83-74"><a href="#cb83-74" aria-hidden="true" tabindex="-1"></a><span class="st">[ -z &quot;$SUITE_STATUS&quot; ]</span></span>
+<span id="cb83-75"><a href="#cb83-75" aria-hidden="true" tabindex="-1"></a><span class="st">printf &#39;%s\n&#39; true</span></span>
+<span id="cb83-76"><a href="#cb83-76" aria-hidden="true" tabindex="-1"></a><span class="op">BASH</span></span></code></pre></div>
 <p>Accept local green <strong>only when the entire verifier prints
 <code>true</code> and exits 0</strong>, as well as the suite command
 exiting 0. Missing, invalid, failed or cancelled receipts never qualify.
@@ -2545,15 +2570,6 @@ field.</p>
 proposal, then acknowledge it with its real ID:</p>
 <div class="sourceCode" id="cb84"><pre
 class="sourceCode sh"><code class="sourceCode bash"><span id="cb84-1"><a href="#cb84-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python3</span> <span class="at">-B</span> tests/run_suite.py <span class="at">--state-dir</span> <span class="st">&quot;</span><span class="va">$SUITE_STATE</span><span class="st">&quot;</span> <span class="at">--project</span> <span class="st">&quot;</span><span class="va">$SUITE_PROJECT</span><span class="st">&quot;</span> <span class="at">--resolve-proposal</span> ID</span></code></pre></div>
-<p>To check a later <code>HEAD</code> against the verified receipt, run
-<code>python3 -B scripts/suite_inherit.py "$SUITE_OUTPUT/suite-$SUITE_TAG-result.json" HEAD</code>
-in the same repository. Success exits 0 and prints
-<code>suite inherited from &lt;sha&gt;, tree &lt;tree&gt;, candidate &lt;resolved-candidate-sha&gt;</code>.
-Bind approval to the printed candidate commit. The helper exits 1 with a
-<code>refused:</code> reason for ambiguous refs, incomplete or
-contradictory results, older version 1 receipts without
-<code>tree</code> or any tree difference, including documentation
-edits.</p>
 <p>See the <a
 href="https://github.com/KaiaK808/bureau/blob/v3.13.1/tests/README.md#local-full-suite-and-serial-reruns">complete
 receipt/proposal contract</a>. Recovered green is an observed file-level
