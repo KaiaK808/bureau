@@ -16,6 +16,8 @@ from process_helpers import process_group_running
 
 
 TIMING_HEADER = 'test_file\telapsed_seconds\toutcome\tos\n'
+DEADLINE_FLOOR_SECONDS = 600
+DEADLINE_FACTOR = 3
 
 
 def runner_os():
@@ -37,6 +39,10 @@ def expected_seconds(name, weights, os_name):
     # Unmeasured files use the other OS, or 60s Linux / 120s macOS.
     ubuntu = ubuntu if ubuntu is not None else ((macos + 1) // 2 if macos is not None else 60)
     return (macos if macos is not None else 2 * ubuntu) if os_name == 'macOS' else ubuntu
+
+
+def file_wait_scale(deadline, expected):
+    return max(1.0, min(DEADLINE_FACTOR, deadline / max(expected, 1)))
 
 
 def timeout_override():
@@ -93,7 +99,7 @@ def reset_test_signals():
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
 
 
-def run_file(name, timeout, log, evidence=None):
+def run_file(name, timeout, log, evidence=None, wait_scale=None):
     started = time.monotonic()
     outcome = 'FAIL'
     if evidence is not None:
@@ -103,6 +109,8 @@ def run_file(name, timeout, log, evidence=None):
     # A nested runner inside a test must never write into this run's records.
     child_env = {k: v for k, v in os.environ.items() if k != 'BUREAU_TEST_RESULTS'}
     child_env['PYTHONDONTWRITEBYTECODE'] = '1'
+    if wait_scale is not None:
+        child_env['BUREAU_TEST_WAIT_SCALE'] = f'{wait_scale:g}'
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}) if evidence is not None else None
     try:
         child = subprocess.Popen(['bash', name], stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
@@ -159,7 +167,9 @@ def main(names):
         records.write(TIMING_HEADER)
         records.flush()
         for name in names:
-            timeout = override if override is not None else max(600, 3 * expected_seconds(name, weights, os_name))
+            expected = expected_seconds(name, weights, os_name)
+            timeout = override if override is not None else max(DEADLINE_FLOOR_SECONDS, DEADLINE_FACTOR * expected)
+            wait_scale = file_wait_scale(timeout, expected)
             if not Path(name).is_file():
                 if 'BUREAU_TEST_RESULTS' in os.environ:
                     append_result(name, 'MISSING', 0, timeout, dict(cleanup_ok=True))
@@ -168,10 +178,10 @@ def main(names):
             with tempfile.TemporaryFile(mode='w+', errors='replace') as log:
                 if 'BUREAU_TEST_RESULTS' in os.environ:
                     evidence = {}
-                    outcome, elapsed = run_file(name, timeout, log, evidence)
+                    outcome, elapsed = run_file(name, timeout, log, evidence, wait_scale=wait_scale)
                     append_result(name, outcome, elapsed, timeout, evidence)
                 else:
-                    outcome, elapsed = run_file(name, timeout, log)
+                    outcome, elapsed = run_file(name, timeout, log, wait_scale=wait_scale)
                 records.write(f'{name}\t{elapsed:.6f}\t{outcome}\t{os_name}\n')
                 records.flush()
                 if outcome == 'TIMEOUT':

@@ -12,10 +12,40 @@ from unittest.mock import Mock, patch
 
 from process_helpers import (PIPELINE_TIMEOUT_SECONDS, communicate_until,
                              process_group_running, process_running, running_processes,
-                             wait_for_processes_exit)
+                             scaled_seconds, wait_for_processes_exit, wait_limit_text, wait_scale)
 
 
 class DeadlineWaits(unittest.TestCase):
+    def test_wait_scale_defaults_to_one_and_multiplies_seconds(self):
+        with patch.dict(os.environ):
+            os.environ.pop('BUREAU_TEST_WAIT_SCALE', None)
+            self.assertEqual(wait_scale(), 1.0)
+            self.assertEqual(scaled_seconds(60), 60)
+            os.environ['BUREAU_TEST_WAIT_SCALE'] = '2.5'
+            self.assertEqual(wait_scale(), 2.5)
+            self.assertEqual(scaled_seconds(60), 150)
+
+    def test_invalid_wait_scale_names_variable_and_value(self):
+        for raw in ('', '0', '0.5', '-1', 'nan', 'inf', 'x'):
+            with self.subTest(raw=raw), patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE=raw):
+                with self.assertRaises(ValueError) as caught:
+                    wait_scale()
+                self.assertIn('BUREAU_TEST_WAIT_SCALE', str(caught.exception))
+                self.assertIn(repr(raw), str(caught.exception))
+
+    def test_wait_limit_text(self):
+        with patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='3'):
+            self.assertEqual(wait_limit_text('probe', 60), 'probe: limit 180s (60s x wait scale 3)')
+
+    def test_scaled_wait_call_sites(self):
+        tests = Path(__file__).resolve().parent
+        dispatcher = (tests / 'dispatcher_test.py').read_text()
+        supervisor = dispatcher.split('def inherited_lane_supervisor(', 1)[1].split('def test_', 1)[0]
+        self.assertRegex(supervisor, r"self\.wait_for\([^\n]*'TST-2'[^\n]*timeout=120,\s*label='TST-2 lane start after TST-1 release'\)")
+        controls = (tests / 'review_convergence_negative_controls.py').read_text()
+        call = controls.split('completed = mutation_caught(', 1)[1].split('except AssertionError', 1)[0]
+        self.assertIn('timeout=scaled_seconds(CONTROL_SECONDS)', call)
+
     def test_pipeline_can_finish_after_old_command_bound_without_losing_output(self):
         child = Mock()
         def communicate(timeout):

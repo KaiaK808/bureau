@@ -132,6 +132,8 @@ all file deadlines with a positive integer in seconds. Expiry prints `TIMEOUT`,
 sends TERM then KILL after one second, counts a failure and continues. Background
 group members are stopped even after a successful test.
 
+The runner exports `BUREAU_TEST_WAIT_SCALE` for each file as its deadline divided by its estimated runtime, clamped to 1 through 3. Labelled waits scale by this factor. Direct runs with the variable unset keep their original limits.
+
 Test files start with default SIGINT, SIGQUIT and SIGHUP dispositions, so starting
 the suite in the background or under `nohup` no longer changes results. The
 runner's own Ctrl-C handling without `BUREAU_TEST_RESULTS` is unchanged: it exits

@@ -44,7 +44,7 @@ class RunDeadlinesTests(unittest.TestCase):
                               env={**self.env, **changes}, text=True, capture_output=True, timeout=15)
 
     def cleanup_groups(self):
-        for name in ('hang.group', 'child.group'):
+        for name in ('hang.group', 'child.group', 'sleep.group'):
             path = self.fixture / name
             if path.exists():
                 try: os.killpg(int(path.read_text()), signal.SIGKILL)
@@ -320,7 +320,7 @@ echo "orphan $pid survived its kill"; exit 1
 
     def test_sleep_past_deadline_fails(self):
         # The sleeper outlives the deadline by far, so a descheduled runner still sees it running.
-        self.plant('test_sleep.sh', 'exec sleep 60\n')
+        self.plant('test_sleep.sh', 'echo $$ > sleep.group\nexec sleep 60\n')
         completed = subprocess.run(
             [sys.executable, '-I', 'run_test_files.py', 'test_sleep.sh'],
             cwd=self.fixture, env=dict(self.env, RUNNER_OS='Linux', BUREAU_TEST_FILE_TIMEOUT='1'),
@@ -331,14 +331,14 @@ echo "orphan $pid survived its kill"; exit 1
         self.assertIn('FAIL  test_sleep.sh', lines, completed.stdout)
 
     def test_weighted_defaults_use_os_estimates_and_floor(self):
-        names = ['test_linux.sh', 'test_macos.sh', 'test_small.sh', 'test_unknown.sh']
+        names = ['test_linux.sh', 'test_macos.sh', 'test_both.sh', 'test_small.sh', 'test_unknown.sh']
         for name in names:
             self.plant(name, 'exit 0\n')
-        measured = dict(zip(names, [(300, None), (None, 501), (1, 1)]))
+        measured = dict(zip(names, [(300, None), (None, 501), (300, 500), (1, 1)]))
         previous = Path.cwd()
         try:
             os.chdir(self.fixture)
-            for os_name, deadlines in (('Linux', [900, 753, 600, 600]), ('macOS', [1800, 1503, 600, 600])):
+            for os_name, deadlines in (('Linux', [900, 753, 900, 600, 600]), ('macOS', [1800, 1503, 1500, 600, 600])):
                 with self.subTest(os=os_name), patch.dict(os.environ, {'RUNNER_OS':os_name}, clear=True), \
                         patch.object(runner, 'read_weights', return_value=measured), \
                         patch.object(runner, 'run_file', return_value=('PASS', .1)) as run, redirect_stdout(io.StringIO()):
@@ -367,6 +367,36 @@ echo "orphan $pid survived its kill"; exit 1
         measured, other = (linux, macos) if row['os'] == 'Linux' else (macos, linux)
         self.assertGreaterEqual(int(measured), 1)
         self.assertEqual(other, '-')
+
+    def test_runner_exports_file_wait_scale(self):
+        self.weights.write_text('test_weighted.sh\t300\t500\n')
+        scale = self.fixture / 'scale'
+        for name in ('test_weighted.sh', 'test_unweighted.sh'):
+            self.plant(name, 'echo "${BUREAU_TEST_WAIT_SCALE-unset}" > scale\n')
+        env = dict(self.env, RUNNER_OS='Linux')
+        for key in ('BUREAU_TEST_FILE_TIMEOUT', 'BUREAU_TEST_WAIT_SCALE', 'BUREAU_TEST_RESULTS'):
+            env.pop(key, None)
+        # Exercise the one-second override without giving a real shell only one second to start.
+        self.assertEqual(runner.file_wait_scale(1, 300), 1)
+        cases = (
+            ('test_weighted.sh', {}, '3'),
+            ('test_weighted.sh', {'BUREAU_TEST_FILE_TIMEOUT': '600'}, '2'),
+            ('test_weighted.sh', {'BUREAU_TEST_FILE_TIMEOUT': '1200'}, '3'),
+            ('test_weighted.sh', {'BUREAU_TEST_FILE_TIMEOUT': '300'}, '1'),
+            ('test_weighted.sh', {'BUREAU_TEST_WAIT_SCALE': '9'}, '3'),
+            ('test_unweighted.sh', {}, '3'),
+        )
+        for record in (False, True):
+            if record:
+                env['BUREAU_TEST_RESULTS'] = str(self.fixture / 'results')
+            for name, changes, expected in cases:
+                with self.subTest(file=name, changes=changes, record=record):
+                    scale.unlink(missing_ok=True)
+                    completed = subprocess.run([sys.executable, '-I', 'run_test_files.py', name],
+                                               cwd=self.fixture, env={**env, **changes}, text=True,
+                                               capture_output=True, timeout=15)
+                    self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+                    self.assertEqual(scale.read_text().strip(), expected)
 
     def update(self, *paths):
         return subprocess.run([sys.executable, '-I', str(ROOT / 'tests/update_shard_weights.py'),

@@ -5,8 +5,10 @@ import sys
 import tempfile
 
 from mutation_checks import mutation_caught
+from process_helpers import scaled_seconds, wait_limit_text
 
 ROOT = Path(__file__).resolve().parents[1]
+CONTROL_SECONDS = 60
 sources = {key: (ROOT / 'templates/scripts' / name).read_text() for key, name in (
     ('BUREAU_TEST_REVIEW_SCRIPT', 'code-review-pipeline.sh'), ('BUREAU_TEST_REVIEW_CONFIG', 'bureau-config.sh'))}
 controls = (
@@ -34,9 +36,13 @@ with tempfile.TemporaryDirectory(prefix='bureau-pr8-controls-') as scratch:
         source = sources[env_key]
         if source.count(old) != 1: raise SystemExit('CONTROL PATCH FAILED: ' + name)
         path = Path(scratch).resolve() / (name + '.sh'); path.write_text(source.replace(old, new))
-        completed = mutation_caught([sys.executable, str(ROOT / 'tests/review_convergence_test.py'), test],
-                                    env={env_key:str(path)}, originals={path:source.encode()},
-                                    timeout=60,expected=expected)
+        try:
+            completed = mutation_caught([sys.executable, str(ROOT / 'tests/review_convergence_test.py'), test],
+                                        env={env_key:str(path)}, originals={path:source.encode()},
+                                        timeout=scaled_seconds(CONTROL_SECONDS), expected=expected)
+        except AssertionError as error:
+            raise SystemExit('CONTROL ERROR: ' + name + ': '
+                             + wait_limit_text('negative control ' + name, CONTROL_SECONDS) + '\n' + str(error))
         if (completed.returncode != 1 or expected not in completed.stderr
                 or re.search(r'FAILED \(failures=[1-9][0-9]*\)\s*$', completed.stderr) is None):
             raise SystemExit('CONTROL FAILED TO DETECT REGRESSION: ' + name + '\n' + completed.stdout + completed.stderr)
