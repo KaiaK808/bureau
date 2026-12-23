@@ -137,16 +137,16 @@ def check_git_environment():
             raise ValueError(f'{key} must be unset')
 
 
-def git_result(*args):
-    return subprocess.run(['git', '-C', str(ROOT), '--no-replace-objects', *args],
+def git_result(*args, root=ROOT):
+    return subprocess.run(['git', '-C', str(root.resolve()), '--no-replace-objects', *args],
                           env={**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'LC_ALL': 'C'},
                           capture_output=True, timeout=15)
 
 
-def git(*args):
-    result = git_result(*args)
+def git(*args, root=ROOT):
+    result = git_result(*args, root=root)
     result.check_returncode()
-    return os.fsdecode(result.stdout).rstrip('\n')
+    return os.fsdecode(result.stdout).removesuffix('\n')
 
 
 def tracked_tests(sha):
@@ -154,18 +154,33 @@ def tracked_tests(sha):
     return sorted(p.removeprefix('tests/') for p in paths if re.fullmatch(r'tests/test_[^/]*\.sh', p))
 
 
-def integrity(sha):
-    if git('config', '--type=bool', '--default=false', 'core.sparseCheckout') != 'false':
+def check_checkout(root, sha=None):
+    top = git('rev-parse', '--show-toplevel', root=root)
+    if Path(top).resolve() != root.resolve():
+        raise ValueError('Git top level differs from checkout root (check core.worktree)')
+    if git('config', '--type=bool', '--default=false', 'core.sparseCheckout', root=root) != 'false':
         raise ValueError('sparse checkout is enabled')
-    for entry in git('ls-files', '-v', '-z').split('\0'):
+    for entry in git('ls-files', '-v', '-z', root=root).split('\0'):
         if entry.startswith('S '):
             raise ValueError('index contains skip-worktree entries')
         if entry[:1].islower():
             raise ValueError('index contains assume-unchanged entries')
-    if (git('rev-parse', 'HEAD') != sha
+    if ((sha is not None and git('rev-parse', 'HEAD', root=root) != sha)
             or git('-c', 'status.showUntrackedFiles=all', 'status', '--porcelain',
-                   '--untracked-files=all', '--ignore-submodules=none')):
+                   '--untracked-files=all', '--ignore-submodules=none', root=root)):
         raise ValueError('HEAD changed or worktree is dirty')
+
+
+def integrity(sha):
+    check_checkout(ROOT, sha)
+    # foreach visits only populated submodules. Keep paths relative to the runner even at depth.
+    paths = git('submodule', '--quiet', 'foreach', '--recursive', r'printf "%s\0" "$displaypath"')
+    for path in paths.split('\0'):
+        if path:
+            try:
+                check_checkout(ROOT / path)
+            except ValueError as error:
+                raise ValueError(f'submodule {path!r}: {error}') from error
 
 
 def valid_record(row):

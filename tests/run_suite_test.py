@@ -48,9 +48,7 @@ class SuiteFixture(unittest.TestCase):
                         GIT_CONFIG_GLOBAL=os.devnull, RUNNER_OS='Linux',
                         SUITE_EVENTS=str(self.base / 'events'), SUITE_ONCE=str(self.base / 'once'),
                         **git_maintenance.OFF_ENV)
-        self.git('init', '-q', '--template=')
-        self.git('config', 'user.name', 'Fixture')
-        self.git('config', 'user.email', 'fixture@example.invalid')
+        self.init_repo(self.repo)
         self.plant('test_a.sh', 'exit 0\n')
         self.plant('test_b.sh', 'exit 0\n')
         self.weights()
@@ -66,6 +64,11 @@ class SuiteFixture(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(['git', '-C', str(self.repo), *args], env=self.env,
                                        text=True, stderr=subprocess.STDOUT, timeout=5).strip()
+
+    def init_repo(self, path):
+        self.git('init', '-q', '--template=', str(path))
+        self.git('-C', str(path), 'config', 'user.name', 'Fixture')
+        self.git('-C', str(path), 'config', 'user.email', 'fixture@example.invalid')
 
     def plant(self, name, body):
         (self.tests / name).write_text(body)
@@ -143,6 +146,42 @@ class SuiteTests(SuiteFixture):
         self.assertEqual(result['reason'], reason)
         self.assertEqual(result['shards'], [])
 
+    def test_core_worktree_redirect_hides_passing_edit(self):
+        self.plant('test_a.sh', 'exit 1\n')
+        self.commit()
+        other = self.copy_repo()
+        self.plant('test_a.sh', 'exit 0\n')
+        self.git('config', 'core.worktree', str(other))
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assert_refused_before_launch('Git top level differs from checkout root (check core.worktree)')
+
+    def test_core_worktree_redirect_during_run(self):
+        self.plant('test_a.sh', 'git config core.worktree "$SUITE_OTHER"\n')
+        self.commit()
+        child, result = self.run_suite(env={'SUITE_OTHER': str(self.copy_repo())})
+        self.assert_state(child, result, 'invalid', 2)
+        self.assertEqual(result['reason'], 'Git top level differs from checkout root (check core.worktree)')
+        self.assert_no_rerun(result)
+
+    def test_core_worktree_points_to_checkout(self):
+        self.commit()
+        self.git('config', 'core.worktree', str(self.repo))
+        child, result = self.run_suite()
+        self.assert_state(child, result, 'passed', 0)
+
+    def test_symlinked_linked_worktree(self):
+        self.commit()
+        linked = self.base / 'linked'
+        self.git('worktree', 'add', '-q', '--detach', str(linked), 'HEAD')
+        alias = self.base / 'alias'
+        alias.symlink_to(linked, target_is_directory=True)
+        self.tests = alias / 'tests'
+        child, result = self.run_suite(cwd=alias)
+        self.assert_state(child, result, 'passed', 0)
+        # The script resolves its own path at import. Exercise the comparison with the alias too.
+        with patch.dict(os.environ, self.env, clear=True):
+            suite.check_checkout(alias)
+
     def test_sparse_checkout_missing_failing_test(self):
         self.plant('test_hidden.sh', 'exit 1\n')
         self.commit()
@@ -193,6 +232,76 @@ class SuiteTests(SuiteFixture):
         (nested / 'untracked').write_text('dirty')
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assert_refused_before_launch('HEAD changed or worktree is dirty')
+
+    def add_submodule(self, *, nested=False):
+        local = ('-c', 'protocol.file.allow=always', 'submodule')
+        source = self.base / 'source'
+        self.init_repo(source)
+        (source / 'check.sh').write_text('exit 1\n')
+        self.git('-C', str(source), 'add', 'check.sh')
+        self.git('-C', str(source), 'commit', '-qm', 'failing check')
+        if nested:
+            parent = self.base / 'parent'
+            self.init_repo(parent)
+            self.git('-C', str(parent), *local, 'add', '-q', str(source), 'inner')
+            self.git('-C', str(parent), 'commit', '-qm', 'pin inner module')
+            source = parent
+        self.git(*local, 'add', '-q', str(source), 'a module')
+        if nested:
+            self.git(*local, 'update', '--init', '--recursive')
+        return 'a module/inner' if nested else 'a module'
+
+    def assert_hidden_submodule_edit_refused(self, flag, *, nested=False):
+        path = self.add_submodule(nested=nested)
+        self.plant('test_a.sh', f'bash "../{path}/check.sh"\n')
+        self.commit()
+        self.git('-C', path, 'update-index', '--' + flag, 'check.sh')
+        (self.repo / path / 'check.sh').write_text('exit 0\n')
+        self.assertEqual(self.git('status', '--porcelain', '--ignore-submodules=none'), '')
+        self.assert_refused_before_launch(f'submodule {path!r}: index contains {flag} entries')
+
+    def test_submodule_assume_unchanged(self):
+        self.assert_hidden_submodule_edit_refused('assume-unchanged')
+
+    def test_submodule_skip_worktree(self):
+        self.assert_hidden_submodule_edit_refused('skip-worktree')
+
+    def test_nested_submodule_hidden_edit(self):
+        self.assert_hidden_submodule_edit_refused('assume-unchanged', nested=True)
+
+    def test_submodule_core_worktree_redirect(self):
+        path = self.add_submodule()
+        self.commit()
+        child, result = self.run_suite('clean')
+        self.assert_state(child, result, 'passed', 0)
+        self.git('-C', path, 'config', 'core.worktree', str(self.base / 'source'))
+        (self.repo / path / 'check.sh').write_text('exit 0\n')
+        self.assertEqual(self.git('status', '--porcelain', '--ignore-submodules=none'), '')
+        self.assert_refused_before_launch(
+            f'submodule {path!r}: Git top level differs from checkout root (check core.worktree)')
+
+    def test_submodule_sparse_checkout(self):
+        path = self.add_submodule()
+        self.commit()
+        self.git('-C', path, 'sparse-checkout', 'set', '--no-cone', '/*', '!/check.sh')
+        self.assertFalse((self.repo / path / 'check.sh').exists())
+        self.assert_refused_before_launch(f'submodule {path!r}: sparse checkout is enabled')
+
+    def test_submodule_config_cannot_hide_untracked_file(self):
+        path = self.add_submodule()
+        self.commit()
+        self.git('-C', path, 'config', 'status.showUntrackedFiles', 'no')
+        (self.repo / path / 'extra').write_text('dirty')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assert_refused_before_launch('HEAD changed or worktree is dirty')
+
+    def test_uninitialized_submodule_is_allowed(self):
+        path = self.add_submodule()
+        self.commit()
+        self.git('submodule', 'deinit', '-q', '--', path)
+        self.assertTrue(self.git('submodule', 'status').startswith('-'))
+        child, result = self.run_suite()
+        self.assert_state(child, result, 'passed', 0)
 
     def test_git_overrides_pointing_elsewhere(self):
         other = self.failing_checkout()
