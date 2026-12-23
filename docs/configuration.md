@@ -456,14 +456,14 @@ Ticket budgets are off by default. They cover every provider attempt for the iss
 {
   "agents": {
     "ticket_budget": {
-      "tokens": 200000,
-      "provider_calls": 20,
-      "wall_seconds": 14400,
+      "tokens": 400000000,
+      "provider_calls": 100,
+      "wall_seconds": 72000,
       "allow_unknown_usage": false
     },
     "ticket_progress": {
       "enabled": true,
-      "max_non_improving_turns": 2,
+      "max_non_improving_turns": 8,
       "contract": {
         "fulfilled_requirements": {
           "required-behavior": {"command_id": "repo.test_command", "command": "bash tests/acceptance.sh"}
@@ -478,6 +478,8 @@ Ticket budgets are off by default. They cover every provider attempt for the iss
 }
 ```
 
+The example uses the scale measured for the [recommended caps below](#recommended-caps-for-unattended-runs), and you can omit any budget dimension, including tokens.
+
 Each dimension is independently optional; absent/null/0 disables it. Wrong types, unknown keys, negative/nonfinite limits or invalid contracts refuse execution with 24. Tokens/calls require integers; wall seconds may be fractional. Auth/help probes, deterministic shell checks and conflict-resolution validation receipts are not paid provider attempts; only identities admitted through the ticket ledger count. Wall time sums provider intervals, including concurrent calls, excluding idle queue time. Tokens include input/output plus Claude's disjoint cache-read/cache-creation input. Codex cached input is already included in input tokens. Every required counter must be reported; otherwise the attempt and aggregate token total stay unknown. Every valid reported counter still contributes to the known lower bound. Accounting is independent of `session.cost_tracking`.
 
 `allow_unknown_usage: true` explicitly permits unreported tokens, retaining null totals and enforcing the known lower bound. It does not relax call/time limits or lost-accounting holds. Failed/invalid/timed-out attempts count too. Every provider turn needs completed usage: a measured turn followed by a failed, interrupted or truncated turn makes the whole attempt unknown. Abandoned attempts retain unknown usage and their open wall interval counts conservatively. A live adapter's birth identity postpones its unknown-usage decision until completion. Thresholds use `>=`. Call slots are reserved atomically before paid work; token/time limits can overshoot by already admitted concurrent calls. Existing stage timeouts still apply.
@@ -486,9 +488,44 @@ Progress is a separate opt-in policy. A turn is one completed background work st
 
 The dispatcher's lane cap is the batch concurrency cap, `agents.parallel_lanes`, also used by `orchestrate.sh --execute`; there is no separate batch-budget knob. Lane limits bound simultaneous tickets; ticket budgets bound each ticket's spending. The legacy absent-setting defaults remain two dispatch lanes and three explicit batch lanes.
 
+<a id="ticket-ledger"></a>
+
 Inspect with `python3 -I scripts/bureau-ticket.py --repo . --issue TEAM-123 status`. Authoritative records live under `<common-git-dir>/bureau/tickets/TEAM-123.json`, outside prunable evidence. A sibling `TEAM-123.attempts.json` retains only ledger-admitted attempt identities. When either policy is enabled, initialization durably writes `<common-git-dir>/bureau/ticket-witnesses/TEAM-123.json` before creating the ledger. Existing admission history is preserved and carried into the initial ledger even if the optional ledger was deleted: retained identities spend call slots, missing token measurements remain unknown, and missing wall intervals count conservatively from the epoch. This marker is separate runtime state outside provider-writable worktrees, including for progress without provider calls. With a policy enabled and a witness present, a missing, empty or unreadable ledger, or missing admitted attempt rows, stops with 25 / `budget`, `accounting_lost: true`, even with unknown usage allowed. Keep the ledger, admission history and witness across cleanup. Receipts of any age or type never witness accounting loss or add paid attempts; old receipts without a ledger do not stop an upgraded repository with configuration `{}`. With a policy enabled, invalid ledgers, including invalid nested stop reasons/exit pairs, fail closed with 24. With both policies disabled, accounting I/O errors, malformed/truncated JSON and invalid accounting types warn without changing checkpoint or runtime finalization exits; accounting-loss policy holds are disabled too.
 
 To resume, stop drivers, inspect preserved work and the ledger, reconcile ownership, and raise an exhausted limit if appropriate. A deliberate new lifetime allowance/progress reset requires `python3 -I scripts/bureau-ticket.py --repo . --issue TEAM-123 reset --acknowledge-accounting-loss`, outside a run environment and with no ticket ownership claim. Then clear the ticket's dispatcher skip/human hold. Deleting or emptying a witnessed ledger is not a reset command. Separate clones/hosts and calls bypassing Bureau's adapter are outside this local contract. Compare installed drift, resync all scripts together including `bureau-ticket.py`, and restart drivers before enabling. Tests use fake providers/services, real Git and per-guard negative controls; live adopter/provider qualification remains outstanding. See the [stop protocol](stage-protocol.md#ticket-budget-and-progress-stops).
+
+### Recommended caps for unattended runs
+
+The silence watchdog (`agents.<stage>.silence_timeout_seconds: 0`), every dimension of `agents.ticket_budget` and the progress policy (`agents.ticket_progress.enabled: false`) are off by default. The per-call limit (`timeout_seconds`, 3600 s) and the implementation loop limits (`BUREAU_IMPL_ITER_TIMEOUT` and `BUREAU_IMPL_TOTAL_TIMEOUT`) still apply. Bureau keeps these caps optional because tight limits can stop healthy work and the right values depend on the repository.
+
+```json
+{
+  "agents": {
+    "providers": {
+      "claude": {
+        "silence_timeout_seconds": 1800,
+        "silence_child_timeout_seconds": 3600
+      },
+      "codex": {
+        "silence_timeout_seconds": 1800,
+        "silence_child_timeout_seconds": 3600
+      }
+    },
+    "ticket_budget": {
+      "provider_calls": 100,
+      "wall_seconds": 72000
+    }
+  }
+}
+```
+
+**Measured basis.** From 2026-11-15 to 2026-12-23, one adopting repository recorded 2,057 provider calls across 76 tickets in Claude and Codex stages. The longest gap between transcript events in a completed call was 1,125 s in a spec stage. The longest such gap for Codex was 322 s. Of the 45 calls that hit the wall-clock limit, only 5 had transcripts. The longest gap in those transcripts was 584 s. The logs cannot establish whether the other 40 calls went silent. Per ticket, the median was 25 provider calls, the 90th percentile was 45 and the maximum was 58. Summed provider wall time per ticket had a median of 8,041 s, a 90th percentile of 20,866 s and a maximum of 33,761 s. Reported token totals per ticket had a median of 48 million and a maximum of 212 million. On 36 of 76 tickets, at least one call lacked usage data. Stage attempts per ticket had a median of 13 and a maximum of 33.
+
+**Silence.** A window of 1800 s leaves room above the longest healthy gap observed. Allow 3600 s while an identified tool child is alive. Transcript gaps only approximate the gaps between useful events that the watchdog tracks. Enabling it switches Claude stages to `--output-format stream-json` with `--verbose --include-partial-messages`. Resync the complete scripts scope, including `bureau-activity.py`, and restart drivers before enabling it. Local tests use fake providers, so run one bounded live stage before leaving runs unattended. When the watchdog detects silence, the stage exits with 25 and holds the ticket. The watchdog guards against silent hangs. The 5 timed-out calls with transcripts showed no such hang, and long, busy calls can still reach their wall-clock limit.
+
+**Ticket budget.** Start with 100 provider calls and 72,000 s of summed provider wall time, about 1.7 and 2.1 times the measured maxima, respectively. These limits stop a looping ticket while leaving room for long, healthy runs. Leave the token limit off. With `allow_unknown_usage: false`, one call without usage data stops a ticket with a token limit. That would have stopped about half the sample (36 of 76 tickets). If you need a token limit, measure your own totals and choose `allow_unknown_usage` deliberately. Enabling any budget dimension makes the [ticket ledger](#ticket-ledger) authoritative. Losing it then stops the ticket with exit 25.
+
+**Progress.** Leave `agents.ticket_progress` off unless the repository has a contract whose gate commands prove its requirements. If you enable the policy with an empty contract, it stalls after two completed turns at the default threshold. Spec, spec review, implementation and up to three rounds of review rework (`agents.max_review_cycles` defaults to 3) can pass before a new fact qualifies. Once the gates are in place, start with `max_non_improving_turns: 8` and adjust it based on the output of `python3 -I scripts/bureau-ticket.py --repo . --issue TEAM-123 status`. The starting value of 8 comes from the stage sequence. The logs contain no progress facts, so this threshold could not be measured.
 
 ### Advisory lesson budgets
 

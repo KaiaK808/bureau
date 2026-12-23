@@ -93,6 +93,12 @@ These optional settings remain off by default and affect background calls. See [
 
 Changing a runtime flag does not install its optional tools or rewrite project instructions. Roll back through `--update` or a reviewed configuration edit; asset resync is separate.
 
+## Stuck-run caps
+
+The silence watchdog, ticket budget and progress policy are off by default. Only the 3600 s per-call limit and the implementation loop limits apply. For unattended runs, resync all scripts and restart drivers before enabling the watchdog. Set `agents.providers.<runner>.silence_timeout_seconds: 1800` with `silence_child_timeout_seconds: 3600` for a live tool child.
+
+Under `agents.ticket_budget`, set `provider_calls: 100` and `wall_seconds: 72000`. Leave `agents.ticket_progress` off without a contract whose gates prove the requirements. A stop under any of these caps exits with 25 and holds the ticket. Inspect it with `python3 -I scripts/bureau-ticket.py --repo . --issue TEAM-123 status`. See [recommended caps for unattended runs](configuration.md#recommended-caps-for-unattended-runs).
+
 ## Needs-human recovery
 
 Read the issue's latest blocker comment, the owning run and stage log:
