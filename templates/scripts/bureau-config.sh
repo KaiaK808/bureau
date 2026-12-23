@@ -641,8 +641,7 @@ bureau_open_pr_number() {
 # bytes included) is ONE JSON object, that object carries a non-empty object
 # `data` in which no requested root field is null, it has no non-empty `errors`,
 # and — where the caller names one — the answer has the shape the caller reads.
-# Any other answer is unusable, gets exactly one fault class from the fixed list
-# (no-response, not-json, graphql-errors, no-data) and is retried after a wait.
+# Each unusable answer has one fault class (rate-limited, no-response, not-json, graphql-errors, no-data).
 # If it stays unusable the fetch prints NOTHING and returns
 # $BUREAU_EXIT_LINEAR_UNUSABLE; no answer text and no key travels in a message.
 #
@@ -670,12 +669,14 @@ bureau_open_pr_number() {
 # Settings (first usable wins): environment (and therefore .env) →
 # .bureau.json `.linear.retry.*` → default. Defaults: three retries, waiting
 # 10, 30 and 60 seconds. Zero retries and a wait of 0 are valid.
-# The time limit of one request comes the same way from
-# BUREAU_LINEAR_MAX_TIME / `.linear.request.max_time` (1 to 300 s, default 30)
-# and BUREAU_LINEAR_CONNECT_TIMEOUT / `.linear.request.connect_timeout` (1 to
-# 60 s, default 10). With the defaults a fetch that stays unusable gives up
-# after at most 4 attempts × 30 s + 10 + 30 + 60 s of waiting = 220 s; with
-# every setting at its maximum after 11 × 300 s + 10 × 600 s = 9,300 s.
+# BUREAU_LINEAR_MAX_TIME / .linear.request.max_time limits each request to 1 to 300 s (default 30).
+# BUREAU_LINEAR_CONNECT_TIMEOUT / .linear.request.connect_timeout limits the connection to 1 to 60 s (default 10).
+# Without rate limits the defaults allow four requests of up to 30 s and 100 s of sleeps.
+#
+# HTTP 429 or a RATELIMITED error uses a separate wait budget per fetch, even with zero ordinary retries.
+# BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT / .linear.retry.rate_limit_max_wait bounds these sleeps at 900 s by default (0 to 3600 s).
+# Each wait uses Retry-After in seconds or the next ladder delay, with a minimum of 1 s. A wait that cannot fit ends the fetch.
+# In the worst case rate limits add one request per second of budget. Each request still has its own time limit.
 BUREAU_EXIT_LINEAR_UNUSABLE=27
 
 # The write-out curl appends after the body: a marker line and the HTTP status.
@@ -684,22 +685,21 @@ BUREAU_EXIT_LINEAR_UNUSABLE=27
 # its body alone — the status check itself is held by tests that print one.
 _BUREAU_LINEAR_STATUS_MARK='__BUREAU_HTTP_STATUS__:'
 
-# _bureau_linear_classify <curl-exit> <answer> [<http-status>] [<shape>] —
-# prints the fault class, or nothing when the answer is usable. Reads no value
-# out of the answer.
+# _bureau_linear_classify <curl-exit> <answer> [<http-status>] [<shape>]
+# Prints only a fault class or nothing when the answer is usable.
 #   <http-status>: the status curl reported; any status outside 2xx is
 #     unusable. Empty or left out, the status is not judged.
 #   <shape>: a jq condition on the whole answer that must hold (a constant
 #     from this file, never text from outside); a broken shape is no-data.
 _bureau_linear_classify() {
   local code="$1" answer="$2" status="${3:-}" shape="${4:-true}"
-  [ "$code" = 0 ] || { printf 'no-response'; return 0; }
+  [ "$status" != 429 ] || { printf 'rate-limited'; return 0; }
   # A NUL byte from the wire arrives here as \001 (see _bureau_linear_fetch);
   # no JSON text may contain either byte unescaped.
   case "$answer" in
-    *$'\001'*) printf 'not-json'; return 0 ;;
-  esac
-  case "$answer" in
+    *$'\001'*)
+      if [ "$code" = 0 ]; then printf 'not-json'; else printf 'no-response'; fi
+      return 0 ;;
     *[![:space:]]*) ;;
     *) printf 'no-response'; return 0 ;;
   esac
@@ -708,6 +708,7 @@ _bureau_linear_classify() {
   finding=$(printf '%s' "$answer" | jq -s -r '
     if length != 1 then "not-json"
     elif (.[0] | type) != "object" then "no-data"
+    elif (.[0].errors | type) == "array" and any(.[0].errors[]; .extensions?.code? == "RATELIMITED") then "rate-limited"
     elif (.[0].errors != null) and (.[0].errors != []) then "graphql-errors"
     elif (.[0].data | type) != "object" then "no-data"
     elif (.[0].data | length) == 0 then "no-data"
@@ -715,9 +716,11 @@ _bureau_linear_classify() {
     elif (.[0] | '"$shape"') != true then "no-data"
     else "" end' 2>/dev/null) || finding="not-json"
   case "$finding" in
-    '' | not-json | no-data | graphql-errors) ;;
+    '' | not-json | no-data | graphql-errors | rate-limited) ;;
     *) finding="not-json" ;;
   esac
+  # A failed transfer can still carry an explicit rate limit, but can never count as a success.
+  if [ "$code" != 0 ] && [ "$finding" != rate-limited ]; then finding="no-response"; fi
   if [ -z "$finding" ] && [ -n "$status" ]; then
     case "$status" in
       2[0-9][0-9]) ;;
@@ -839,9 +842,14 @@ _bureau_linear_fetch() {
   local payload="$1" shape="${2:-true}"
   local attempt=1 code raw answer status fault wait limits max_time connect
   local planned=0 retries=0 w1=10 w2=30 w3=60
+  local headers retry_after rate_attempt=0 bound remaining
   limits=$(_bureau_linear_request_limits)
   max_time="${limits% *}"
   connect="${limits#* }"
+  local curl_args=(--connect-timeout "$connect" --max-time "$max_time")
+  # Older curl versions can dump headers even when write-out cannot select a header.
+  headers=$(mktemp "${TMPDIR:-/tmp}/bureau-linear-headers.XXXXXX" 2>/dev/null) || headers=""
+  if [ -n "$headers" ]; then curl_args+=(-D "$headers"); fi
   while : ; do
     code=0
     # tr runs before the shell captures anything: a NUL byte would otherwise be
@@ -856,7 +864,7 @@ _bureau_linear_fetch() {
       auth_config=$(_bureau_curl_config header "Authorization: ${API_KEY:-$LINEAR_API_KEY}")
       _bureau_drop_secrets
       curl -s -X POST https://api.linear.app/graphql \
-      --connect-timeout "$connect" --max-time "$max_time" \
+      "${curl_args[@]}" \
       -w "\\n${_BUREAU_LINEAR_STATUS_MARK}%{http_code}" \
       -H "Content-Type: application/json" \
       -K - -d "$payload" <<< "$auth_config" \
@@ -871,15 +879,14 @@ _bureau_linear_fetch() {
         answer="$raw"
         ;;
     esac
-    [ "$code" = 28 ] && echo "linear: no answer within ${max_time}s (curl timed out)" >&2
     fault=$(_bureau_linear_classify "$code" "$answer" "$status" "$shape")
-    if [ -z "$fault" ]; then
-      printf '%s' "$answer"
-      return 0
+    if [ "$code" = 28 ] && [ "$fault" = no-response ]; then
+      echo "linear: no answer within ${max_time}s (curl timed out)" >&2
     fi
+    [ -n "$fault" ] || break
     if [ "${_BUREAU_LINEAR_SINGLE_ATTEMPT:-0}" = 1 ]; then
       echo "linear: unusable answer ($fault) on a halt path — one attempt only, giving up" >&2
-      return "$BUREAU_EXIT_LINEAR_UNUSABLE"
+      break
     fi
     if [ "$planned" = 0 ]; then
       retries=$(_bureau_linear_setting BUREAU_LINEAR_RETRIES "${BUREAU_LINEAR_RETRIES:-}" '.linear.retry.retries' 3 10)
@@ -888,10 +895,48 @@ _bureau_linear_fetch() {
       w3=$(_bureau_linear_setting BUREAU_LINEAR_RETRY_WAIT_3 "${BUREAU_LINEAR_RETRY_WAIT_3:-}" '.linear.retry.wait_3' 60 600)
       planned=1
     fi
+    if [ "$fault" = rate-limited ]; then
+      if [ "$rate_attempt" = 0 ]; then
+        bound=$(_bureau_linear_setting BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT "${BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT:-}" '.linear.retry.rate_limit_max_wait' 900 3600)
+        remaining="$bound"
+      fi
+      rate_attempt=$((rate_attempt + 1))
+      retry_after=""
+      if [ -s "$headers" ]; then
+        # A proxy or an interim response can precede the final HTTP header block.
+        # Normalize long decimal delays to fit the four-digit validator. Anything above 9999 already exceeds every bound.
+        retry_after=$(LC_ALL=C awk '
+          /^HTTP\// { delay = "" }
+          tolower($0) ~ /^retry-after:/ {
+            sub(/^[^:]*:[ \t]*/, "")
+            sub(/[ \t]*\r?$/, "")
+            delay = $0
+          }
+          END { if (delay ~ /^[0-9]+$/) print (delay + 0 > 9999 ? 9999 : delay + 0) }
+        ' "$headers" 2>/dev/null) || retry_after=""
+      fi
+      if ! wait=$(_bureau_linear_number "$retry_after" 9999); then
+        case "$rate_attempt" in
+          1) wait="$w1" ;;
+          2) wait="$w2" ;;
+          *) wait="$w3" ;;
+        esac
+      fi
+      [ "$wait" -ge 1 ] || wait=1
+      if [ "$wait" -gt "$remaining" ]; then
+        echo "linear rate-limited, next wait exceeds the remaining budget (bound ${bound}s), giving up with exit $BUREAU_EXIT_LINEAR_UNUSABLE" >&2
+        _bureau_linear_record rate-limited
+        break
+      fi
+      remaining=$((remaining - wait))
+      echo "linear rate-limited, retrying in ${wait}s with ${remaining}s left after this wait" >&2
+      sleep "$wait"
+      continue
+    fi
     if [ "$attempt" -gt "$retries" ]; then
       echo "linear: unusable answer ($fault) after $attempt attempt(s) — giving up with exit $BUREAU_EXIT_LINEAR_UNUSABLE" >&2
       _bureau_linear_record "$fault"
-      return "$BUREAU_EXIT_LINEAR_UNUSABLE"
+      break
     fi
     case "$attempt" in
       1) wait="$w1" ;;
@@ -902,6 +947,9 @@ _bureau_linear_fetch() {
     sleep "$wait"
     attempt=$((attempt + 1))
   done
+  if [ -n "$headers" ]; then rm -f -- "$headers"; fi
+  [ -z "$fault" ] || return "$BUREAU_EXIT_LINEAR_UNUSABLE"
+  printf '%s' "$answer"
 }
 
 # halt_if_linear_unusable <exit-code> — for the few call sites that CATCH a

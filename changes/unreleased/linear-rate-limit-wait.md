@@ -1,0 +1,3 @@
+section: Changed
+
+- The shepherd now waits quietly on `rate-limited` answers and sets `needs-human` only if the next wait would exceed the per-fetch bound. Other faults keep their existing behavior. `linear.retry.rate_limit_max_wait` defaults to 900 seconds and `BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT` overrides it. **Upgrade:** Resync the complete scripts scope as one set with `--resync-scripts`. An older `shepherd.sh` reports the new fault as `unknown`. No configuration change is required. Offline tests cover simulated Linear responses and real curl against a local server. Live Linear behavior remains unverified.

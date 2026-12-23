@@ -136,11 +136,12 @@ The Linear precondition reports exit 10 when the API check fails. Inspect its re
 
 ### Exit 27 (linear-unusable) · Linear answered, but nothing usable
 
-Every Linear fetch checks the answer before a stage decides on it and retries an unusable one (10, 30, 60 s by default). Exit 27 means it stayed unusable. The log names one fault class per attempt, never the answer text:
+Every Linear fetch checks the answer before a stage acts on it. Ordinary faults get three retries by default after 10, 30 and 60 s. Exit 27 means the fetch could make no further retry. The log identifies the fault without printing the answer.
 
-- `no-response` means curl failed, the request hit its time limit (logged as "no answer within Ns"; `BUREAU_LINEAR_MAX_TIME`, default 30 s), the body was empty, or the HTTP status was outside 2xx.
+- `rate-limited` means Linear returned HTTP 429 or a GraphQL `RATELIMITED` error. Linear's limit is per user, shared by every key and lane for that user. Check concurrent lane activity before restarting. Bureau waits without alerting or setting `needs-human`, using `Retry-After` in seconds or the retry ladder, with a minimum of 1 s. If the next wait would exceed `linear.retry.rate_limit_max_wait` (default 900 s per fetch, overridden by `BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT`), the usual exit 27 halt applies.
+- `no-response` covers failed connections, timeouts (`BUREAU_LINEAR_MAX_TIME`, default 30 s), empty bodies and other HTTP failures without a more specific fault.
 - `not-json` means the body is not one JSON object, or it contains a NUL byte.
-- `graphql-errors` means the answer carries `errors` (an invalid key usually shows up as exit 10 earlier).
+- `graphql-errors` means the answer carries other GraphQL errors (an invalid key usually shows up as exit 10 earlier).
 - `no-data` indicates no `data` object, an empty one, a root field that is `null`, or an issue answer without the list the reader needs (labels, state, comments; for the queue picker also each ticket's blockers, for the in-flight count each ticket's children). Before v3.1 the picker and the count read such a missing list as empty: the picker could take a `needs-human` or blocked ticket, and the count reported 0 in flight.
 
 Check Linear's status page and the key as for exit 10, then re-run the stage. A ticket that does not exist is not exit 27: its readers answer with an empty result.
