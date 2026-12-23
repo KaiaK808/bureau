@@ -632,6 +632,11 @@ elif mode == "default":
         if any(name.startswith(p) for p in prefixes) or (
                 re.fullmatch(b"[a-zA-Z_][a-zA-Z0-9_]*", name) and value and carries(value)):
             result.append(("u", name))
+    # Git rejects a partial counted configuration, even with helpers kept.
+    counted = re.compile(b"GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_[0-9]+)")
+    removed = {name for tag, name in result if tag == "u"}
+    if any(counted.fullmatch(name) for name in removed):
+        result.extend(("u", name) for name in environment.keys() - removed if counted.fullmatch(name))
 else:
     sys.exit(24)
 if git_credentials == "off":

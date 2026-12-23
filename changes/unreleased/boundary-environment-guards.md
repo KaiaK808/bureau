@@ -1,0 +1,3 @@
+section: Security
+
+- The publication boundary preserves its fixed Git settings when short tokens match their values and limits GitHub tokens to trusted `gh` calls and remote Git operations. The agent wrapper recognizes abbreviated remote options, ignores `GIT_CONFIG` during screening and denies `archive --exec`. The agent environment now drops an entire inherited counted Git configuration if the secret filter removes any member, so Git can still start. **Upgrade:** Compare installed scripts, resync scripts and restart drivers. No configuration changes are required. Validation: Offline tests used dummy tokens and disposable file remotes. Live GitHub authentication was not tested.

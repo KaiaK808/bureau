@@ -1,4 +1,5 @@
 """Protected publication and merge contracts, using only disposable file remotes."""
+import importlib.util
 import io
 import json
 import os
@@ -12,6 +13,12 @@ import unittest
 from unittest.mock import patch
 
 from agent_boundary_test import Fixture, SCRIPTS, boundary
+
+
+GITHUB_PROBES = dict(GH_TOKEN='dummy-gh', GITHUB_TOKEN='dummy-github', GH_ENTERPRISE_TOKEN='abcdef',
+                     GITHUB_ENTERPRISE_TOKEN='short', HEADER='Bearer abcdef')
+PROBES = dict(GITHUB_PROBES, LINEAR_API_KEY='dummy-linear-key', LINEAR_COPY='x dummy-linear-key',
+              BASH_ENV='/dev/null', HERDR_PANE_ID='dummy-pane', KEEP='ordinary')
 
 
 def function(name, file='bureau-config.sh'):
@@ -677,6 +684,100 @@ bureau_publication_prepare || exit $?
             self.assertEqual(events.read_text(), '')
         self.fixture(check)
 
+    def test_wrapper_status_after_provider_filters_counted_configuration(self):
+        def check(f):
+            spec = importlib.util.spec_from_file_location('provider', SCRIPTS / 'bureau-provider.py')
+            provider = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(provider)
+            f.env.update(GH_TOKEN='dummy-counted-token', GIT_CONFIG_COUNT='2',
+                         GIT_CONFIG_KEY_0='http.extraHeader', GIT_CONFIG_VALUE_0='Authorization: Bearer dummy-counted-token',
+                         GIT_CONFIG_KEY_1='core.quotepath', GIT_CONFIG_VALUE_1='false')
+            f.env = provider.untrusted_env(f.env, 'default', 'codex')
+            result, events = f.wrapped(['status'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
+    def test_wrapper_screen_ignores_git_config_override(self):
+        def check(f):
+            override = f.root / 'override.config'
+            override.touch()
+            f.git('config', 'remote.origin.uploadpack', 'git-upload-pack')
+            f.env['GIT_CONFIG'] = str(override)
+            denied, events = f.wrapped(['ls-remote', 'origin'], 'blocked')
+            self.assertEqual(denied.returncode, 25, denied.stderr)
+            self.assertEqual(json.loads(events.read_text())['type'], 'agent_publication_denied')
+
+            del f.env['GIT_CONFIG']
+            f.git('config', '--unset', 'remote.origin.uploadpack')
+            f.git('config', '--file', str(override), 'remote.origin.uploadpack', 'git-upload-pack')
+            f.env['GIT_CONFIG'] = str(override)
+            allowed, events = f.wrapped(['ls-remote', 'origin'], 'allowed')
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertIn(f.base + '\trefs/heads/main', allowed.stdout.splitlines())
+            self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
+    def test_wrapper_denies_archive_exec(self):
+        def check(f):
+            denied, events = f.wrapped(['archive', '--remote=' + str(f.origin), '--exec=git-upload-archive', 'main'])
+            self.assertEqual(denied.returncode, 25, denied.stderr)
+            event = json.loads(events.read_text())
+            self.assertEqual(event['type'], 'agent_publication_denied')
+            self.assertEqual(event['operation'], 'archive')
+            allowed, events = f.wrapped(['archive', '--format=tar', 'HEAD'], 'local')
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
+    def test_wrapper_denial_and_helper_discovery_strip_tokens(self):
+        def check(f):
+            fake = f.root / 'git'
+            fake.write_text('#!' + sys.executable + '\n'
+                            'import json, os, pathlib, sys\n'
+                            'if sys.argv[1] in ("--exec-path", "check-ref-format"):\n'
+                            '    seen = {k: os.environ[k] for k in ' + repr(list(PROBES)) + ' if k in os.environ}\n'
+                            '    pathlib.Path(__file__).with_name(sys.argv[1]).write_text(json.dumps(seen))\n'
+                            'os.execv(' + repr(f.real) + ', sys.argv)\n')
+            fake.chmod(0o700)
+            f.env.update(PROBES, PATH=str(f.root) + os.pathsep + f.env['PATH'])
+            result, events = f.wrapped(['push', 'origin', 'HEAD:refs/heads/ticket'])
+            self.assertEqual(result.returncode, 25, result.stderr)
+            event = json.loads(events.read_text())
+            self.assertEqual(event['type'], 'agent_publication_denied')
+            self.assertEqual(event['target_ref'], 'refs/heads/ticket')
+            for operation in ('--exec-path', 'check-ref-format'):
+                with self.subTest(operation=operation):
+                    self.assertEqual(json.loads((f.root / operation).read_text()), {'KEEP': 'ordinary'})
+        self.fixture(check)
+
+    def test_trusted_gh_keeps_only_github_tokens(self):
+        def check(f):
+            def record(args, **kwargs):
+                return subprocess.CompletedProcess(args, 0, stdout='{}', stderr='')
+            with patch.dict(os.environ, PROBES), patch.object(boundary.subprocess, 'run', side_effect=record) as calls:
+                self.assertEqual(f.b.github('api', 'user'), '{}')
+            calls.assert_called_once()
+            self.assertEqual(calls.call_args.args[0], ['gh', 'api', 'user'])
+            env = calls.call_args.kwargs['env']
+            self.assertEqual({key: env[key] for key in PROBES if key in env}, dict(GITHUB_PROBES, KEEP='ordinary'))
+        self.fixture(check)
+
+    def test_remote_classification_follows_git_spellings(self):
+        source = {'GH_TOKEN': 'dummy-gh', 'KEEP': 'ordinary'}
+        remote = ('remote add --fet one url', 'remote add --fetch one url', 'remote add -f one url',
+                  'remote add -ft main one url', 'remote add -fmmain one url',
+                  'remote set-head --aut origin', 'remote set-head --auto origin', 'remote set-head -a origin',
+                  'remote show origin', 'remote update', 'remote prune origin',
+                  'archive --remote=origin HEAD', 'archive --remote origin HEAD', 'archive --rem=origin HEAD')
+        local = ('remote show', 'remote -v show', 'remote show -n origin', 'remote add --no-fetch one url',
+                 'remote add one url', 'remote add fetch url', 'remote add -tfoo one url', 'remote add -mfoo one url',
+                 'archive HEAD', 'archive --output=x.tar HEAD')
+        for args in remote + local:
+            with self.subTest(args=args):
+                env = boundary.process_env(['git', *args.split()], source)
+                self.assertEqual(env, source if args in remote else {'KEEP': 'ordinary'})
+
     def test_wrapper_executes_with_screened_environment(self):
         def check(f):
             tokens = dict(GH_TOKEN='dummy-only-header', GITHUB_TOKEN='dummy-github',
@@ -740,34 +841,109 @@ bureau_publication_prepare || exit $?
                     self.assertEqual({line for line in seen if line.startswith(name + '=')}, {name + '=unset'})
         self.fixture(check)
 
+    def git_calls(self, calls, expected):
+        recorded = [(call.args[0], call.kwargs['env']) for call in calls if Path(call.args[0][0]).name == 'git']
+        seen = {boundary.parse_git(command[1:])[0] for command, _ in recorded}
+        self.assertFalse(expected - seen, 'missing Git operations ' + repr(expected - seen))
+        return recorded
+
+    @staticmethod
+    def fixed_config_read(command):
+        operation, args = boundary.parse_git(command[1:])
+        return ((operation == 'config' and '--no-replace-objects' not in command) or
+                (operation == 'remote' and args == ['get-url', '--push', '--all', 'origin']))
+
+    def assert_git_environment(self, command, env, probes, config_copies=None):
+        operation, _ = boundary.parse_git(command[1:])
+        expected = {'KEEP': probes['KEEP']}
+        checked = probes.keys()
+        if self.fixed_config_read(command):
+            # config_env strips names only. The preparation test also pins
+            # the exact copies needed for the publication configuration.
+            if config_copies is None:
+                checked = checked - {'HEADER', 'LINEAR_COPY'}
+            else:
+                expected.update(config_copies)
+        elif operation in ('push', 'fetch', 'ls-remote'):
+            expected.update(GITHUB_PROBES)
+            if 'COPY' in probes: expected['COPY'] = probes['COPY']
+        with self.subTest(operation=operation):
+            self.assertEqual({key: env[key] for key in checked if key in env}, expected)
+
     def test_only_remote_preparation_commands_keep_github_tokens(self):
         def check(f):
             f.commit('local commit for import')
-            probes = dict(GH_TOKEN='dummy-gh', GITHUB_TOKEN='dummy-github', GH_ENTERPRISE_TOKEN='abcdef',
-                          GITHUB_ENTERPRISE_TOKEN='short', HEADER='Bearer abcdef', COPY='short')
             counted = dict(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.extraHeader',
                            GIT_CONFIG_VALUE_0='Bearer dummy-gh')
-            with patch.dict(os.environ, **probes, **counted, KEEP='xshorty'):
+            probes = dict(GITHUB_PROBES, **counted, COPY='short', KEEP='xshorty')
+            with patch.dict(os.environ, probes):
                 with patch.object(boundary.subprocess, 'run', wraps=subprocess.run) as calls:
                     self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
-            seen = set()
-            for call in calls.call_args_list:
-                command = call.args[0]
-                if Path(command[0]).name != 'git': continue
-                operation, args = boundary.parse_git(command[1:])
-                seen.add(operation)
-                env = call.kwargs['env']
-                with self.subTest(operation=operation):
-                    self.assertEqual(env.get('KEEP'), 'xshorty')
-                    kept = {key: env[key] for key in probes if key in env}
-                    if ((operation == 'config' and '--no-replace-objects' not in command) or
-                            (operation == 'remote' and args == ['get-url', '--push', '--all', 'origin'])):
-                        self.assertEqual(kept, {'HEADER':'Bearer abcdef', 'COPY':'short'})
-                        self.assertEqual({key: env[key] for key in counted}, counted)
-                    else:
-                        self.assertEqual(kept, probes if operation in ('fetch', 'ls-remote') else {})
-                        self.assertTrue(counted.keys().isdisjoint(env))
-            self.assertTrue({'config', 'fetch', 'ls-remote', 'remote', 'rev-list', 'cat-file', 'hash-object', 'ls-tree'} <= seen)
+            expected = {'config', 'fetch', 'ls-remote', 'remote', 'rev-list', 'cat-file', 'hash-object', 'ls-tree'}
+            recorded = self.git_calls(calls.call_args_list, expected)
+            copies = dict(counted, HEADER='Bearer abcdef', COPY='short')
+            for command, env in recorded:
+                self.assert_git_environment(command, env, probes, copies)
+        self.fixture(check)
+
+    def test_publication_and_merge_environments_follow_the_remote_rule(self):
+        def check(f):
+            self.seed(f)
+            with patch.dict(os.environ, PROBES):
+                with patch.object(boundary.subprocess, 'run', wraps=subprocess.run) as stage:
+                    self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+                    self.assertEqual(f.begin(), 0)
+                    (f.repo / 'work.txt').write_text('Ordinary change.\n')
+                    f.b.run('commit', '-qm', 'test: publish ordinary change', '--', 'work.txt')
+                    head = f.b.run('rev-parse', 'HEAD')
+                    self.assertEqual(f.end(), 0)
+                    self.assertEqual(f.b.publish('ticket', 'main', '', head, None), 0)
+                with patch.object(boundary.subprocess, 'run', wraps=subprocess.run) as merge:
+                    self.assertEqual(boundary.Boundary(f.repo, f.root / 'merge.json').merge_check('ticket', 'main', head), 0)
+            expected = {'config', 'remote', 'fetch', 'ls-remote', 'commit', 'cat-file', 'push'}
+            publication = self.git_calls(stage.call_args_list, expected)
+            merging = self.git_calls(merge.call_args_list, {'fetch', 'ls-remote', 'ls-tree'})
+            self.assertTrue(any(command[0] == 'git' and 'ls-tree' in command for command, _ in merging))
+            # Fixed configuration reads strip names only, so HEADER and LINEAR_COPY may remain.
+            for command, env in publication + merging:
+                self.assert_git_environment(command, env, PROBES)
+        self.fixture(check)
+
+    def test_short_token_values_keep_boundary_git_settings(self):
+        def check(f):
+            f.commit('import local history')
+            store = f.state.with_suffix('.history').resolve()
+            grafts = store / 'empty-grafts'
+            # Also collide with each history setting so leaving either out of
+            # the restoration would lose it. The operator's prompt stays filtered.
+            with patch.dict(os.environ, GH_TOKEN='1', TELEGRAM_ALERT_CHAT_ID='1', ONE='1', GIT_TERMINAL_PROMPT='1',
+                            LINEAR_API_KEY=str(grafts), TELEGRAM_BOT_TOKEN='refs/bureau-empty-replace/'):
+                with patch.object(boundary.subprocess, 'run', wraps=subprocess.run) as calls:
+                    self.assertEqual(f.b.begin('ticket', 'main', '', f.snapshot, 'preparation'), 0)
+            recorded = self.git_calls(calls.call_args_list, {'config', 'remote', 'fetch', 'ls-remote', 'rev-list'})
+            private = [(command, env) for command, env in recorded if any(arg.endswith('/repo.git') for arg in command)]
+            history = [(command, env) for command, env in private
+                       if str(store / 'repo.git') in command or '--git-dir=' + str(store / 'repo.git') in command]
+            self.assertTrue({'fetch', 'rev-list'} <= {boundary.parse_git(cmd[1:])[0] for cmd, _ in history})
+            self.assertTrue(any(cmd[0] == 'git' and '-C' in cmd for cmd, _ in history))
+            self.assertTrue(any('ls-remote' in cmd for cmd, _ in private))
+            settings = dict(GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
+                            GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1')
+            for command, env in private:
+                with self.subTest(operation=boundary.parse_git(command[1:])[0]):
+                    self.assertEqual({key: env.get(key) for key in settings}, settings)
+                    self.assertFalse('GIT_TERMINAL_PROMPT' in env)
+            for command, env in history:
+                with self.subTest(operation=boundary.parse_git(command[1:])[0]):
+                    self.assertEqual(env.get('GIT_REPLACE_REF_BASE'), 'refs/bureau-empty-replace/')
+                    self.assertEqual(env.get('GIT_GRAFT_FILE'), str(grafts))
+                    self.assertEqual(grafts.read_bytes(), b'')
+            local = [(cmd, env) for cmd, env in recorded if boundary.parse_git(cmd[1:])[0] not in ('fetch', 'ls-remote')]
+            self.assertTrue(any('rev-list' in cmd for cmd, _ in local))
+            for command, env in local:
+                # Fixed configuration reads strip names only and may retain ONE.
+                excluded = {'GH_TOKEN'} if self.fixed_config_read(command) else {'GH_TOKEN', 'ONE'}
+                self.assertEqual(excluded.intersection(env), set())
         self.fixture(check)
 
     def test_preparation_does_not_absorb_unbracketed_protected_work(self):

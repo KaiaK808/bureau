@@ -167,21 +167,26 @@ case "$trace" in *'/usr/bin/env -u LINEAR_API_KEY'*) ;; *) fail "1 xtrace: the c
 pr1_pass "1 under set -x the trace names the removed variables, never a value"
 
 # Parity: the shell helper and bureau-provider.py reduce the same environment alike.
-# parity <bureau-env.sh> <bureau-provider.py> <mode> — 0 when both give the same environment;
+# parity <bureau-env.sh> <bureau-provider.py> <mode> [credentials] returns 0 for equal environments.
 # the differences go to stderr. The shell's result stays in $TMPD/shell.<mode>.
 parity() {
-  local cfg="$DEFAULT_CFG" mode="$3"
+  local cfg="$DEFAULT_CFG" mode="$3" credentials="${4:-off}"
   [ "$mode" = clean ] && cfg="$CLEAN_CFG"
+  if [ "$credentials" = keep ]; then
+    cfg=$(config parity-keep '{"repo":{"untrusted_env":"'"$mode"'","untrusted_git_credentials":"keep"}}')
+  fi
   env -i PATH="$PATH" HOME="$HOME" LANG=C CI=12345 TZ="UTC$PR1_GH" USER=u \
     LINEAR_API_KEY="$PR1_LINEAR" GH_TOKEN="$PR1_GH" TELEGRAM_ALERT_CHAT_ID=12345 SHORT_COPY=12345 SHORT_INSIDE=x12345 \
     TELEGRAM_BOT_TOKEN=abc123 HEADER6="Authorization: abc123" \
+    GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Bearer $PR1_GH" \
+    GIT_CONFIG_KEY_1=core.quotepath GIT_CONFIG_VALUE_1=false \
     BASH_ENV=/dev/null ENV=/dev/null SSH_AUTH_SOCK=/tmp/agent.sock \
     API_KEY="$PR1_LINEAR" CARGO_ALIAS="$PR1_GH" OPERATOR_TOOL_VAR="$PR1_OPERATOR" BUREAU_CONFIG="$cfg" \
     BUREAU_ENV_FILE="$TMPD/operator.env" HERDR_PANE_ID=operator-pane HERDR_SOCKET_PATH=/tmp/herdr-probe.sock HERDR_ENV=pane \
     HERDR_FUTURE_VAR=future HERDR_EMPTY= MY_HERDR_NOTE=keep_this_note \
     REMOTE_URL="https://x-access-token:$PR1_GH@github.com/owner/repo.git" LANGUAGE="x${PR1_LINEAR}y" \
     /bin/bash -c 'source "$1"; bureau_untrusted_env env -0 > "$2"; env -0 > "$3"' _ "$1" "$TMPD/shell.$mode" "$TMPD/input.$mode"
-  python3 - "$2" "$mode" "$TMPD/shell.$mode" "$TMPD/input.$mode" <<'PY'
+  python3 - "$2" "$mode" "$TMPD/shell.$mode" "$TMPD/input.$mode" "$credentials" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('provider', sys.argv[1]); p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
 def read(path):
@@ -190,7 +195,7 @@ def read(path):
 ignore = {'PWD', 'SHLVL', '_', 'OLDPWD', '__CF_USER_TEXT_ENCODING'}
 shell = {k: v for k, v in read(sys.argv[3]).items() if k not in ignore}
 given = {k: v for k, v in read(sys.argv[4]).items() if k not in ignore}
-python = p.untrusted_env(given, sys.argv[2])
+python = p.untrusted_env(given, sys.argv[2], git_credentials=sys.argv[5])
 if shell != python:
     print('shell only:', sorted(set(shell.items()) - set(python.items())), file=sys.stderr)
     print('python only:', sorted(set(python.items()) - set(shell.items())), file=sys.stderr)
@@ -198,9 +203,11 @@ if shell != python:
 PY
 }
 for mode in default clean; do
-  parity "$ENV_SH" "$PROVIDER" "$mode" || fail "1 parity $mode: shell and provider differ"
-  for name in BUREAU_ENV_FILE BUREAU_CONFIG HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_ENV HERDR_FUTURE_VAR HERDR_EMPTY; do
-    if grep -q "^$name=" <<< "$(tr '\0' '\n' < "$TMPD/shell.$mode")"; then fail "1 parity $mode: $name reached the command"; fi
+  for credentials in off keep; do
+    PR1_GH=dummy-counted-token parity "$ENV_SH" "$PROVIDER" "$mode" "$credentials" || fail "1 parity $mode $credentials: shell and provider differ"
+    for name in BUREAU_ENV_FILE BUREAU_CONFIG HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_ENV HERDR_FUTURE_VAR HERDR_EMPTY; do
+      if grep -q "^$name=" <<< "$(tr '\0' '\n' < "$TMPD/shell.$mode")"; then fail "1 parity $mode $credentials: $name reached the command"; fi
+    done
   done
 done
 # The two lists name the same two variables, in the same order.
