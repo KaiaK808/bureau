@@ -16,12 +16,16 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_suite as suite
 import run_test_files as runner
+import git_maintenance
 from process_helpers import process_group_running
 
 ROOT = Path(__file__).resolve().parents[1]
+GIT_OVERRIDES = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+                 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE',
+                 'GIT_IMPLICIT_WORK_TREE', 'GIT_SHALLOW_FILE')
 
 
-class SuiteTests(unittest.TestCase):
+class SuiteFixture(unittest.TestCase):
     def setUp(self):
         temp_parent = Path(tempfile.gettempdir()).resolve()
         self.assertFalse(any((p / '.git').exists() for p in (temp_parent, *temp_parent.parents)),
@@ -42,8 +46,9 @@ class SuiteTests(unittest.TestCase):
                         XDG_STATE_HOME=str(self.base / 'state-home'), TMPDIR=str(self.base / 'tmp'),
                         GIT_CEILING_DIRECTORIES=str(self.base), GIT_CONFIG_NOSYSTEM='1',
                         GIT_CONFIG_GLOBAL=os.devnull, RUNNER_OS='Linux',
-                        SUITE_EVENTS=str(self.base / 'events'), SUITE_ONCE=str(self.base / 'once'))
-        self.git('init', '-q')
+                        SUITE_EVENTS=str(self.base / 'events'), SUITE_ONCE=str(self.base / 'once'),
+                        **git_maintenance.OFF_ENV)
+        self.git('init', '-q', '--template=')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.invalid')
         self.plant('test_a.sh', 'exit 0\n')
@@ -51,6 +56,12 @@ class SuiteTests(unittest.TestCase):
         self.weights()
         self.children = []
         self.addCleanup(self.stop_children)
+
+    def stop_children(self):
+        for child in self.children:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=10)
 
     def git(self, *args):
         return subprocess.check_output(['git', '-C', str(self.repo), *args], env=self.env,
@@ -68,12 +79,15 @@ class SuiteTests(unittest.TestCase):
         self.git('add', '.')
         self.git('commit', '-qm', 'fixture')
 
+    def copy_repo(self):
+        return shutil.copytree(self.repo, self.base / 'other')
+
     def command(self, tag='sample', *extra):
         return [sys.executable, '-B', str(self.tests / 'run_suite.py'), '--out', str(self.out),
                 '--tag', tag, '--project', 'sample', '--state-dir', str(self.state), *extra]
 
-    def run_suite(self, tag='sample', *, env=None, extra=()):
-        child = subprocess.run(self.command(tag, *extra), cwd=self.repo, env={**self.env, **(env or {})},
+    def run_suite(self, tag='sample', *, env=None, extra=(), cwd=None):
+        child = subprocess.run(self.command(tag, *extra), cwd=cwd or self.repo, env={**self.env, **(env or {})},
                                capture_output=True, text=True, timeout=20)
         path = self.out / f'suite-{tag}-result.json'
         return child, json.loads(path.read_text()) if path.exists() else None
@@ -85,15 +99,118 @@ class SuiteTests(unittest.TestCase):
     def fail_once(self, name='test_a.sh'):
         self.plant(name, 'if mkdir "$SUITE_ONCE-${0##*/}" 2>/dev/null; then exit 1; fi\n')
 
+
+class SuiteTests(SuiteFixture):
     def assert_no_rerun(self, result):
         self.assertEqual(result['rerun_logs'], {}, result)
         self.assertFalse(list(self.out.glob('*-rerun-*.log')))
+
+    def test_receipt_records_tested_commit_and_tree(self):
+        self.commit()
+        child, result = self.run_suite()
+        self.assert_state(child, result, 'passed', 0)
+        self.assertEqual(result['schema_version'], 1)
+        self.assertEqual(result['sha'], self.git('rev-parse', 'HEAD'))
+        self.assertEqual(result['tree'], self.git('rev-parse', 'HEAD^{tree}'))
+
+    def failing_checkout(self):
+        # Both checkouts have the same inventory. Only the runner's checkout passes.
+        self.plant('test_a.sh', 'exit 1\n')
+        self.commit()
+        other = self.copy_repo()
+        self.plant('test_a.sh', 'exit 0\n')
+        self.commit()
+        return other
+
+    def test_identity_uses_runner_root_from_another_checkout(self):
+        other = self.failing_checkout()
+        child, result = self.run_suite(cwd=other)
+        self.assert_state(child, result, 'passed', 0)
+        self.assertEqual(result['sha'], self.git('rev-parse', 'HEAD'))
+        self.assertEqual(result['tree'], self.git('rev-parse', 'HEAD^{tree}'))
+
+    def test_tree_is_captured_before_tests(self):
+        self.plant('test_a.sh', 'cp "$GIT_TRACE2_EVENT" "$SUITE_EVENTS"\n')
+        self.commit()
+        child, result = self.run_suite(env={'GIT_TRACE2_EVENT': str(self.base / 'trace')})
+        self.assert_state(child, result, 'passed', 0)
+        before = git_maintenance.commands(self.base / 'events')
+        self.assertTrue(any('rev-parse' in args and args[-1].endswith('^{tree}') for args in before), before)
+
+    def assert_refused_before_launch(self, reason, **kwargs):
+        child, result = self.run_suite(**kwargs)
+        self.assert_state(child, result, 'invalid', 2)
+        self.assertEqual(result['reason'], reason)
+        self.assertEqual(result['shards'], [])
+
+    def test_sparse_checkout_missing_failing_test(self):
+        self.plant('test_hidden.sh', 'exit 1\n')
+        self.commit()
+        self.git('sparse-checkout', 'set', '--no-cone', '/*', '!/tests/test_hidden.sh')
+        self.assertFalse((self.tests / 'test_hidden.sh').exists())
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assert_refused_before_launch('sparse checkout is enabled')
+
+    def test_discovery_must_match_tracked_tests(self):
+        (self.tests / 'test_hidden.sh').symlink_to('absent')
+        self.commit()
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assert_refused_before_launch('discovered tests differ from the recorded commit')
+
+    def test_ignored_extra_test_is_not_in_the_commit(self):
+        self.commit()
+        (self.repo / '.git/info').mkdir(exist_ok=True)
+        (self.repo / '.git/info/exclude').write_text('test_extra.sh\n')
+        self.plant('test_extra.sh', 'exit 0\n')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assert_refused_before_launch('discovered tests differ from the recorded commit')
+
+    def test_hidden_index_edits(self):
+        self.plant('test_a.sh', 'exit 1\n')
+        self.commit()
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            with self.subTest(flag=flag):
+                self.git('update-index', '--' + flag, 'tests/test_a.sh')
+                self.plant('test_a.sh', 'exit 0\n')
+                self.assertEqual(self.git('status', '--porcelain'), '')
+                self.assert_refused_before_launch(f'index contains {flag} entries', tag=flag)
+                self.plant('test_a.sh', 'exit 1\n')
+                self.git('update-index', '--no-' + flag, 'tests/test_a.sh')
+
+    def test_config_cannot_hide_untracked_test(self):
+        self.commit()
+        self.git('config', 'status.showUntrackedFiles', 'no')
+        self.plant('test_extra.sh', 'exit 0\n')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assert_refused_before_launch('HEAD changed or worktree is dirty')
+
+    def test_config_cannot_hide_dirty_submodule(self):
+        nested = self.repo / 'nested'
+        self.commit()
+        self.copy_repo().rename(nested)
+        self.commit()
+        self.git('config', 'diff.ignoreSubmodules', 'all')
+        (nested / 'untracked').write_text('dirty')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assert_refused_before_launch('HEAD changed or worktree is dirty')
+
+    def test_git_overrides_pointing_elsewhere(self):
+        other = self.failing_checkout()
+        self.assert_refused_before_launch('GIT_DIR must be unset', env={
+            'GIT_DIR': str(other / '.git'), 'GIT_WORK_TREE': str(other)})
+
+    def test_empty_git_overrides_are_refused(self):
+        self.commit()
+        for key in GIT_OVERRIDES:
+            with self.subTest(key=key):
+                self.assert_refused_before_launch(f'{key} must be unset', tag=key, env={key: ''})
 
     def test_fail_once_is_observed_file_flake(self):
         self.fail_once()
         self.commit()
         child, result = self.run_suite()
         self.assert_state(child, result, 'passed_after_serial_rerun', 0)
+        self.assertEqual(result['tree'], self.git('rev-parse', 'HEAD^{tree}'))
         self.assertEqual(result['recovered'], {'test_a.sh': 'failed_in_parallel_passed_serially'})
         self.assertEqual(result['first_pass_failures'], ['test_a.sh'])
         self.assertEqual([a['outcome'] for a in result['attempts']['test_a.sh']], ['FAIL', 'PASS'])
@@ -210,10 +327,14 @@ fi
         self.assertEqual(result['shards'], [])
 
     def test_moved_head_is_invalid(self):
-        self.plant('test_a.sh', 'git -c core.hooksPath=/dev/null commit --allow-empty -qm moved\n')
+        self.plant('test_a.sh', 'echo moved > moved && git add moved && git commit -qm moved\n')
         self.commit()
+        tree = self.git('rev-parse', 'HEAD^{tree}')
         child, result = self.run_suite()
         self.assert_state(child, result, 'invalid', 2)
+        self.assertEqual(result['reason'], 'HEAD changed or worktree is dirty')
+        self.assertNotEqual(tree, self.git('rev-parse', 'HEAD^{tree}'))
+        self.assertEqual(result['tree'], tree)
         self.assert_no_rerun(result)
 
     def test_rerun_budget_uses_expected_seconds(self):
@@ -281,10 +402,27 @@ fi
         self.out.mkdir(exist_ok=True)
         run = suite.Suite(suite.argparse.Namespace(out=self.out, tag=tag, project='sample',
                                                  state_dir=self.state))
-        run.result.update(state='passed_after_serial_rerun' if recovered else 'passed', sha='a' * 40)
+        run.files = ['test_a.sh']
+        row = dict(file='test_a.sh', outcome='PASS', phase='parallel', log='parallel.log',
+                   deadline=600, elapsed_seconds=1, cleanup_ok=True)
+        run.result.update(state='passed', sha='a' * 40, tree='b' * 40,
+                          shards=[dict(files=run.files, log=row['log'], exit_code=0)],
+                          attempts={'test_a.sh': [row]})
         if recovered:
-            run.result['recovered'] = self.observation('a')['recovered']
+            run.result.update(state='passed_after_serial_rerun', recovered=self.observation('a')['recovered'],
+                              first_pass_failures=run.files, rerun_logs={'test_a.sh': 'serial.log'})
+            run.result['shards'][0]['exit_code'] = 1
+            run.result['attempts']['test_a.sh'].append(dict(row, phase='serial', log='serial.log'))
+            row['outcome'] = 'FAIL'
         return run
+
+    def test_inconsistent_green_is_not_published(self):
+        run = self.synthetic_suite()
+        run.result['attempts'].clear()
+        with patch.object(run, 'execute'), patch.object(suite, 'integrity'):
+            self.assertEqual(run.run(), 2)
+        receipt = json.loads((self.out / 'suite-sample-result.json').read_text())
+        self.assertEqual((receipt['state'], receipt['reason']), ('invalid', 'inconsistent suite receipt'))
 
     def test_signal_at_publication_commit(self):
         real_fsync, real_replace = os.fsync, os.replace
@@ -576,12 +714,6 @@ PY
         self.assertEqual(result['state'], 'cancelled')
         self.assertFalse(process_group_running(group), f'test group {group} survived or inspection unavailable')
         self.assertEqual(bool(result['rerun_logs']), phase == 'serial')
-
-    def stop_children(self):
-        for child in self.children:
-            if child.poll() is None:
-                child.terminate()
-                child.wait(timeout=10)
 
     def test_signal_during_shard_cleans_test_group(self):
         self.signal_case('parallel')

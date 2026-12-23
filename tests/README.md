@@ -49,39 +49,34 @@ machines follow the maintainer's scheduled-suite limits.
 python3 tests/run_suite.py --out "$SUITE_OUTPUT" --tag sample --project sample --shards 2
 ```
 
-Set `SUITE_OUTPUT` to an output directory outside the worktree. Start with a clean
-checkout and use a fresh tag for that output directory. The orchestrator refuses
-even empty `CI`, `GITHUB_ACTIONS`, `BUREAU_TEST_SHARD` or `BUREAU_TEST_MANIFEST`
-variables, with no bypass. It freezes the complete partition from `run.sh --list`,
-runs manifests with the shard selector unset, and waits for every shard to end.
-Only then can it rerun failed files, once each and serially. A direct `run.sh`
-invocation never retries. It does not restart the full suite.
+Set `SUITE_OUTPUT` to an output directory outside the worktree and use a fresh tag for that directory. The orchestrator refuses even empty `CI`, `GITHUB_ACTIONS`, `BUREAU_TEST_SHARD` or `BUREAU_TEST_MANIFEST` variables. Both the runner and the inheritance helper use the repository containing the scripts. Unset Git overrides before running either command, including `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_NAMESPACE`, `GIT_IMPLICIT_WORK_TREE` and `GIT_SHALLOW_FILE`. An empty value still counts as set.
 
-`FAIL` and cleanly terminated `TIMEOUT` files qualify only with complete,
-consistent per-file records and successful process-group cleanup. A crashed or
-interrupted shard, missing/malformed/duplicate records, a vanished selected file,
-failed cleanup or a nonzero exit without a failed file prevents reruns and green.
-The entire failed set must fit both limits: five files and 3600 seconds of
-expected runtime from the current OS's weights/fallbacks, rather than deadlines.
-Otherwise no rerun starts. Deadlines retain the original rule and any explicit
-`BUREAU_TEST_FILE_TIMEOUT`. Stop at the first rerun that does not pass; the result
-lists the remaining files as not attempted. HEAD and worktree cleanliness are
-checked at the start, after shards, after each rerun and before green publication.
+Start with a clean, complete checkout. The runner records the commit and its root tree before launching tests. It rejects sparse checkout, any index entry marked assume-unchanged or skip-worktree, and changes reported by Git status with all untracked files and submodule changes visible. It checks HEAD and checkout integrity at the start, after shards, around each rerun and before green publication. An invalid receipt includes a `reason`.
 
-Output includes `suite-TAG-s1.log`, `suite-TAG-s2.log` (with default two shards),
-`suite-TAG-rerun-<file>.log` and atomic `suite-TAG-result.json`. Schema version 1
-records SHA, tag/project, shard selections, attempts/deadlines/cleanup, first-pass
-failures, rerun paths, recovered files and files not attempted. States/exits are
-`passed` or `passed_after_serial_rerun` (0), `failed` (1), `invalid` or usage/I/O
-error (2), and `cancelled` (130). SIGINT, SIGTERM and SIGHUP stop new work, signal
-active runners for their own cleanup, and wait up to 50 seconds before killing a
-stuck runner, with a further three-second reap deadline per forced kill.
-Finalization blocks those signals and checks pending cancellation again after
-fsync, immediately before replacing the result. The green replace is the commit
-point: a signal held across it cannot change the receipt or its exit code.
-Failed publication removes any old result and attempts a non-green receipt;
-if that also fails, stderr reports the error and the exit is 2 (130 when
-cancelled). A missing result never means green.
+The runner compares `run.sh --list` with the top-level `tests/test_*.sh` paths in the recorded commit, then freezes a disjoint, exhaustive partition. It runs manifests with the shard selector unset and waits for every shard to end. Only then can it rerun failed files, once each and serially. A direct `run.sh` invocation never retries.
+
+Only `FAIL` and cleanly terminated `TIMEOUT` files with complete, consistent records and successful process-group cleanup qualify. A crashed or interrupted shard, missing, malformed or duplicate records, a vanished selected file, failed cleanup or a nonzero exit without a failed file prevents reruns and green. The entire failed set must fit both limits of five files and 3600 seconds of expected runtime from the current OS's weights or fallbacks. Deadlines retain the original rule and any explicit `BUREAU_TEST_FILE_TIMEOUT`. The first unsuccessful rerun stops the run and the result lists the remaining files as not attempted.
+
+Output includes `suite-TAG-s1.log`, `suite-TAG-s2.log` (with the default two shards), `suite-TAG-rerun-<file>.log` and the atomic receipt `suite-TAG-result.json`. Schema version 1 records the tested commit (`sha`) and its root Git tree (`tree`) as 40-digit hexadecimal IDs, plus `tag`, `project`, `state` and the evidence below.
+
+- `shards` lists each shard's files, log and exit code. `attempts` maps each selected file to its parallel result and any serial result. Each attempt records the file, phase, outcome, log, deadline, elapsed seconds and cleanup status.
+- `first_pass_failures` lists the initial failures. `rerun_logs` and `recovered` map files to serial logs and recovery reasons. `not_attempted` lists skipped reruns. A recovered green receipt also carries `proposal_ids`, which can be empty.
+
+The green states are `passed` and `passed_after_serial_rerun` (exit 0). Other outcomes are `failed` (1), `invalid` or usage/I/O error (2), and `cancelled` (130). SIGINT, SIGTERM and SIGHUP stop new work, signal active runners for their own cleanup, and wait up to 50 seconds before killing a stuck runner, with a further three-second reap deadline per forced kill.
+
+Finalization blocks those signals and checks pending cancellation again after fsync, immediately before replacing the result. Once a green receipt replaces the result, a pending signal cannot change the receipt or its exit code. Failed publication removes any old result and attempts a non-green receipt. If that also fails, stderr reports the error and the exit is 2 (130 when cancelled). A missing result never means green.
+
+After [verifying the original receipt](../docs/migration.md#optional-offline-tools-and-local-suite-wrappers), run the helper in the repository containing both commits. Replace `HEAD` with the candidate ref if needed.
+
+```bash
+python3 scripts/suite_inherit.py "$SUITE_OUTPUT/suite-sample-result.json" HEAD
+```
+
+The runner and helper use `is_green` in `tests/run_suite.py`. Every tracked test must appear exactly once in the shard selection with matching attempts, cleanup evidence, logs and shard exit codes. A `passed` receipt requires every parallel attempt to pass. For `passed_after_serial_rerun`, each initial failure must have exactly one successful serial attempt with the same deadline, and the failure, rerun and recovery lists must agree. Neither state allows outstanding reruns.
+
+The helper requires `sha` to name a commit object and checks `tree` against both that commit and the resolved candidate. Any commit with exactly the tested tree can inherit, including an empty commit on top of it. Success exits 0 and prints exactly one line, `suite inherited from <sha>, tree <tree>, candidate <resolved-candidate-sha>`. Use the printed candidate ID for subsequent steps because a branch can move.
+
+Refusals exit 1 with a `refused:` reason. These include ambiguous refs, inconsistent evidence, older version 1 receipts without `tree` and any tree difference, even a single byte under `docs/`. If a branch and tag share a name, pass the full ref or the commit ID.
 
 A recovered file has reason `failed_in_parallel_passed_serially`: an **observed
 file-level flake**, not a proven cause. Detached processes that left their test's
@@ -108,11 +103,8 @@ the lock, a non-empty ledger without a trailing newline or a malformed proposal
 is rejected before append or resolution, without automatic repair. Proposals
 require a matching lowercase hex ID, file, open/resolved status, non-empty SHA
 and run-tag lists, creation time and a resolution time only when resolved.
-Ledger or proposal validation/persistence errors prevent recovered green. The code calls no Linear,
-GitHub or network service. A maintainer wrapper reads the proposal outbox and must
-validate schema, tag/project, expected SHA, complete attempts and the state before
-accepting local green; wrapper/desk adoption is separate from this checkout and
-cannot override red hosted checks.
+
+Ledger or proposal validation/persistence errors prevent recovered green. The code calls no Linear, GitHub or network service. A maintainer wrapper reads the proposal outbox and must validate the schema, tag, project, expected commit and tree, complete attempts and state before accepting local green. Wrapper adoption is separate from this checkout and cannot override red hosted checks.
 
 `BUREAU_TEST_RESULTS=path` optionally makes `run_test_files.py` append one JSON
 line per selection: `file`, `outcome` (`PASS`, `FAIL`, `TIMEOUT`, `MISSING`),
