@@ -70,7 +70,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # pinned by SHA per supply-chain hygiene; Dependabot will open bump PRs
         with:
-          # The prompt golden guard needs merge bases and both ends of a push.
+          # Full history: the prompt golden guard needs merge bases and both ends of a push,
+          # and the docs check compares the PR merge tree with its first parent (the base).
           fetch-depth: 0
 
       # test_app_local_server.sh creates a real venv. Refreshed weights can move
@@ -80,6 +81,17 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends python3-venv
+
+      - name: Provide Pandoc on the docs shard
+        run: |
+          selection="$(/bin/bash tests/run.sh --list)"
+          if grep -Fxq test_docs.sh <<< "$selection" && ! command -v pandoc >/dev/null; then
+            if [ "$RUNNER_OS" = Linux ]; then
+              sudo apt-get install -y --no-install-recommends pandoc
+            else
+              brew install pandoc
+            fi
+          fi
 
       - name: Install lint tooling
         if: matrix.shard == 1

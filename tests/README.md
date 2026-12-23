@@ -36,7 +36,10 @@ Both entrypoints are discovered by `tests/run.sh` and run in every full shard on
 bash tests/run.sh
 ```
 
-Direct calls run once. Hosted CI never retries, and its workflow is unchanged.
+Direct calls run once. Hosted CI never retries. With Pandoc on `PATH`, `bash tests/test_docs.sh` renders a temporary manual and leaves the release snapshot untouched. Without Pandoc, local runs of the docs check and full suite print a `SKIP` for checks that require rendering.
+
+On a local feature branch with neither `origin/main` nor `main`, the docs check prints a separate `SKIP` for committed history. It still checks the worktree and index for changes under `docs/site`. If a main ref exists, the check needs enough history to find the merge base. CI permits neither skip. The check treats `GITHUB_ACTIONS=true` or any non-empty `CI` value except `false` and `0` as CI.
+
 Use the local full-suite entrypoint below for a full local validation; on shared
 machines follow the maintainer's scheduled-suite limits.
 

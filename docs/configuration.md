@@ -563,7 +563,7 @@ This check is advisory: it only proves that a named file changed, not that the t
 
 `repo.conflict_resolution.generated` defaults to `[]`. Each entry requires `globs` (nonempty array of repository-relative output patterns) and `command` (nonempty argument array, executed directly from the checkout root). Patterns are root-anchored: `*`, `?` and character classes match one path component; `**` spans zero or more components. `repo.conflict_resolution.append_only_paths` defaults to `[]` and contains exact repository-relative filenames, including root files such as `CHANGELOG.md`. Absolute paths, traversal and overlapping strategies are refused. No configuration migration is required; existing installations retain the legacy rules.
 
-For Bureau's generated manual, cover **every** output of the renderer, which requires Pandoc:
+For a Bureau release PR or publication record, cover **every** output of the renderer. The example requires Pandoc and the actual release tag in place of `vX.Y.Z`. Leave this generator disabled on feature branches, which keep the release snapshot unchanged.
 
 ```json
 {
@@ -571,7 +571,7 @@ For Bureau's generated manual, cover **every** output of the renderer, which req
     "test_command": "bash tests/run.sh",
     "conflict_resolution": {
       "generated": [
-        {"globs": ["docs/site/*.html"], "command": ["python3", "scripts/render_docs.py"]}
+        {"globs": ["docs/site/*.html"], "command": ["python3", "-B", "scripts/render_docs.py", "--ref", "vX.Y.Z"]}
       ],
       "append_only_paths": ["CHANGELOG.md"]
     }
