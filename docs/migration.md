@@ -1197,55 +1197,27 @@ python3 -B tests/run_suite.py --out "$SUITE_OUTPUT" --tag "$SUITE_TAG" \
   --project "$SUITE_PROJECT" --state-dir "$SUITE_STATE" --shards "$SUITE_SHARDS"
 ```
 
-These commands are for the maintainer's scheduled validation, not adopter steps or prerequisites to editing release docs. The orchestrator refuses hosted-CI/shard/manifest variables even when empty. After the suite command exits 0, keep exclusive admission and run this read-only verifier from the same clean source repository root, in the same shell. It discovers the full selection without invoking any test driver. Stop on a missing receipt, any error or a nonzero exit:
+These commands are for scheduled local validation by maintainers. Use a complete checkout without sparse checkout or hidden index entries. The runner refuses hosted CI, shard, manifest and Git repository overrides even when the variables are empty. After the suite exits 0, keep exclusive admission and run this read-only verifier from the same clean source repository root in the same shell. The helper checks the receipt against the tested commit, its tracked tests and the candidate tree. The wrapper also checks the expected run identity, shard count, on-disk selection and proposal outbox. Stop on a missing receipt, any error or a nonzero exit.
 
 ```sh
 export SUITE_OUTPUT SUITE_STATE SUITE_TAG SUITE_PROJECT SUITE_SHARDS
 bash <<'BASH'
 set -eu
+SUITE_RECEIPT="$SUITE_OUTPUT/suite-$SUITE_TAG-result.json"
 SUITE_SHA=$(git rev-parse HEAD)
-SUITE_STATUS=$(git status --porcelain)
+SUITE_STATUS=$(git -c status.showUntrackedFiles=all status --porcelain --untracked-files=all --ignore-submodules=none)
 [ -z "$SUITE_STATUS" ]
+python3 -B scripts/suite_inherit.py "$SUITE_RECEIPT" HEAD > /dev/null
 SUITE_FILES=$(python3 -B - <<'PYTHON'
 import json
 from pathlib import Path
 print(json.dumps(sorted(p.name for p in Path('tests').glob('test_*.sh') if p.is_file())))
 PYTHON
 )
-SUITE_TREE=$(git rev-parse "$SUITE_SHA^{tree}")
-SUITE_RECEIPT="$SUITE_OUTPUT/suite-$SUITE_TAG-result.json"
-jq -e --arg sha "$SUITE_SHA" --arg tree "$SUITE_TREE" --arg tag "$SUITE_TAG" --arg project "$SUITE_PROJECT" \
+jq -e --arg sha "$SUITE_SHA" --arg tag "$SUITE_TAG" --arg project "$SUITE_PROJECT" \
   --argjson files "$SUITE_FILES" --argjson shards "$SUITE_SHARDS" '
-  . as $r | [.shards[].files[]] as $selected |
-  [.attempts | to_entries[] | select(.value[0].outcome != "PASS") | .key] | sort as $failed |
-  $r |
-  .schema_version == 1 and .sha == $sha and .tree == $tree and .tag == $tag and .project == $project and
-  (.state == "passed" or .state == "passed_after_serial_rerun") and
-  ($files | length > 0) and (.shards | length == $shards) and
-  ($selected | sort) == $files and ($selected | unique | length) == ($selected | length) and
-  (.attempts | keys) == $files and .not_attempted == [] and
-  .first_pass_failures == $failed and ($failed | length <= 5) and
-  (.recovered | keys) == $failed and (.rerun_logs | keys) == $failed and
-  .state == (if ($failed | length) == 0 then "passed" else "passed_after_serial_rerun" end) and
-  all(.shards[]; . as $s |
-    (.files | type == "array" and length > 0) and (.log | type == "string" and length > 0) and
-    .exit_code == (if any(.files[]; . as $f | $r.attempts[$f][0].outcome != "PASS") then 1 else 0 end) and
-    all(.files[]; . as $f | $r.attempts[$f][0].log == $s.log)) and
-  all(.attempts | to_entries[]; .key as $f | .value as $a |
-    ($a | type == "array") and $a[0].phase == "parallel" and
-    (if $a[0].outcome == "PASS" then ($a | length) == 1
-     else ($a | length) == 2 and $a[1].phase == "serial" and $a[1].outcome == "PASS" and
-       $a[1].deadline == $a[0].deadline and $a[1].log == $r.rerun_logs[$f] and
-       $r.recovered[$f] == "failed_in_parallel_passed_serially" end) and
-    all($a[]; .file == $f and .cleanup_ok == true and
-      (.outcome == "PASS" or .outcome == "FAIL" or .outcome == "TIMEOUT") and
-      (.deadline | type == "number" and . > 0 and floor == .) and
-      (.elapsed_seconds | type == "number" and . >= 0 and isfinite) and
-      (.log | type == "string" and length > 0))) and
-  (if ($failed | length) > 0
-   then (.proposal_ids | type == "array" and all(.[]; type == "string" and test("^[a-f0-9]{32}$")) and
-     length == (unique | length))
-   else (has("proposal_ids") | not) end)
+  .sha == $sha and .tag == $tag and .project == $project and
+  (.shards | length == $shards) and (.attempts | keys) == $files
 ' "$SUITE_RECEIPT" > /dev/null
 
 # Check every outbox record before consuming or acknowledging any proposal.
@@ -1272,7 +1244,7 @@ for id in $(jq -r '.proposal_ids // [] | .[]' "$SUITE_RECEIPT"); do
   ' "$SUITE_STATE/proposals/$id.json" > /dev/null
 done
 [ "$SUITE_SHA" = "$(git rev-parse HEAD)" ]
-SUITE_STATUS=$(git status --porcelain)
+SUITE_STATUS=$(git -c status.showUntrackedFiles=all status --porcelain --untracked-files=all --ignore-submodules=none)
 [ -z "$SUITE_STATUS" ]
 printf '%s\n' true
 BASH
@@ -1286,7 +1258,7 @@ Only after verification succeeds, inspect and handle each open proposal, then ac
 python3 -B tests/run_suite.py --state-dir "$SUITE_STATE" --project "$SUITE_PROJECT" --resolve-proposal ID
 ```
 
-To check a later `HEAD` against the verified receipt, run `python3 scripts/suite_inherit.py "$SUITE_OUTPUT/suite-$SUITE_TAG-result.json" HEAD` in the same repository. The helper exits 0 only if the receipt is green and its `tree` matches the entire Git tree of both the recorded commit and the candidate. It exits 1 with a `refused:` reason for any difference, including documentation edits, or if an older version 1 receipt lacks `tree`.
+To check a later `HEAD` against the verified receipt, run `python3 -B scripts/suite_inherit.py "$SUITE_OUTPUT/suite-$SUITE_TAG-result.json" HEAD` in the same repository. Success exits 0 and prints `suite inherited from <sha>, tree <tree>, candidate <resolved-candidate-sha>`. Bind approval to the printed candidate commit. The helper exits 1 with a `refused:` reason for ambiguous refs, incomplete or contradictory results, older version 1 receipts without `tree` or any tree difference, including documentation edits.
 
 See the [complete receipt/proposal contract](../tests/README.md#local-full-suite-and-serial-reruns). Recovered green is an observed file-level flake, not a cause; hosted CI and direct `tests/run.sh` never retry.
 
