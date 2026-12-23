@@ -4,7 +4,7 @@ Shell-based smoke tests for the pipeline scripts under `templates/scripts/`.
 
 ## Prompt goldens
 
-Run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally from the repository root after changing template wording. Optional arguments select exact repository-relative paths. Offline captures inherit only `PATH`, `HOME` and `LANG` from the caller. The guard and updater give each capture a private `TMPDIR` outside the checkout. If a capture changes a frozen field, the updater names the field and stops before writing any file. Review that change by hand. Paths below are relative to `tests/fixtures/`.
+Run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally from the repository root after changing template wording. Optional arguments select exact repository-relative paths. Offline captures inherit only `PATH`, `HOME`, `LANG` and `BUREAU_TEST_WAIT_SCALE` from the caller. The scale affects only the ADR review timeout. The guard and updater give each capture a private `TMPDIR` outside the checkout. If a capture changes a frozen field, the updater names the field and stops before writing any file. Review that change by hand. Paths below are relative to `tests/fixtures/`.
 
 | Fixture | Regenerated text | Frozen comparisons |
 |---|---|---|

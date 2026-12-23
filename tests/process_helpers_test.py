@@ -45,6 +45,12 @@ class DeadlineWaits(unittest.TestCase):
         controls = (tests / 'review_convergence_negative_controls.py').read_text()
         call = controls.split('completed = mutation_caught(', 1)[1].split('except AssertionError', 1)[0]
         self.assertIn('timeout=scaled_seconds(CONTROL_SECONDS)', call)
+        adr = (tests / 'review_adr_test.py').read_text()
+        review = adr.split('def review(', 1)[1].split('\n    def ', 1)[0]
+        self.assertIn('timeout=scaled_seconds(60)', review)
+        goldens = (tests / 'update_goldens.py').read_text()
+        environment = goldens.split('def capture_environment(', 1)[1].split('\ndef ', 1)[0]
+        self.assertIn('BUREAU_TEST_WAIT_SCALE', environment)
 
     def test_pipeline_can_finish_after_old_command_bound_without_losing_output(self):
         child = Mock()

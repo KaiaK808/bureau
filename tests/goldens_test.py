@@ -18,7 +18,7 @@ from unittest.mock import patch
 import git_maintenance
 import golden_diff
 import update_goldens as goldens
-from process_helpers import wait_for_processes_exit
+from process_helpers import WAIT_SCALE_VARIABLE, scaled_seconds, wait_for_processes_exit
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +55,7 @@ class Repository(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name).resolve()
         env = {k: v for k, v in os.environ.items()
-               if k != 'CI' and not k.startswith(('GITHUB_', 'GIT_', 'BUREAU_'))}
+               if k == WAIT_SCALE_VARIABLE or (k != 'CI' and not k.startswith(('GITHUB_', 'GIT_', 'BUREAU_')))}
         env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_ALLOW_PROTOCOL='file',
                    GIT_AUTHOR_NAME='Fixture', GIT_AUTHOR_EMAIL='fixture@example.invalid',
                    GIT_COMMITTER_NAME='Fixture', GIT_COMMITTER_EMAIL='fixture@example.invalid',
@@ -77,8 +77,9 @@ class Repository(unittest.TestCase):
         self.git('commit', '-qm', 'test: fixture snapshot')
 
     def command(self, *args, env=None):
+        # A single update can run all six generators, including the scaled ADR review.
         return subprocess.run([sys.executable, '-B', *args], cwd=self.repo, capture_output=True,
-                              text=True, timeout=180, env={**os.environ, **(env or {})})
+                              text=True, timeout=scaled_seconds(180), env={**os.environ, **(env or {})})
 
     def update(self, *names):
         result = self.command('tests/update_goldens.py', *names, env=OPT_IN)
@@ -410,6 +411,15 @@ class ProvenanceTests(Repository):
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(goldens.serialize(name, value))
+
+    def test_capture_deadline_covers_large_direct_adr_waits(self):
+        for name, scale, timeout in ((goldens.ADR, '3', 240), (goldens.ADR, '4', 960),
+                                     (goldens.ADR, '5', 1200), (goldens.BRIEF, '5', 240)):
+            with self.subTest(name=name, scale=scale), patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE=scale), \
+                    patch.object(subprocess.Popen, 'communicate', autospec=True,
+                                 side_effect=subprocess.Popen.communicate) as communicate:
+                goldens.capture_one(self.repo, name)
+                self.assertEqual(communicate.call_args_list[0].kwargs['timeout'], timeout)
 
     def test_skip_only_when_range_and_worktree_are_unrelated(self):
         path = self.repo / 'tests/unrelated.sh'
