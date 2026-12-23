@@ -288,6 +288,8 @@ else:
             if key.startswith(('BUREAU_RUNNER_','BUREAU_MODEL_','BUREAU_CODEX_MODEL_','BUREAU_STAGE_TIMEOUT')): self.env.pop(key)
         # Keep profile selection and transcript fallbacks inside the fixture.
         home=self.root/'fixture home'; home.mkdir()
+        (self.root/'xdg').mkdir()
+        self.env['XDG_CONFIG_HOME']=str(self.root/'xdg')
         self.env.pop('BUREAU_CLAUDE_CONFIG_DIR',None)
         self.env.update(HOME=str(home),CLAUDE_CONFIG_DIR=str(self.root/'claude config'),CODEX_HOME=str(self.root/'codex home'))
         self.env['GATE_HELPER']=str(ROOT/'tests/lib/codex_gate_events.py')

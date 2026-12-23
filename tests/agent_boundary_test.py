@@ -32,7 +32,9 @@ class Fixture:
         self.repo.mkdir()
         self.real = shutil.which('git')
         self.env = {k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
+        (self.root / 'xdg').mkdir()
         self.env.update(HOME=str(self.root), GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                        XDG_CONFIG_HOME=str(self.root / 'xdg'),
                         GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0', PYTHONDONTWRITEBYTECODE='1')
         self.git('init', '-q', '-b', 'main')
         self.git('config', 'user.email', 'fixture@example.com')

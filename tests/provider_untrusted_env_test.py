@@ -88,7 +88,9 @@ class UntrustedEnvProviderTests(unittest.TestCase):
                     'LANG': 'C',
                     'PATH': str(self.bin) + os.pathsep + os.environ['PATH'],
                     'BUREAU_PROVIDER_LOG_DIR': str(self.root / 'evidence'),
+                    'XDG_CONFIG_HOME': str(self.root / 'xdg'),
                     'TMPDIR': str(self.root), 'HOME': str(self.root / 'home'), 'CLAUDE_CONFIG_DIR': str(self.root / 'claude-profile')}
+        (self.root / 'xdg').mkdir()
         (self.root / 'home').mkdir(); (self.root / 'claude-profile').mkdir()
         self.env.pop('BUREAU_CLAUDE_CONFIG_DIR', None)
 

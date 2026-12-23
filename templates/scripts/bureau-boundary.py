@@ -338,9 +338,18 @@ def git_wrapper(real, events, identity, args):
            for name, value in os.environ.items()):
         return deny()
     if any(command_transport(arg) for arg in rest): return deny()
-    if operation in ('clone', 'fetch', 'pull', 'ls-remote', 'fetch-pack', 'archive') and any(
+    if operation in ('clone', 'fetch', 'pull', 'ls-remote', 'fetch-pack') and any(
             long_option(arg, '--upload-pack', '--exec') or arg.startswith('-u') for arg in rest):
         return deny()
+    if operation == 'archive':
+        # Git accepts options after the tree, up to the path separator.
+        args_iter = iter(rest)
+        for arg in args_iter:
+            if arg == '--': break
+            if long_option(arg, '--exec'): return deny()
+            if arg == '-o' or ('=' not in arg and long_option(
+                    arg, '--format', '--prefix', '--output', '--add-file', '--add-virtual-file', '--remote')):
+                next(args_iter, None)
     if operation == 'clone' and any(arg.startswith('-c') or long_option(arg, '--config') for arg in rest): return deny()
     if operation == 'upload-pack':
         # This server helper reads a local repository only; no remote service
