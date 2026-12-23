@@ -1199,7 +1199,7 @@ python3 -B tests/run_suite.py --out "$SUITE_OUTPUT" --tag "$SUITE_TAG" \
 
 These commands are for scheduled local validation by maintainers. The runner refuses hosted CI, shard, manifest and Git repository overrides even when the variables are empty. It rejects an incomplete checkout (sparse checkout or missing tracked test files). A partial clone with all current files present is allowed.
 
-The runner checks the main checkout and every initialized submodule recursively. It rejects `core.worktree` redirects to a different directory, untracked files and other changes reported by Git status. It also checks the main and submodule indexes for assume-unchanged and skip-worktree entries, which can hide edits from Git status. Submodules may remain uninitialized.
+The runner checks the main checkout and every initialized submodule recursively. It rejects a populated submodule directory without usable Git metadata. An uninitialized submodule may have an empty directory or no directory. The runner rejects `core.worktree` redirects to a different directory, untracked files and other changes reported by Git status. It also checks the main and submodule indexes for assume-unchanged and skip-worktree entries, which can hide edits from Git status.
 
 After the suite exits 0, keep exclusive admission and run this read-only verifier from the same clean source repository root in the same shell. The helper checks the receipt against the tested commit, its tracked tests and the candidate tree. The wrapper also checks the expected run identity, shard count, on-disk selection and proposal outbox. Stop on a missing receipt, any error or a nonzero exit.
 

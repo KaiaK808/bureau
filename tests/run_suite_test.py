@@ -1,4 +1,5 @@
 """Cheap private-repository acceptance cases for the local suite orchestrator."""
+import importlib.util
 import json
 import io
 import os
@@ -161,7 +162,29 @@ class SuiteTests(SuiteFixture):
         child, result = self.run_suite(env={'SUITE_OTHER': str(self.copy_repo())})
         self.assert_state(child, result, 'invalid', 2)
         self.assertEqual(result['reason'], 'Git top level differs from checkout root (check core.worktree)')
+        self.assertEqual(result['attempts'], {})
         self.assert_no_rerun(result)
+
+    def test_post_shard_redirect_stops_before_reading_records(self):
+        self.plant('test_a.sh', 'git config core.worktree "$SUITE_OTHER"\n')
+        self.commit()
+        self.out.mkdir()
+        # Load the fixture copy so Git and the shard runners use the same checkout.
+        spec = importlib.util.spec_from_file_location('fixture_suite', self.tests / 'run_suite.py')
+        fixture = importlib.util.module_from_spec(spec)
+        with patch.object(sys, 'path', sys.path.copy()):
+            spec.loader.exec_module(fixture)
+        run = fixture.Suite(suite.argparse.Namespace(out=self.out, tag='sample', project='sample', shards=2))
+        self.addCleanup(run.stop)
+        with patch.dict(os.environ, self.env, SUITE_OTHER=str(self.copy_repo()), clear=True), \
+                patch.object(fixture, 'read_records', wraps=fixture.read_records) as read:
+            with self.assertRaises(ValueError) as caught:
+                run.execute(self.base)
+            self.assertEqual(str(caught.exception), 'Git top level differs from checkout root (check core.worktree)')
+            read.assert_not_called()
+        self.assertEqual([child.returncode for child in run.active], [0, 0])
+        self.assertEqual(run.result['attempts'], {})
+        self.assertFalse((self.out / 'suite-sample-result.json').exists())
 
     def test_core_worktree_points_to_checkout(self):
         self.commit()
@@ -233,7 +256,7 @@ class SuiteTests(SuiteFixture):
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assert_refused_before_launch('HEAD changed or worktree is dirty')
 
-    def add_submodule(self, *, nested=False):
+    def add_submodule(self, *, nested=False, embedded=False):
         local = ('-c', 'protocol.file.allow=always', 'submodule')
         source = self.base / 'source'
         self.init_repo(source)
@@ -246,10 +269,44 @@ class SuiteTests(SuiteFixture):
             self.git('-C', str(parent), *local, 'add', '-q', str(source), 'inner')
             self.git('-C', str(parent), 'commit', '-qm', 'pin inner module')
             source = parent
+        if embedded:
+            self.git('-c', 'protocol.file.allow=always', 'clone', '-q', str(source), 'a module')
         self.git(*local, 'add', '-q', str(source), 'a module')
         if nested:
             self.git(*local, 'update', '--init', '--recursive')
         return 'a module/inner' if nested else 'a module'
+
+    def assert_missing_metadata_refused(self, *, nested=False, embedded=False):
+        path = self.add_submodule(nested=nested, embedded=embedded)
+        self.plant('test_a.sh', f'bash "../{path}/check.sh"\n')
+        self.commit()
+        module = self.repo / path
+        self.assertEqual(self.git('-C', path, 'show', 'HEAD:check.sh'), 'exit 1')
+        metadata = module / '.git'
+        if embedded:
+            self.assertTrue(metadata.is_dir())
+            shutil.rmtree(metadata)
+        else:
+            self.assertTrue(metadata.is_file())
+            metadata.unlink()
+        (module / 'check.sh').write_text('exit 0\n')
+        self.assertEqual(self.git('status', '--porcelain', '--ignore-submodules=none'), '')
+        self.assert_refused_before_launch(f'submodule {path!r}: populated directory without usable Git metadata')
+
+    def test_submodule_missing_git_pointer(self):
+        self.assert_missing_metadata_refused()
+
+    def test_submodule_missing_embedded_git_directory(self):
+        self.assert_missing_metadata_refused(embedded=True)
+
+    def test_nested_submodule_missing_git_pointer(self):
+        self.assert_missing_metadata_refused(nested=True)
+
+    def test_submodule_broken_git_pointer(self):
+        path = self.add_submodule()
+        self.commit()
+        (self.repo / path / '.git').write_text('gitdir: absent\n')
+        self.assert_refused_before_launch(f'submodule {path!r}: populated directory without usable Git metadata')
 
     def assert_hidden_submodule_edit_refused(self, flag, *, nested=False):
         path = self.add_submodule(nested=nested)
@@ -295,13 +352,66 @@ class SuiteTests(SuiteFixture):
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assert_refused_before_launch('HEAD changed or worktree is dirty')
 
-    def test_uninitialized_submodule_is_allowed(self):
+    def assert_submodule_status_rejects(self, name):
         path = self.add_submodule()
         self.commit()
-        self.git('submodule', 'deinit', '-q', '--', path)
-        self.assertTrue(self.git('submodule', 'status').startswith('-'))
+        self.git('-C', path, 'config', 'status.showUntrackedFiles', 'no')
+        module = self.repo / path
+        (module / name).write_text('changed\n')
+        with patch.dict(os.environ, self.env, clear=True), self.assertRaises(ValueError) as caught:
+            suite.check_checkout(module)
+        self.assertEqual(str(caught.exception), 'HEAD changed or worktree is dirty')
+
+    def test_submodule_status_rejects_untracked_file(self):
+        self.assert_submodule_status_rejects('extra')
+
+    def test_submodule_status_rejects_modified_file(self):
+        self.assert_submodule_status_rejects('check.sh')
+
+    def deinit_submodule(self, *, nested=False):
+        path = self.add_submodule(nested=nested)
+        self.commit()
+        module = self.repo / path
+        self.git('-C', str(module.parent), 'submodule', 'deinit', '-q', '--', module.name)
+        self.assertTrue(self.git('-C', str(module.parent), 'submodule', 'status').startswith('-'))
+        return module
+
+    def test_uninitialized_submodule_is_allowed(self):
+        module = self.deinit_submodule()
+        self.assertEqual(list(module.iterdir()), [])
         child, result = self.run_suite()
         self.assert_state(child, result, 'passed', 0)
+
+    def test_absent_uninitialized_submodule_is_allowed(self):
+        module = self.deinit_submodule()
+        module.rmdir()
+        self.assertFalse(module.exists())
+        child, result = self.run_suite()
+        self.assert_state(child, result, 'passed', 0)
+
+    def test_absent_nested_submodule_is_allowed(self):
+        module = self.deinit_submodule(nested=True)
+        module.rmdir()
+        child, result = self.run_suite()
+        self.assert_state(child, result, 'passed', 0)
+
+    def test_file_in_place_of_submodule(self):
+        module = self.deinit_submodule()
+        module.rmdir()
+        module.write_text('replacement')
+        self.assert_refused_before_launch("submodule 'a module': not a directory")
+
+    def test_absent_submodule_does_not_hide_deleted_file(self):
+        self.deinit_submodule().rmdir()
+        (self.tests / 'test_a.sh').unlink()
+        self.assert_refused_before_launch('HEAD changed or worktree is dirty')
+
+    def test_absent_nested_submodule_does_not_hide_changed_parent_commit(self):
+        module = self.deinit_submodule(nested=True)
+        module.rmdir()
+        self.git('-C', str(module.parent), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                 'commit', '--allow-empty', '-qm', 'move parent')
+        self.assert_refused_before_launch('HEAD changed or worktree is dirty')
 
     def test_git_overrides_pointing_elsewhere(self):
         other = self.failing_checkout()

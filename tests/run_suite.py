@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -154,33 +155,61 @@ def tracked_tests(sha):
     return sorted(p.removeprefix('tests/') for p in paths if re.fullmatch(r'tests/test_[^/]*\.sh', p))
 
 
-def check_checkout(root, sha=None):
+def check_gitlinks(root, relative):
+    """Return only the status entries caused by absent uninitialized submodules."""
+    allowed = set()
+    # Unlike submodule foreach, the index still names a checkout that lost its .git.
+    for entry in git('ls-files', '--stage', '-z', root=root).split('\0'):
+        if not entry.startswith('160000 '):
+            continue
+        metadata, name = entry.split('\t', 1)
+        module = root / name
+        path = relative / name
+        reason = f'submodule {str(path)!r}: populated directory without usable Git metadata'
+        try:
+            try:
+                mode = module.lstat().st_mode
+            except FileNotFoundError:
+                allowed.add(' D ' + name)
+                continue
+            if not stat.S_ISDIR(mode):
+                raise ValueError(f'submodule {str(path)!r}: not a directory')
+            if not any(module.iterdir()):
+                continue
+            if not (module / '.git').exists():
+                raise ValueError(reason)
+            # A missing nested gitlink marks its parent modified even at the pinned HEAD.
+            if check_checkout(module, metadata.split()[1], relative=path):
+                allowed.add(' M ' + name)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValueError(reason) from error
+    return allowed
+
+
+def check_checkout(root, sha=None, *, relative=Path()):
+    """Return whether Git reports changes due solely to absent gitlinks."""
+    prefix = f'submodule {str(relative)!r}: ' if relative.parts else ''
     top = git('rev-parse', '--show-toplevel', root=root)
     if Path(top).resolve() != root.resolve():
-        raise ValueError('Git top level differs from checkout root (check core.worktree)')
+        raise ValueError(prefix + 'Git top level differs from checkout root (check core.worktree)')
     if git('config', '--type=bool', '--default=false', 'core.sparseCheckout', root=root) != 'false':
-        raise ValueError('sparse checkout is enabled')
+        raise ValueError(prefix + 'sparse checkout is enabled')
     for entry in git('ls-files', '-v', '-z', root=root).split('\0'):
         if entry.startswith('S '):
-            raise ValueError('index contains skip-worktree entries')
+            raise ValueError(prefix + 'index contains skip-worktree entries')
         if entry[:1].islower():
-            raise ValueError('index contains assume-unchanged entries')
+            raise ValueError(prefix + 'index contains assume-unchanged entries')
+    allowed = check_gitlinks(root, relative)
+    status = git('-c', 'status.showUntrackedFiles=all', 'status', '--porcelain', '-z',
+                 '--untracked-files=all', '--ignore-submodules=none', root=root)
     if ((sha is not None and git('rev-parse', 'HEAD', root=root) != sha)
-            or git('-c', 'status.showUntrackedFiles=all', 'status', '--porcelain',
-                   '--untracked-files=all', '--ignore-submodules=none', root=root)):
+            or any(row and row not in allowed for row in status.split('\0'))):
         raise ValueError('HEAD changed or worktree is dirty')
+    return bool(status)
 
 
 def integrity(sha):
     check_checkout(ROOT, sha)
-    # foreach visits only populated submodules. Keep paths relative to the runner even at depth.
-    paths = git('submodule', '--quiet', 'foreach', '--recursive', r'printf "%s\0" "$displaypath"')
-    for path in paths.split('\0'):
-        if path:
-            try:
-                check_checkout(ROOT / path)
-            except ValueError as error:
-                raise ValueError(f'submodule {path!r}: {error}') from error
 
 
 def valid_record(row):
