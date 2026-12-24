@@ -288,15 +288,16 @@ def fixture_root(root=None):
         yield root
 
 
-def run(command, *, env=None, timeout=DEFAULT_TIMEOUT, root=None, cwd=None):
+def run(command, *, env=None, timeout=DEFAULT_TIMEOUT, root=None, cwd=None, inherit_env=True):
     """Bound a test run, pipe draining and cleanup of its fixture root."""
     timeout = finite_timeout(timeout)
     with fixture_root(root) as root:
-        return _run(command, env=env, timeout=timeout, root=root, cwd=cwd)
+        return _run(command, env=env, timeout=timeout, root=root, cwd=cwd, inherit_env=inherit_env)
 
 
-def _run(command, *, env, timeout, root, cwd=None):
-    environ = {**os.environ, **(env or {})}
+def _run(command, *, env, timeout, root, cwd=None, inherit_env=True):
+    environ = os.environ.copy() if inherit_env else {}
+    environ.update(env or {})
     environ['PYTHONDONTWRITEBYTECODE'] = '1'
     environ['TMPDIR'] = str(root)
     deadline = time.monotonic() + timeout

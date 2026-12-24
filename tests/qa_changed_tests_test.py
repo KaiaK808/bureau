@@ -15,6 +15,7 @@ import uuid
 from unittest.mock import patch
 
 import git_maintenance
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/qa-changed-tests'
@@ -85,7 +86,7 @@ class ChangedTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='.qa-changed-fixture-', dir=os.environ.get('TMPDIR', ROOT))
         self.addCleanup(temp.cleanup); self.root = Path(temp.name).resolve()
-        self.env = {**os.environ, **git_maintenance.OFF_ENV, 'TMPDIR':str(self.root),
+        self.env = {**product_environment(), **git_maintenance.OFF_ENV, 'TMPDIR':str(self.root),
                     'GIT_CONFIG_GLOBAL':os.devnull, 'GIT_CONFIG_NOSYSTEM':'1', 'PYTHONDONTWRITEBYTECODE':'1'}
         command = '''set -euo pipefail
 source "$1"

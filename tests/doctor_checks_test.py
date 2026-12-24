@@ -18,6 +18,7 @@ import uuid
 from unittest.mock import patch
 
 import git_maintenance
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('doctor', ROOT / 'templates/scripts/bureau-doctor.py')
@@ -102,7 +103,7 @@ class StageTimeoutTests(Repo):
     def describe(self, stage, config, **env):
         path = self.base / 'describe.json'; path.write_text(json.dumps(config))
         proc = subprocess.run([sys.executable, str(PROVIDER), '--stage', stage, '--config', str(path), '--describe'],
-                              capture_output=True, text=True, env={**os.environ, **env})
+                              capture_output=True, text=True, env={**product_environment(), **env})
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)['timeout']
 
@@ -411,7 +412,7 @@ class SecretsFileTests(Repo):
                   'printf "%s\\n%s" "$BUREAU_ENV_FILE" "${LINEAR_API_KEY:-}"')
         return subprocess.run(['/bin/bash', '-uc', script, 'probe',
                                str(ROOT / 'templates/scripts/bureau-config.sh')],
-                              cwd=self.base, env={**os.environ, 'BUREAU_CONFIG': str(self.config_path)},
+                              cwd=self.base, env={**product_environment(), 'BUREAU_CONFIG': str(self.config_path)},
                               capture_output=True, text=True, timeout=10)
 
     def test_shell_and_doctor_resolve_the_same_file(self):
@@ -560,7 +561,7 @@ class TestCommandWarningTests(Repo):
     def stage(self, env):
         """(runner implement resolves, whether the Codex completion gate stops the stage with 24)."""
         proc = subprocess.run(['/bin/bash', '-c', self.STAGE], capture_output=True, text=True,
-                              env={**os.environ, 'REPO': str(self.repo), 'WORKTREE': str(self.worktree), 'CONFIG_SH': str(self.CONFIG_SH), 'LOAD': self.LOAD, 'GATE': self.GATE,
+                              env={**product_environment(), 'REPO': str(self.repo), 'WORKTREE': str(self.worktree), 'CONFIG_SH': str(self.CONFIG_SH), 'LOAD': self.LOAD, 'GATE': self.GATE,
                                    'BUREAU_CONFIG': str(self.repo / '.bureau.json'), 'LINEAR_API_KEY': 'lin_test', **env})
         self.assertEqual(proc.returncode, 0, proc.stderr)
         runner, rc = proc.stdout.split()
@@ -758,7 +759,7 @@ class TestCommandWarningTests(Repo):
                     for name in removed: files[to_link.get(name, name)].unlink()
                     with self.subTest(case=label, place=place.name, bureau_config=mode):
                         env = {**case_env, **({'BUREAU_CONFIG': str(named)} if named else {})}
-                        stage_env = {**os.environ, **write(lambda name: False), **env, 'REPO': str(self.repo), 'PLACE': str(place), 'CONFIG_SH': str(self.CONFIG_SH)}
+                        stage_env = {**product_environment(), **write(lambda name: False), **env, 'REPO': str(self.repo), 'PLACE': str(place), 'CONFIG_SH': str(self.CONFIG_SH)}
                         for name in [n for n in ('BUREAU_ENV_FILE', 'BUREAU_CONFIG') if n not in env]: stage_env.pop(name, None)
                         proc = subprocess.run(['/bin/bash', '-c', self.PROBE, 'probe', *loaders], capture_output=True, text=True, env=stage_env)
                         self.assertEqual(proc.returncode, 0, proc.stderr)

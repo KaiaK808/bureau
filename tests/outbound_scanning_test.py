@@ -14,6 +14,8 @@ import re
 import subprocess
 import unittest
 
+from process_helpers import product_environment
+
 SCRIPTS = Path(__file__).resolve().parents[1] / 'templates/scripts'
 VERBS = ('comment', 'create', 'merge', 'review', 'edit')
 SCRIPT_TYPES = ('.sh', '.py', '.js', '.mjs')
@@ -306,7 +308,7 @@ class PublicationTests(unittest.TestCase):
 
     def cli(self, *args, data=b'', snapshot=None, environ=None):
         argv = [sys.executable, '-I', '-B', str(SCRIPTS/'bureau-redact.py'), *args]
-        env = {**os.environ, **(environ or {})}
+        env = {**product_environment(), **(environ or {})}
         if snapshot is None:
             return subprocess.run(argv, input=data, capture_output=True, env=env, timeout=15)
         with tempfile.TemporaryFile() as private:
@@ -442,7 +444,7 @@ post_review_comment issue body
 printf 'unreachable'
 '''
                 result = subprocess.run(['/bin/bash', '-e', '-c', code], capture_output=True,
-                                        env={**os.environ, 'REVIEW_RUN_FOOTER':footer, 'FAIL_CODE':str(failure)},
+                                        env={**product_environment(), 'REVIEW_RUN_FOOTER':footer, 'FAIL_CODE':str(failure)},
                                         timeout=10)
                 self.assertEqual((result.returncode, result.stdout), (expected, b''))
 
@@ -457,7 +459,7 @@ bureau_review_evidence() { printf 'unexpected evidence'; }
 ISSUE=fixture REVIEW_ROUND=1 SECRETS_BLOCKED=1
 '''
                 result = subprocess.run(['/bin/bash', '-e', '-c', setup+block], capture_output=True,
-                                        env={**os.environ, 'FAIL_CODE':str(code)}, timeout=10)
+                                        env={**product_environment(), 'FAIL_CODE':str(code)}, timeout=10)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (code, b'', b''))
 
     def test_optional_review_notices_preserve_stage_outcome_when_withheld(self):
@@ -582,7 +584,7 @@ TELEGRAM_ALERT_CHAT_ID=123
 }
 '''
         if trace: prelude += "PS4='+TRACE:${FUNCNAME[0]:-caller}: '; set -x\n"
-        env = {**os.environ, 'PATH':str(bindir)+os.pathsep+os.environ['PATH'],
+        env = {**product_environment(), 'PATH':str(bindir)+os.pathsep+os.environ['PATH'],
                '_BUREAU_SCRIPTS_DIR':str(SCRIPTS), 'PUBLICATIONS':str(self.log),
                'GH_STUB_PUBLICATIONS':str(self.log), 'GH_STUB_CALLS':str(self.root/'gh-argv'),
                'GH_STUB_EXISTING_PR':'7', 'GH_STUB_TITLE_BODY':str(message),
@@ -799,7 +801,7 @@ linear_raw() { printf '%s' "$1" > "$SENT"; printf '%s' '{"data":{"commentCreate"
         self.assertEqual(command[:3], ['bash', '-e', '-c'])
         self.assertTrue(command[3].startswith('source '))
         sent = self.root/'app-publication'
-        env = {**os.environ, 'SHELLOPTS':'xtrace', 'GH_TOKEN':self.own, 'BUREAU_ENV_FILE':'',
+        env = {**product_environment(), 'SHELLOPTS':'xtrace', 'GH_TOKEN':self.own, 'BUREAU_ENV_FILE':'',
                '_BUREAU_SCRIPTS_DIR':str(SCRIPTS), 'SENT':str(sent)}
         result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -892,7 +894,7 @@ _review_release_worktree() { printf cleaned; }
 ISSUE=fixture PR_NUMBER=7 BRANCH=feature BUREAU_DRY_RUN=1 GATE_LINES='' REVIEW_HEAD=fixture REVIEW_ROUND_MARKER=marker
 '''
         result = subprocess.run(['/bin/bash', '-euo', 'pipefail', '-c', setup + block + '\nexit "$STAGE_EXIT"'],
-                                env={**os.environ, 'GATE_REPORT':str(report)}, capture_output=True, text=True, timeout=10)
+                                env={**product_environment(), 'GATE_REPORT':str(report)}, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 25, result.stderr)
         self.assertTrue(result.stdout.endswith('humancleaned'), result.stdout)
         self.assertIn('Secret scanner failed; publication stopped.', result.stderr)
@@ -1071,7 +1073,7 @@ exit "$rc"
                         # the final transport is replaced by a file capture.
                         actual = [*command]; actual[-2] = str(config)
                         result = subprocess.run(actual, input=input_text, capture_output=True, text=True, timeout=10,
-                                                env={**os.environ, 'CAPTURED':str(captured)})
+                                                env={**product_environment(), 'CAPTURED':str(captured)})
                         self.assertEqual(result.returncode, 0, result.stderr)
                         sent.append(dict(argv=command, body=captured.read_text()))
                         return result.returncode, result.stdout

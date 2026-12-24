@@ -15,13 +15,14 @@ import unittest
 from unittest.mock import patch
 
 from secret_rules_test import fake_keys
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
 spec = importlib.util.spec_from_file_location('redact', SCRIPTS / 'bureau-redact.py')
 r = importlib.util.module_from_spec(spec); spec.loader.exec_module(r)
 NAMES, PREFIXES = r.credential_policy()
-ENV = {key: value for key, value in os.environ.items() if key not in NAMES and not key.startswith(PREFIXES)}
+ENV = {key: value for key, value in product_environment().items() if key not in NAMES and not key.startswith(PREFIXES)}
 TOKEN = fake_keys()[2][1]
 OWN = 'fixture-credential-42'
 CLEAN = 'Reviewed change ✓\r\nCommit: ' + 'a9' * 20 + '\n\n'

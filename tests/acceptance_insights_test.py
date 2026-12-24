@@ -13,6 +13,8 @@ import unittest
 import uuid
 from unittest.mock import patch
 
+from process_helpers import product_environment
+
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAM = Path(os.environ.get('BUREAU_TEST_ACCEPTANCE_SCRIPT', ROOT / 'templates/scripts/bureau-acceptance.py'))
 spec = importlib.util.spec_from_file_location('acceptance', PROGRAM)
@@ -155,7 +157,7 @@ _bureau_post_comment() { post_comment "$@"; }
                    '--pr', str(self.pr), '--head', self.head, '--url', self.url, '--spec', str(self.spec),
                    '--base', self.base, '--config-script', str(self.config), '--publish']
         result = subprocess.run(command, capture_output=True, text=True, timeout=10,
-                                env={**os.environ, 'PATH':str(self.bin)+os.pathsep+os.environ['PATH'], 'PR7_ROOT':str(self.repo),
+                                env={**product_environment(), 'PATH':str(self.bin)+os.pathsep+os.environ['PATH'], 'PR7_ROOT':str(self.repo),
                                      'BUREAU_ENV_FILE':'', 'BUREAU_CONFIG':'', **env})
         self.assertEqual(result.returncode, 0, result.stderr)
         return result
@@ -724,7 +726,7 @@ _bureau_post_comment() { post_comment "$@"; }
                 self.write_config(agents=dict(risk_tier=value))
                 result = subprocess.run(['bash', '-c', 'source "$1"; echo unexpected', 'fixture',
                                          str(PROGRAM.with_name('bureau-config.sh'))], cwd=self.repo,
-                                        env={**os.environ, 'BUREAU_CONFIG':str(self.repo / '.bureau.json')},
+                                        env={**product_environment(), 'BUREAU_CONFIG':str(self.repo / '.bureau.json')},
                                         capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 24, result.stdout + result.stderr)
                 self.assertIn('invalid agents.risk_tier configuration', result.stderr)
@@ -748,7 +750,7 @@ done
                 agents = dict(merge_mode=mode, merge=True, rebase=True)
                 if risk is not None: agents['risk_tier'] = risk
                 self.write_config(agents=agents)
-                env = {**os.environ, 'BUREAU_CONFIG':str(self.repo / '.bureau.json')}
+                env = {**product_environment(), 'BUREAU_CONFIG':str(self.repo / '.bureau.json')}
                 result = subprocess.run(['bash', '-c', script, 'fixture', str(PROGRAM.with_name('bureau-config.sh'))],
                                         cwd=self.repo, env=env, capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -931,7 +933,7 @@ elif sys.argv[2]=='view':""")
         command = [sys.executable, '-I', str(PROGRAM), '--repo', str(self.repo), '--issue', self.issue,
                    '--pr', str(self.pr), '--head', self.head, '--config-script', str(self.config), '--publish']
         result = subprocess.run(command, capture_output=True, text=True, timeout=10,
-                                env={**os.environ, 'PATH':str(self.bin)+os.pathsep+os.environ['PATH'], 'PR7_ROOT':str(self.repo),
+                                env={**product_environment(), 'PATH':str(self.bin)+os.pathsep+os.environ['PATH'], 'PR7_ROOT':str(self.repo),
                                      'BUREAU_ENV_FILE':'', 'BUREAU_CONFIG':''})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(list(receipt.parent.glob('*.json'))), 1)

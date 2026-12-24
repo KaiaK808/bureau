@@ -213,7 +213,10 @@ run_pipeline() {
   local script="$1"; shift
   pushd "$SANDBOX" >/dev/null
   set +e
-  LAST_STDOUT=$(bash "$SCRIPTS_DIR/$script" "$@" 2>"$SANDBOX/stderr.log")
+  LAST_STDOUT=$(
+    unset BUREAU_TEST_WAIT_SCALE
+    bash "$SCRIPTS_DIR/$script" "$@" 2>"$SANDBOX/stderr.log"
+  )
   LAST_RC=$?
   set -e
   LAST_STDERR=$(cat "$SANDBOX/stderr.log")

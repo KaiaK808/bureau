@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import review_merge_test as review
 import semgrep_test as fixture
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -396,7 +397,7 @@ for key in ('gh_calls','git_calls'):
     value[key]=re.sub(r'\b[a-f0-9]{40,64}\b','<commit>',value[key].replace(str(repo),'<fixture>'))
 pathlib.Path(os.environ['SEMGREP_RESULT']).write_text(json.dumps(value))
 ''')
-            env={**os.environ, 'TEST_SOURCE':str(ROOT),'SEMGREP_PREPARE':str(prepare),'SEMGREP_COLLECT':str(collect),
+            env={**product_environment(), 'TEST_SOURCE':str(ROOT),'SEMGREP_PREPARE':str(prepare),'SEMGREP_COLLECT':str(collect),
                  'SEMGREP_TEST_VENV':str(installed['venv']), 'SEMGREP_RESULT':str(result),
                  'SEMGREP_INSTALLED':json.dumps({k:str(v) if isinstance(v,Path) else v for k,v in installed.items()}),
                  'SEMGREP_HOOK_SOURCE':str(hook_source),

@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 import git_maintenance
 from mutation_checks import output_text
-from process_helpers import scaled_seconds, wait_limit_text
+from process_helpers import product_environment, scaled_seconds, wait_limit_text
 import supervision_pipeline_test as fixture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,7 +79,8 @@ class IndexTests(unittest.TestCase):
                                                repo=dict(adr_dir=directory))))
         completed = subprocess.run([sys.executable, '-I', str(SCRIPTS / 'bureau-adr.py'), '--head', head,
                                     '--base', base or head,
-                                    '--config', str(self.config)], cwd=self.repo, capture_output=True, text=True, timeout=10)
+                                    '--config', str(self.config)], cwd=self.repo, env=product_environment(),
+                                   capture_output=True, text=True, timeout=10)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return json.loads(completed.stdout)
 
@@ -232,7 +233,7 @@ class ConvergenceTests(unittest.TestCase):
         helpers = '\n'.join(re.search(r'^' + name + r'\(\) \{\n.*?^\}', text, re.M | re.S)[0]
                             for name in ('parse_claude_json', 'review_convergence'))
         completed = subprocess.run(['/bin/bash', '-euo', 'pipefail', '-c', helpers + '\nraw=$(cat); review_convergence "$raw" BUG'],
-                                   input=json.dumps(value), env={**os.environ, 'BUREAU_REVIEW_ADR_REFS':json.dumps(index)},
+                                   input=json.dumps(value), env={**product_environment(), 'BUREAU_REVIEW_ADR_REFS':json.dumps(index)},
                                    capture_output=True, text=True, timeout=10)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return completed.stdout.strip()

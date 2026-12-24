@@ -26,6 +26,20 @@ LEGACY = 'tests/fixtures/review-legacy/verdict.txt'
 OPT_IN = {'BUREAU_UPDATE_GOLDENS': '1'}
 
 
+def command_timeout(args, env):
+    script, *names = args
+    if script == 'tests/update_goldens.py':
+        try:
+            includes_adr = goldens.ADR in goldens.targets(names, env)
+        except ValueError:
+            # Refusals happen before the first capture.
+            includes_adr = False
+    else:
+        # The ADR consumer runs the worker directly. ChangeTests captures all six.
+        includes_adr = script in ('tests/review_adr_test.py', 'tests/goldens_test.py')
+    return scaled_seconds(180) if includes_adr else 180
+
+
 class ChangeTests(unittest.TestCase):
     def test_generated_lines_come_from_template_diff(self):
         failures = golden_diff.check(ROOT)
@@ -77,9 +91,9 @@ class Repository(unittest.TestCase):
         self.git('commit', '-qm', 'test: fixture snapshot')
 
     def command(self, *args, env=None):
-        # A single update can run all six generators, including the scaled ADR review.
+        env = {**os.environ, **(env or {})}
         return subprocess.run([sys.executable, '-B', *args], cwd=self.repo, capture_output=True,
-                              text=True, timeout=scaled_seconds(180), env={**os.environ, **(env or {})})
+                              text=True, timeout=command_timeout(args, env), env=env)
 
     def update(self, *names):
         result = self.command('tests/update_goldens.py', *names, env=OPT_IN)
@@ -92,6 +106,41 @@ class Repository(unittest.TestCase):
         text = file.read_text()
         self.assertEqual(text.count(old), 1, old)
         file.write_text(text.replace(old, new))
+
+
+class CommandTests(unittest.TestCase):
+    def setUp(self):
+        scale = patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='3')
+        scale.start()
+        self.addCleanup(scale.stop)
+        self.fixture = GoldenTests()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+
+    def test_command_preserves_wait_scale(self):
+        with patch.object(subprocess, 'run') as run:
+            self.fixture.command('tests/update_goldens.py', goldens.ADR, env=OPT_IN)
+        self.assertEqual(run.call_args.kwargs['env'].get(WAIT_SCALE_VARIABLE), '3')
+        self.assertEqual(goldens.capture_environment('scratch').get(WAIT_SCALE_VARIABLE), '3')
+
+    def test_only_commands_that_can_run_adr_scale(self):
+        update = 'tests/update_goldens.py'
+        cases = (
+            ((update, goldens.TRIVY), OPT_IN, 180),
+            ((update,), {}, 180),
+            ((update,), dict(OPT_IN, CI=''), 180),
+            ((update, goldens.ADR), dict(OPT_IN, GITHUB_ACTIONS='false'), 180),
+            ((update, goldens.ADR, LEGACY), OPT_IN, 180),
+            ((update,), OPT_IN, 540),
+            ((update, goldens.TRIVY, goldens.ADR), OPT_IN, 540),
+            (('tests/trivy_pipeline_test.py',), {}, 180),
+            (('tests/review_adr_test.py',), {}, 540),
+            (('tests/goldens_test.py', 'ChangeTests'), {}, 540),
+        )
+        for args, env, timeout in cases:
+            with self.subTest(args=args, env=env), patch.object(subprocess, 'run') as run:
+                self.fixture.command(*args, env=env)
+                self.assertEqual(run.call_args.kwargs['timeout'], timeout)
 
 
 class GoldenTests(Repository):
@@ -368,9 +417,10 @@ class GoldenTests(Repository):
 # two fresh captures and owns all wording that it changes.
 SYNTHETIC_GENERATORS = """
 import subprocess
+from process_helpers import product_environment
 
 def run_fixture(program, script):
-    return subprocess.check_output([program, ROOT / 'templates/scripts' / script]).decode()
+    return subprocess.check_output([program, ROOT / 'templates/scripts' / script], env=product_environment()).decode()
 
 def ux_prompts():
     return {stage: [dict(phase=stage, prompt=run_fixture('bash', stage + '-pipeline.sh'))]
@@ -413,13 +463,15 @@ class ProvenanceTests(Repository):
             path.write_text(goldens.serialize(name, value))
 
     def test_capture_deadline_covers_large_direct_adr_waits(self):
-        for name, scale, timeout in ((goldens.ADR, '3', 240), (goldens.ADR, '4', 960),
-                                     (goldens.ADR, '5', 1200), (goldens.BRIEF, '5', 240)):
+        for name, scale in ((goldens.ADR, '1'), (goldens.ADR, '1.5'), (goldens.ADR, '3'), (goldens.BRIEF, '3')):
             with self.subTest(name=name, scale=scale), patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE=scale), \
                     patch.object(subprocess.Popen, 'communicate', autospec=True,
                                  side_effect=subprocess.Popen.communicate) as communicate:
                 goldens.capture_one(self.repo, name)
-                self.assertEqual(communicate.call_args_list[0].kwargs['timeout'], timeout)
+                timeout = communicate.call_args_list[0].kwargs['timeout']
+                self.assertEqual(timeout, 240)
+                if name == goldens.ADR:
+                    self.assertGreaterEqual(timeout, scaled_seconds(60) + 60)
 
     def test_skip_only_when_range_and_worktree_are_unrelated(self):
         path = self.repo / 'tests/unrelated.sh'

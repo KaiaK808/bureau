@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from process_helpers import process_group_running, scaled_seconds
+from process_helpers import WAIT_SCALE_VARIABLE, process_group_running
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -137,10 +137,11 @@ def destination(name):
     return path
 
 
-def targets(args):
-    if 'CI' in os.environ or 'GITHUB_ACTIONS' in os.environ:
+def targets(args, env=None):
+    env = os.environ if env is None else env
+    if 'CI' in env or 'GITHUB_ACTIONS' in env:
         raise ValueError('refusing to update goldens under CI or GITHUB_ACTIONS')
-    if os.environ.get('BUREAU_UPDATE_GOLDENS') != '1':
+    if env.get('BUREAU_UPDATE_GOLDENS') != '1':
         raise ValueError('set BUREAU_UPDATE_GOLDENS=1 to update goldens')
     names = list(dict.fromkeys(args or GENERATORS))
     for name in names:
@@ -188,7 +189,7 @@ def capture_directory(checkout, parent=None):
 
 
 def capture_environment(scratch):
-    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'BUREAU_TEST_WAIT_SCALE') if k in os.environ}
+    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', WAIT_SCALE_VARIABLE) if k in os.environ}
     return dict(env, TMPDIR=scratch, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
                 GIT_ALLOW_PROTOCOL='file', PYTHONDONTWRITEBYTECODE='1')
 
@@ -234,16 +235,13 @@ def capture_one(directory, name, parent=None):
     # Import the selected checkout's harness only after clearing stage inputs.
     command = ('import sys; sys.path.insert(0, "tests"); import update_goldens as g; '
                'g.worker(sys.argv[1])')
-    # Direct callers can exceed the runner's maximum wait scale of three.
-    timeout = 240
-    if name == ADR and scaled_seconds(60) >= timeout:
-        timeout = scaled_seconds(timeout)
     with capture_directory(directory, parent) as scratch, tempfile.TemporaryFile(dir=scratch) as output:
         # A surviving descendant can hold a pipe open after a failed worker exits.
         with subprocess.Popen([sys.executable, '-B', '-c', command, name], cwd=directory,
                               env=capture_environment(scratch), stdout=output, start_new_session=True) as process:
             try:
-                process.communicate(timeout=timeout)
+                # The ADR review takes at most 180 seconds at the maximum scale.
+                process.communicate(timeout=240)
             finally:
                 # End the whole group after a clean exit too, before the scratch root is removed.
                 stop_capture(process)

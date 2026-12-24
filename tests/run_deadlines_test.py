@@ -381,6 +381,7 @@ echo "orphan $pid survived its kill"; exit 1
         cases = (
             ('test_weighted.sh', {}, '3'),
             ('test_weighted.sh', {'BUREAU_TEST_FILE_TIMEOUT': '600'}, '2'),
+            ('test_weighted.sh', {'BUREAU_TEST_FILE_TIMEOUT': '450'}, '1.5'),
             ('test_weighted.sh', {'BUREAU_TEST_FILE_TIMEOUT': '1200'}, '3'),
             ('test_weighted.sh', {'BUREAU_TEST_FILE_TIMEOUT': '300'}, '1'),
             ('test_weighted.sh', {'BUREAU_TEST_WAIT_SCALE': '9'}, '3'),

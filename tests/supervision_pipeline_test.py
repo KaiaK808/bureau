@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import git_maintenance
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -197,7 +198,7 @@ class SupervisionPipelineTests(unittest.TestCase):
         for name,body in [('curl',CURL),('gh',GH),('codex',CODEX)]:
             file=binary/name;file.write_text('#!'+sys.executable+'\n'+body);file.chmod(0o755)
         self.model_log=self.root/'models'; self.gh_log=self.root/'github'
-        self.env={**os.environ,'PATH':str(binary)+os.pathsep+os.environ['PATH'],'BUREAU_CONFIG':str(self.repo/'.bureau.json'),
+        self.env={**product_environment(),'PATH':str(binary)+os.pathsep+os.environ['PATH'],'BUREAU_CONFIG':str(self.repo/'.bureau.json'),
                   'LINEAR_FIXTURE':str(self.linear),'ORIGIN_FIXTURE':str(self.origin),'GH_LOG':str(self.gh_log),'MODEL_LOG':str(self.model_log),
                   'BUREAU_NO_MERGE':'0','BUREAU_STOP_REQUESTED':'0','BUREAU_DRY_RUN':'0','BUREAU_CODEX_USAGE_FILE':str(self.root/'none'),
                   'BUREAU_USAGE_FILE':str(self.root/'none')}
@@ -650,6 +651,26 @@ class SupervisionPipelineTests(unittest.TestCase):
         self.set_merge_mode('auto')
         subprocess.run(['bash','scripts/bureau-tick.sh','--allow-merge'],cwd=self.repo,env=self.env,capture_output=True,text=True,timeout=90)
         self.assertEqual(json.loads((self.repo/'logs/bureau-tick.json').read_text())['stage'],'merge')
+
+
+class WorkerEnvironmentTests(unittest.TestCase):
+    def test_worker_does_not_inherit_wait_scale(self):
+        fixture = SupervisionPipelineTests()
+        self.addCleanup(fixture.doCleanups)
+        with patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='3'):
+            fixture.setUp()
+            # The worker calls dirname before sourcing any runtime configuration.
+            probe = fixture.root / 'bin' / 'dirname'
+            probe.write_text('#!/bin/bash\nprintf "%s\\n" "${BUREAU_TEST_WAIT_SCALE-unset}" >> "$PROBE"\n'
+                             'command -p dirname "$@"\n')
+            probe.chmod(0o755)
+            output = fixture.root / 'scale'
+            result = subprocess.run(['bash', 'scripts/bureau-worker.sh', 'probe', 'qa-pipeline.sh', 'workspace'],
+                                    cwd=fixture.repo, env=dict(fixture.env, PROBE=str(output), BUREAU_DRY_RUN='1'),
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(set(output.read_text().splitlines()), {'unset'})
+            self.assertEqual(os.environ['BUREAU_TEST_WAIT_SCALE'], '3')
 
 
 class WaitingRegisterTests(unittest.TestCase):

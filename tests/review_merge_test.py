@@ -16,6 +16,7 @@ from unittest.mock import patch
 import git_maintenance
 
 import supervision_pipeline_test as fixture
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = Path(os.environ.get('BUREAU_TEST_REVIEW_SCRIPTS', ROOT / 'templates/scripts')).resolve()
@@ -378,7 +379,7 @@ bureau_silence_hold() { : > "$HOLD_FILE"; }
         for phase in ('verdict', 'finding_verifier'):
             hold.unlink(missing_ok=True)
             completed = subprocess.run(['/bin/bash', '-c', script], cwd=self.repo,
-                                       env={**os.environ, 'BUREAU_PROVIDER_PHASE':phase, 'HOLD_FILE':str(hold),
+                                       env={**product_environment(), 'BUREAU_PROVIDER_PHASE':phase, 'HOLD_FILE':str(hold),
                                             'BUREAU_CONFIG':'fixture.json', 'BUREAU_RUNTIME':str(SCRIPTS / 'bureau-runtime.py')},
                                        capture_output=True, text=True, timeout=10)
             self.assertEqual(completed.returncode, 25, completed.stderr)

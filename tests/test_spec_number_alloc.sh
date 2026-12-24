@@ -1,6 +1,7 @@
 #!/bin/bash
 # Shared reservations use real Git refs/worktrees and real processes; no providers/network.
 set -euo pipefail
+unset BUREAU_TEST_WAIT_SCALE
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 python3 - "$REPO_ROOT" <<'PY'
 import concurrent.futures, hashlib, json, os, pathlib, runpy, subprocess, sys, tempfile, time, zipfile

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Source-time framing, defaults and process count, using the real jq parser.
 set -euo pipefail
+unset BUREAU_TEST_WAIT_SCALE
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPTS="${1:-$ROOT/templates/scripts}"
 python3 - "$SCRIPTS" <<'PY'

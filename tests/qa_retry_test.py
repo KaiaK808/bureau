@@ -13,6 +13,8 @@ import unittest
 from unittest.mock import Mock, patch
 import uuid
 
+from process_helpers import product_environment
+
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('gates', ROOT / 'templates/scripts/bureau-gates.py')
 g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
@@ -297,7 +299,7 @@ class Cases(unittest.TestCase):
             with self.subTest(feedback=feedback):
                 script = 'get_issue_branch_and_comments() { printf "%s" "$FEEDBACK_JSON"; }\n' + helper
                 result = subprocess.run(['/bin/bash', '-eu', '-c', script + '\nrefresh_review_context fixture'],
-                                        env=dict(os.environ, FEEDBACK_JSON=json.dumps(dict(comments=[dict(body=feedback)]))),
+                                        env=dict(product_environment(), FEEDBACK_JSON=json.dumps(dict(comments=[dict(body=feedback)]))),
                                         capture_output=True, text=True, timeout=5)
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(expected, 'no change needed, QA red looks flaky' in result.stdout)

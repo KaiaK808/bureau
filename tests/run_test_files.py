@@ -12,12 +12,12 @@ import time
 # Also support the runner's isolated Python invocation.
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from process_helpers import process_group_running
+from process_helpers import MAX_WAIT_SCALE, WAIT_SCALE_VARIABLE, process_group_running
 
 
 TIMING_HEADER = 'test_file\telapsed_seconds\toutcome\tos\n'
 DEADLINE_FLOOR_SECONDS = 600
-DEADLINE_FACTOR = 3
+DEADLINE_FACTOR = MAX_WAIT_SCALE
 
 
 def runner_os():
@@ -42,7 +42,7 @@ def expected_seconds(name, weights, os_name):
 
 
 def file_wait_scale(deadline, expected):
-    return max(1.0, min(DEADLINE_FACTOR, deadline / max(expected, 1)))
+    return max(1.0, min(MAX_WAIT_SCALE, deadline / max(expected, 1)))
 
 
 def timeout_override():
@@ -110,7 +110,7 @@ def run_file(name, timeout, log, evidence=None, wait_scale=None):
     child_env = {k: v for k, v in os.environ.items() if k != 'BUREAU_TEST_RESULTS'}
     child_env['PYTHONDONTWRITEBYTECODE'] = '1'
     if wait_scale is not None:
-        child_env['BUREAU_TEST_WAIT_SCALE'] = f'{wait_scale:g}'
+        child_env[WAIT_SCALE_VARIABLE] = f'{wait_scale:g}'
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}) if evidence is not None else None
     try:
         child = subprocess.Popen(['bash', name], stdout=log, stderr=subprocess.STDOUT, start_new_session=True,

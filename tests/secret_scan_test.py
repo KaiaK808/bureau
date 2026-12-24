@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from secret_rules_test import fake_keys, load
+from process_helpers import product_environment
 
 
 class SecretScanTests(unittest.TestCase):
@@ -19,7 +20,7 @@ class SecretScanTests(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         self.repo = self.root / 'repo'
         self.repo.mkdir()
-        self.env = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1',
+        self.env = {**product_environment(), 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1',
                     'GIT_CEILING_DIRECTORIES': str(self.root), 'GIT_AUTHOR_NAME': 'Fixture',
                     'GIT_COMMITTER_NAME': 'Fixture', 'GIT_AUTHOR_EMAIL': 'fixture@example.invalid',
                     'GIT_COMMITTER_EMAIL': 'fixture@example.invalid', 'PYTHONDONTWRITEBYTECODE': '1'}

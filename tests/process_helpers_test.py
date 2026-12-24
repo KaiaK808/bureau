@@ -10,8 +10,10 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from process_helpers import (PIPELINE_TIMEOUT_SECONDS, communicate_until,
-                             process_group_running, process_running, running_processes,
+import review_adr_negative_control as adr_control
+import review_convergence_negative_controls as convergence_controls
+from process_helpers import (PIPELINE_TIMEOUT_SECONDS, communicate_until, product_environment,
+                             process_group_running, process_running, run_pipeline, running_processes,
                              scaled_seconds, wait_for_processes_exit, wait_limit_text, wait_scale)
 
 
@@ -26,31 +28,53 @@ class DeadlineWaits(unittest.TestCase):
             self.assertEqual(scaled_seconds(60), 150)
 
     def test_invalid_wait_scale_names_variable_and_value(self):
-        for raw in ('', '0', '0.5', '-1', 'nan', 'inf', 'x'):
+        for raw in ('', '0', '0.5', '-1', 'nan', 'inf', 'x', '3.5', '9', '1e308'):
             with self.subTest(raw=raw), patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE=raw):
                 with self.assertRaises(ValueError) as caught:
                     wait_scale()
-                self.assertIn('BUREAU_TEST_WAIT_SCALE', str(caught.exception))
-                self.assertIn(repr(raw), str(caught.exception))
+                self.assertEqual(str(caught.exception),
+                                 f'BUREAU_TEST_WAIT_SCALE must be a finite number from 1 to 3 inclusive, got {raw!r}')
 
     def test_wait_limit_text(self):
         with patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='3'):
             self.assertEqual(wait_limit_text('probe', 60), 'probe: limit 180s (60s x wait scale 3)')
+
+    def test_pipeline_supervision_keeps_filtered_environment(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='3'):
+            result = run_pipeline(['bash', '-c', 'echo "${BUREAU_TEST_WAIT_SCALE-unset}"'],
+                                  root=root, cwd=root, env=product_environment())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), 'unset')
+            self.assertEqual(wait_scale(), 3)
 
     def test_scaled_wait_call_sites(self):
         tests = Path(__file__).resolve().parent
         dispatcher = (tests / 'dispatcher_test.py').read_text()
         supervisor = dispatcher.split('def inherited_lane_supervisor(', 1)[1].split('def test_', 1)[0]
         self.assertRegex(supervisor, r"self\.wait_for\([^\n]*'TST-2'[^\n]*timeout=120,\s*label='TST-2 lane start after TST-1 release'\)")
-        controls = (tests / 'review_convergence_negative_controls.py').read_text()
-        call = controls.split('completed = mutation_caught(', 1)[1].split('except AssertionError', 1)[0]
-        self.assertIn('timeout=scaled_seconds(CONTROL_SECONDS)', call)
         adr = (tests / 'review_adr_test.py').read_text()
         review = adr.split('def review(', 1)[1].split('\n    def ', 1)[0]
         self.assertIn('timeout=scaled_seconds(60)', review)
-        goldens = (tests / 'update_goldens.py').read_text()
-        environment = goldens.split('def capture_environment(', 1)[1].split('\ndef ', 1)[0]
-        self.assertIn('BUREAU_TEST_WAIT_SCALE', environment)
+
+    def test_convergence_control_reports_scaled_limit(self):
+        with patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='3'), \
+                patch.object(convergence_controls, 'mutation_caught', side_effect=AssertionError('expired')) as run, \
+                self.assertRaises(SystemExit) as caught:
+            convergence_controls.run_control('probe', 'test', 'CONFIG', Path('config.sh'), 'original', 'expected')
+        self.assertEqual(run.call_args.kwargs['timeout'], 180)
+        self.assertEqual(str(caught.exception),
+                         'CONTROL ERROR: probe: negative control probe: limit 180s (60s x wait scale 3)\nexpired')
+
+    def test_adr_control_reports_scaled_limit(self):
+        for scale, limit in (('1', 90), ('1.5', 135), ('3', 270)):
+            error = subprocess.TimeoutExpired('review', limit)
+            with self.subTest(scale=scale), patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE=scale):
+                with patch.object(subprocess, 'run', side_effect=error) as run, self.assertRaises(SystemExit) as caught:
+                    adr_control.run_control('probe', 'test', Path('scripts'))
+                self.assertEqual(run.call_args.kwargs['timeout'], limit)
+                self.assertEqual(run.call_args.kwargs['env']['BUREAU_TEST_WAIT_SCALE'], scale)
+                self.assertEqual(str(caught.exception),
+                                 f'CONTROL ERROR: probe: negative control probe: limit {limit}s (90s x wait scale {scale})\n{error}')
 
     def test_pipeline_can_finish_after_old_command_bound_without_losing_output(self):
         child = Mock()

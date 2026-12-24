@@ -16,18 +16,26 @@ COMMAND_TIMEOUT_SECONDS = 45
 PIPELINE_TIMEOUT_SECONDS = 3 * COMMAND_TIMEOUT_SECONDS
 PROCESS_EXIT_TIMEOUT_SECONDS = 5
 WAIT_SCALE_VARIABLE = 'BUREAU_TEST_WAIT_SCALE'
+MAX_WAIT_SCALE = 3
+
+
+def product_environment():
+    """Keep the wait scale in the test harness and out of the scripts it runs."""
+    env = os.environ.copy()
+    env.pop(WAIT_SCALE_VARIABLE, None)
+    return env
 
 
 def wait_scale():
     raw = os.environ.get(WAIT_SCALE_VARIABLE)
     if raw is None:
         return 1.0
-    message = f'{WAIT_SCALE_VARIABLE} must be a finite number at least 1, got {raw!r}'
+    message = f'{WAIT_SCALE_VARIABLE} must be a finite number from 1 to {MAX_WAIT_SCALE} inclusive, got {raw!r}'
     try:
         scale = float(raw)
     except ValueError as error:
         raise ValueError(message) from error
-    if not math.isfinite(scale) or scale < 1:
+    if not math.isfinite(scale) or not 1 <= scale <= MAX_WAIT_SCALE:
         raise ValueError(message)
     return scale
 
@@ -60,7 +68,7 @@ def communicate_until(child, deadline):
 def run_pipeline(command, *, root, cwd, env):
     """Drain output and join fixture descendants before returning to assertions."""
     from mutation_checks import run
-    return run(command, root=root, cwd=cwd, env=env, timeout=PIPELINE_TIMEOUT_SECONDS)
+    return run(command, root=root, cwd=cwd, env=env, timeout=PIPELINE_TIMEOUT_SECONDS, inherit_env=False)
 
 
 def wait_for_processes_exit(pids, deadline):
