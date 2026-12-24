@@ -671,7 +671,7 @@ bureau_open_pr_number() {
 # 10, 30 and 60 seconds. Zero retries and a wait of 0 are valid.
 # BUREAU_LINEAR_MAX_TIME / .linear.request.max_time limits each request to 1 to 300 s (default 30).
 # BUREAU_LINEAR_CONNECT_TIMEOUT / .linear.request.connect_timeout limits the connection to 1 to 60 s (default 10).
-# Without rate limits the defaults allow four requests of up to 30 s and 100 s of sleeps.
+# For ordinary faults the default worst case is 4 × 30 s + 10 s + 30 s + 60 s = 220 s. The maximum for ordinary faults is 11 × 300 s + 10 × 600 s = 9,300 s.
 #
 # HTTP 429 or a RATELIMITED error uses a separate wait budget per fetch, even with zero ordinary retries.
 # BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT / .linear.retry.rate_limit_max_wait bounds these sleeps at 900 s by default (0 to 3600 s).
@@ -838,18 +838,26 @@ _bureau_curl_config() {
   printf '%s = "%s"\n' "$1" "$value"
 }
 
-_bureau_linear_fetch() {
+# The subshell keeps cleanup traps and tracing local to this fetch, including when a caller already handles signals.
+_bureau_linear_fetch() (
+  set +x
   local payload="$1" shape="${2:-true}"
   local attempt=1 code raw answer status fault wait limits max_time connect
   local planned=0 retries=0 w1=10 w2=30 w3=60
-  local headers retry_after rate_attempt=0 bound remaining
+  local retry_after rate_attempt=0 bound remaining
   limits=$(_bureau_linear_request_limits)
   max_time="${limits% *}"
   connect="${limits#* }"
   local curl_args=(--connect-timeout "$connect" --max-time "$max_time")
+  # Bash 3.2 can unwind function locals before EXIT runs on a signal. Keep the path in the fetch subshell.
+  _bureau_linear_headers=""
+  trap 'if [ -n "$_bureau_linear_headers" ]; then rm -f -- "$_bureau_linear_headers"; fi' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   # Older curl versions can dump headers even when write-out cannot select a header.
-  headers=$(mktemp "${TMPDIR:-/tmp}/bureau-linear-headers.XXXXXX" 2>/dev/null) || headers=""
-  if [ -n "$headers" ]; then curl_args+=(-D "$headers"); fi
+  _bureau_linear_headers=$(mktemp "${TMPDIR:-/tmp}/bureau-linear-headers.XXXXXX" 2>/dev/null) || _bureau_linear_headers=""
+  if [ -n "$_bureau_linear_headers" ]; then curl_args+=(-D "$_bureau_linear_headers"); fi
   while : ; do
     code=0
     # tr runs before the shell captures anything: a NUL byte would otherwise be
@@ -902,18 +910,20 @@ _bureau_linear_fetch() {
       fi
       rate_attempt=$((rate_attempt + 1))
       retry_after=""
-      if [ -s "$headers" ]; then
+      if [ -s "$_bureau_linear_headers" ]; then
         # A proxy or an interim response can precede the final HTTP header block.
         # Normalize long decimal delays to fit the four-digit validator. Anything above 9999 already exceeds every bound.
         retry_after=$(LC_ALL=C awk '
-          /^HTTP\// { delay = "" }
+          /^HTTP\// { delay = ""; seen = ambiguous = 0 }
           tolower($0) ~ /^retry-after:/ {
             sub(/^[^:]*:[ \t]*/, "")
             sub(/[ \t]*\r?$/, "")
+            if (seen && delay != $0) ambiguous = 1
+            seen = 1
             delay = $0
           }
-          END { if (delay ~ /^[0-9]+$/) print (delay + 0 > 9999 ? 9999 : delay + 0) }
-        ' "$headers" 2>/dev/null) || retry_after=""
+          END { if (!ambiguous && delay ~ /^[0-9]+$/) print (delay + 0 > 9999 ? 9999 : delay + 0) }
+        ' "$_bureau_linear_headers" 2>/dev/null) || retry_after=""
       fi
       if ! wait=$(_bureau_linear_number "$retry_after" 9999); then
         case "$rate_attempt" in
@@ -947,10 +957,9 @@ _bureau_linear_fetch() {
     sleep "$wait"
     attempt=$((attempt + 1))
   done
-  if [ -n "$headers" ]; then rm -f -- "$headers"; fi
   [ -z "$fault" ] || return "$BUREAU_EXIT_LINEAR_UNUSABLE"
   printf '%s' "$answer"
-}
+)
 
 # halt_if_linear_unusable <exit-code> — for the few call sites that CATCH a
 # helper's exit code (`if add_issue_label …; then`). Ends the stage when the

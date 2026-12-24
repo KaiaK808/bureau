@@ -79,7 +79,7 @@ printf '{"data":{"issues":{"nodes":[{"id":"UUID-1","identifier":"EXP-1","labels"
 
 # curl: plays $SB/queue, one entry per call; the last line repeats. An entry is a form name,
 # optionally with the HTTP status after '@' (default 200; '@none' prints no status line).
-# A suffix like :7 supplies Retry-After in the final header block.
+# A suffix like :7 supplies Retry-After in the final header block. Use :2|7 for two fields.
 # 'connfail' fails the connection (7), 'hang' is a request cut off by --max-time (28),
 # 'partial' prints a healthy body and then fails (18). Logs
 # each payload and the time limits curl was given. The status line comes from
@@ -101,7 +101,10 @@ done
 if [ -n "\$headers" ]; then
   printf '%s\n' "\$headers" >> "$SB/headers.log"
   {
-    printf 'HTTP/1.1 100 Continue\r\nRetry-After: 17\r\n\r\nHTTP/2 %s\r\n' "\$status"
+    printf 'HTTP/1.1 100 Continue\r\nRetry-After: 17\r\nRetry-After: 19\r\n\r\nHTTP/2 %s\r\n' "\$status"
+    case "\$delay" in
+      *'|'*) printf 'Retry-After: %s\r\n' "\${delay%%|*}"; delay="\${delay#*|}" ;;
+    esac
     [ -z "\$delay" ] || printf 'rEtRy-AfTeR:\t%s \r\n' "\$delay"
     printf '\r\n'
   } > "\$headers"
@@ -113,6 +116,7 @@ if [ "\$form" = hang ]; then "$REPO_ROOT/tests/lib/curl-writeout.sh" 000 "\$@"; 
 # 'partial': a healthy-looking body, then curl fails (18: transfer cut short).
 if [ "\$form" = partial ]; then cat "$SB/forms/healthy"; "$REPO_ROOT/tests/lib/curl-writeout.sh" 200 "\$@"; exit 18; fi
 if [ "\$form" = partialrate ]; then cat "$SB/forms/ratelimit"; exit 18; fi
+if [ "\$form" = failed ]; then "$REPO_ROOT/tests/lib/curl-writeout.sh" "\$status" "\$@"; exit 18; fi
 cat "$SB/forms/\$form"
 [ "\$status" = none ] || "$REPO_ROOT/tests/lib/curl-writeout.sh" "\$status" "\$@"
 EOF
@@ -229,11 +233,20 @@ header_path=$(head -1 "$SB/headers.log")
 case "$header_path" in "$SB/header files/"*) ;; *) fail "curl did not dump headers in TMPDIR" ;; esac
 [ "$(cat "$SB/headers.log")" = "$(printf '%s\n%s' "$header_path" "$header_path")" ] || fail "the attempts did not share one header file"
 
-for form in ratelimit@200 ratelimit@400 ratelimit@none partialrate empty@429 html@429 healthy@429; do
+for form in ratelimit@200 ratelimit@400 ratelimit@none partialrate failed@429 empty@429 html@429 healthy@429; do
   queue "$form" healthy
   BUREAU_LINEAR_RETRIES=0 helper "$FETCH"
   expect 0 2 "10" "rate limit from $form without Retry-After"
 done
+queue 'ratelimit@429:2|9999' 'ratelimit@429:2, 9999' healthy
+helper "$FETCH"
+expect 0 3 "10 30" "conflicting Retry-After fields and comma-separated values use the ladder"
+queue 'ratelimit@429:2|2' healthy
+helper "$FETCH"
+expect 0 2 "2" "identical Retry-After fields agree despite conflicts in the interim response"
+queue ratelimit@429 ratelimit@429:7 healthy
+helper "$FETCH"
+expect 0 3 "10 7" "interim headers supply neither a delay nor a conflict in the final response"
 queue 'ratelimit@429:Thu, 01 Jan 1970 00:00:00 GMT' 'ratelimit@429:CANARY-ANSWER' ratelimit@429 ratelimit@429 healthy
 helper "$FETCH"
 expect 0 5 "10 30 60 60" "invalid or absent Retry-After uses the rate limit ladder"
@@ -263,6 +276,9 @@ expect 27 1 "" "a long delta exceeds even the largest bound"
 queue ratelimit@429:0 ratelimit@429:0 ratelimit@429:0 ratelimit@429:0 healthy
 BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=3 BUREAU_LINEAR_RETRY_WAIT_1=0 BUREAU_LINEAR_RETRY_WAIT_2=0 BUREAU_LINEAR_RETRY_WAIT_3=0 helper "$FETCH"
 expect 27 4 "1 1 1" "zero waits still spend at least one second"
+queue ratelimit@429 ratelimit@429 healthy
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=2 BUREAU_LINEAR_RETRY_WAIT_1=0 BUREAU_LINEAR_RETRY_WAIT_2=0 helper "$FETCH"
+expect 0 3 "1 1" "zero ladder delays without Retry-After still cost one second each"
 queue ratelimit@429:7 html healthy
 BUREAU_LINEAR_RETRIES=0 helper "$FETCH"
 expect 27 2 "7" "ordinary retries disabled after a rate limit"
@@ -310,6 +326,28 @@ BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=junk helper "$FETCH"
 expect 0 1 "" "healthy fetch skips the rate limit setting"
 [ -z "$ERR" ] || fail "a healthy answer produced a diagnostic"
 echo "PASS the rate limit bound loads lazily from the environment, .env and .bureau.json and warns only by key"
+
+traced_fetch() {
+  BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=CANARY-BOUND helper "
+    trap ': caller' EXIT INT TERM HUP
+    before=\$(trap -p EXIT INT TERM HUP)
+    set -x
+    $FETCH
+    rc=\$?
+    case \$- in *x*) ;; *) exit 91 ;; esac
+    set +x
+    [ \"\$before\" = \"\$(trap -p EXIT INT TERM HUP)\" ] || exit 92
+    exit \"\$rc\""
+  case "$ERR" in *CANARY-BOUND*|*CANARY-HEADER*) fail "the trace exposed a rejected setting or header" ;; esac
+  case "$ERR" in *"warning: BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT ignored"*rate-limited*) ;; *) fail "tracing lost the ordinary diagnostics" ;; esac
+}
+queue ratelimit@429:CANARY-HEADER healthy
+traced_fetch
+expect 0 2 "10" "recovery preserves caller traps and tracing"
+queue ratelimit@429:9999
+traced_fetch
+expect 27 1 "" "exhaustion preserves caller traps and tracing"
+echo "PASS traced fetches keep answers, headers and rejected settings private and preserve caller traps and tracing"
 
 # --- every caller hands 27 on ----------------------------------------------------------
 queue errors

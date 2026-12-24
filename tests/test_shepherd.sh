@@ -541,7 +541,7 @@ _use_real_linear_reads() {
   sed -n \
     -e '/^_bureau_linear_classify() {/,/^}/p' -e '/^_bureau_linear_number() {/,/^}/p' \
     -e '/^_bureau_linear_setting() {/,/^}/p'  -e '/^_bureau_linear_record() {/,/^}/p' \
-    -e '/^_bureau_linear_fetch() {/,/^}/p'    -e '/^linear_query() {/,/^}/p' \
+    -e '/^_bureau_linear_fetch() (/,/^)/p'    -e '/^linear_query() {/,/^}/p' \
     -e '/^bureau_issue_snapshot() {/,/^}/p'   -e '/^get_issue_state() {/,/^}/p' \
     -e '/^get_issue_detail() {/,/^}/p'        -e '/^get_issue_branch() {/,/^}/p' \
     -e '/^get_issue_branch_and_comments() {/,/^}/p' -e '/^linear_raw() {/,/^}/p' \
@@ -552,7 +552,7 @@ _use_real_linear_reads() {
   # The stub defines get_issue_state and get_issue_detail itself; the real ones
   # come after it and win.
   for fn in _bureau_linear_fetch:1 get_issue_state:2 get_issue_detail:2 get_issue_branch:2; do
-    [ "$(grep -c "^${fn%:*}() {" "$sb/scripts/bureau-config.sh")" = "${fn#*:}" ] \
+    [ "$(grep -c "^${fn%:*}() [({]" "$sb/scripts/bureau-config.sh")" = "${fn#*:}" ] \
       || { echo "FAIL: the real ${fn%:*} was not appended to the stub config"; return 1; }
   done
   cat >> "$sb/scripts/bureau-config.sh" <<'REC_EOF'
@@ -632,10 +632,10 @@ _run_reads() {
   set -e
 }
 
-# _no_fault_files <sb> — the shepherd left no fault file behind in its TMPDIR.
+# Check both the shepherd's fault file and the fetch's response headers.
 _no_fault_files() {
-  if grep -q '^bureau-linear-fault\.' <<< "$(ls "$1/tmp" 2>/dev/null)"; then
-    echo "FAIL: a fault file was left behind in TMPDIR"; ls "$1/tmp"; return 1
+  if grep -Eq '^bureau-linear-(fault|headers)\.' <<< "$(ls "$1/tmp" 2>/dev/null)"; then
+    echo "FAIL a fault or header file was left behind in TMPDIR"; ls "$1/tmp"; return 1
   fi
 }
 
@@ -717,12 +717,14 @@ test_rate_limited_state_read() {
   sb=$(make_sandbox rate_recovered)
   _use_real_linear_reads "$sb" || return 1
   issue=$(jq -r '.data.issue.identifier' "$sb/forms/build")
+  : > "$sb/labels.log.alerts"
   _run_reads "$sb" build ratelimit build build build done -- "$issue"
   assert_eq "$READS_RC" 0 "the rate-limited state read recovered" || return 1
   assert_eq "$(cat "$sb/invocations.log")" "implement-pipeline.sh" "the stage ran once" || return 1
   assert_eq "$(cat "$sb/sleeps.log")" 10 "the free ticket waited only for the rate limit" || return 1
-  if grep -q needs-human "$sb/labels.log" || grep -q 'shepherd halt' "$sb/labels.log.alerts" 2>/dev/null; then
-    echo "FAIL a recovered rate limit triggered a human hold or halt alert"; return 1
+  assert_eq "$(wc -l < "$sb/labels.log.alerts" | tr -d ' ')" 0 "a recovered rate limit sent an alert" || return 1
+  if grep -q needs-human "$sb/labels.log"; then
+    echo "FAIL a recovered rate limit triggered a human hold"; return 1
   fi
   _no_answer_text "$sb" || return 1
 
@@ -910,11 +912,16 @@ _nothing_written() {
 
 test_interrupted_read_is_cancelled() {
   local case_ sig queue what sb
-  for case_ in 'INT|build slow|state' 'INT|build build slow|labels' 'INT|build build build slow|branch' 'TERM|build slow|state'; do
+  for case_ in 'INT|build slow|state' 'INT|build build slow|labels' 'INT|build build build slow|branch' 'TERM|build slow|state' \
+               'INT|build ratelimit|rate-limited' 'TERM|build ratelimit|rate-limited'; do
     sig=${case_%%|*}; what=${case_##*|}; queue=${case_#*|}; queue=${queue%|*}
     sb=$(make_sandbox "sig_${sig}_$what")
     _use_real_linear_reads "$sb" || return 1
-    rm -f "$sb/bin/sleep"
+    if [ "$what" = rate-limited ]; then
+      printf '#!/bin/bash\n: > "%s/in-read"\nexec /bin/sleep "$@"\n' "$sb" > "$sb/bin/sleep"
+    else
+      rm -f "$sb/bin/sleep"
+    fi
     printf '%s\n' $queue > "$sb/queue"
     _run_signal "$sb" "$sig" EXP-7
     assert_eq "$READS_RC" 130 "$sig during the $what read: exit" || { cat "$sb/shepherd.err"; return 1; }
