@@ -35,7 +35,7 @@ class DispositionTests(unittest.TestCase):
     def merge(self, directory):
         completed = subprocess.run([sys.executable, str(fixture.SCRIPTS / 'bureau-review.py'), 'merge',
                                     '--directory', str(directory), '--base', self.f.base, '--head', self.f.head],
-                                   cwd=self.f.repo, capture_output=True, text=True, timeout=10)
+                                   cwd=self.f.repo, env=product_environment(), capture_output=True, text=True, timeout=10)
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def supplemented_pair(self, questions=(), late_questions=()):

@@ -206,6 +206,7 @@ test_ticket_budget_pipeline.sh	72	189
 test_ticket_kill_switch.sh	580	765
 test_untrusted_env.sh	47	160
 test_untrusted_env_bureau.sh	7	24
+test_wait_scale_boundary.sh	1	1
 test_worktree_deps.sh	3	6
 test_worktree_links.sh	2	5
 test_worktree_links_env.sh	2	4

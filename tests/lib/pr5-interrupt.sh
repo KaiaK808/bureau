@@ -180,7 +180,7 @@ PROBE
 pr5_ticket() { printf '%s' "$2" > "$SB/labels/$1.json"; }
 
 _pr5_env() {
-  env PATH="$SB/bin:$PATH" TMPDIR="$SB/tmp" BUREAU_LINEAR_RETRIES=0 BUREAU_SHEPHERD_CONFIRM_SECONDS=0 \
+  env -u BUREAU_TEST_WAIT_SCALE PATH="$SB/bin:$PATH" TMPDIR="$SB/tmp" BUREAU_LINEAR_RETRIES=0 BUREAU_SHEPHERD_CONFIRM_SECONDS=0 \
     BUREAU_DISABLE_THROTTLE=1 "$@"
 }
 
@@ -194,7 +194,7 @@ pr5_shepherd() {
 
 pr5_shepherd_start() {
   rm -f "$SB/probe-started"
-  (cd "$REPO" && exec env PATH="$SB/bin:$PATH" TMPDIR="$SB/tmp" BUREAU_LINEAR_RETRIES=0 BUREAU_SHEPHERD_CONFIRM_SECONDS=0 \
+  (cd "$REPO" && exec env -u BUREAU_TEST_WAIT_SCALE PATH="$SB/bin:$PATH" TMPDIR="$SB/tmp" BUREAU_LINEAR_RETRIES=0 BUREAU_SHEPHERD_CONFIRM_SECONDS=0 \
      BUREAU_DISABLE_THROTTLE=1 bash scripts/shepherd.sh --no-tmux --worktree .worktrees/shepherd-EXP-7 "$@" EXP-7 > "$SB/out" 2> "$SB/err") &
   SHEP_PID=$!
   local waited=0

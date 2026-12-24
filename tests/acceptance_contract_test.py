@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 
+from process_helpers import product_environment
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'templates/scripts/bureau-acceptance-contract.py'
 EXAMPLES = ROOT / 'references/acceptance-contract-examples'
@@ -63,7 +65,7 @@ class ContractTests(unittest.TestCase):
         args = arguments if arguments is not None else [
             'validate', str(paths['contract']), '--spec', str(paths['spec']), '--tasks', str(paths['tasks'])]
         result = subprocess.run([sys.executable, '-I', '-B', str(SCRIPT), *args],
-                                cwd=self.directory, capture_output=True, text=True, timeout=10)
+                                cwd=self.directory, env=product_environment(), capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         self.assertEqual(result.stderr, '')
         self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
@@ -442,7 +444,7 @@ T006 in prose.
         for arguments in (['--help'], ['-h'], ['validate', '--help']):
             with self.subTest(arguments=arguments):
                 result = subprocess.run([sys.executable, '-I', '-B', str(SCRIPT), *arguments],
-                                        cwd=self.directory, capture_output=True, text=True, timeout=10)
+                                        cwd=self.directory, env=product_environment(), capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(result.stderr, '')
                 self.assertTrue(result.stdout.startswith('usage: bureau-acceptance-contract.py'), result.stdout)

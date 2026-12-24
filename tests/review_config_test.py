@@ -370,26 +370,23 @@ class ReviewConfigTests(unittest.TestCase):
 
 class QaWaitTests(unittest.TestCase):
     def test_qa_timeout_reports_scaled_limit_and_partial_output(self):
-        fixture = ReviewConfigTests()
-        with tempfile.TemporaryDirectory() as directory:
-            fixture.repo = fixture.root = Path(directory)
-            fixture.git = Mock()
-            fixture.config = {'agents': {}}
-            fixture.f = SimpleNamespace(f=SimpleNamespace(env={}))
-            timeouts = []
-
-            def timeout(command, **kwargs):
-                timeouts.append(kwargs['timeout'])
-                raise subprocess.TimeoutExpired(command, kwargs['timeout'], output=b'partial out')
-
-            with patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='3'), \
-                    patch.object(subprocess, 'run', side_effect=timeout), \
-                    self.assertRaises(AssertionError) as caught:
-                fixture.qa('claude')
-        self.assertEqual(timeouts, [180])
-        message = str(caught.exception)
-        self.assertTrue(message.startswith('timeout; QA worker T-3 qa-pipeline.sh: limit 180s (60s x wait scale 3)'), message)
-        self.assertIn('partial out', message)
+        for scale, limit in ((None, 60), ('1.5', 90), ('3', 180)):
+            with self.subTest(scale=scale), tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+                os.environ.pop('BUREAU_TEST_WAIT_SCALE', None)
+                if scale is not None:
+                    os.environ['BUREAU_TEST_WAIT_SCALE'] = scale
+                fixture = ReviewConfigTests()
+                fixture.repo = fixture.root = Path(directory)
+                fixture.git = Mock()
+                fixture.config = {'agents': {}}
+                fixture.f = SimpleNamespace(f=SimpleNamespace(env={}))
+                error = subprocess.TimeoutExpired('bash', limit, output=b'partial out')
+                with patch.object(subprocess, 'run', side_effect=error) as run, self.assertRaises(AssertionError) as caught:
+                    fixture.qa('claude')
+                self.assertEqual(run.call_args.kwargs['timeout'], limit)
+                issue = run.call_args.args[0][2]
+                self.assertEqual(str(caught.exception),
+                                 f'timeout; QA worker {issue} qa-pipeline.sh: limit {limit}s (60s x wait scale {scale or 1})\npartial out')
 
 
 class ProviderIsolationTests(unittest.TestCase):

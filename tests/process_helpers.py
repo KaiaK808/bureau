@@ -26,8 +26,8 @@ def product_environment():
     return env
 
 
-def wait_scale():
-    raw = os.environ.get(WAIT_SCALE_VARIABLE)
+def wait_scale(env=None):
+    raw = (os.environ if env is None else env).get(WAIT_SCALE_VARIABLE)
     if raw is None:
         return 1.0
     message = f'{WAIT_SCALE_VARIABLE} must be a finite number from 1 to {MAX_WAIT_SCALE} inclusive, got {raw!r}'
@@ -40,8 +40,8 @@ def wait_scale():
     return scale
 
 
-def scaled_seconds(seconds):
-    return seconds * wait_scale()
+def scaled_seconds(seconds, *, env=None):
+    return seconds * wait_scale(env)
 
 
 def wait_limit_text(label, seconds):
@@ -68,7 +68,9 @@ def communicate_until(child, deadline):
 def run_pipeline(command, *, root, cwd, env):
     """Drain output and join fixture descendants before returning to assertions."""
     from mutation_checks import run
-    return run(command, root=root, cwd=cwd, env=env, timeout=PIPELINE_TIMEOUT_SECONDS, inherit_env=False)
+    # Filter the parent once, then let explicit overrides win.
+    overlay = {**product_environment(), **(env or {})}
+    return run(command, root=root, cwd=cwd, env=overlay, timeout=PIPELINE_TIMEOUT_SECONDS, inherit_env=False)
 
 
 def wait_for_processes_exit(pids, deadline):

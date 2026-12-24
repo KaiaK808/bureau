@@ -27,6 +27,7 @@ OPT_IN = {'BUREAU_UPDATE_GOLDENS': '1'}
 
 
 def command_timeout(args, env):
+    # Allow time for any command that can reach the ADR review, even if a selector or path check later skips it.
     script, *names = args
     if script == 'tests/update_goldens.py':
         try:
@@ -37,7 +38,7 @@ def command_timeout(args, env):
     else:
         # The ADR consumer runs the worker directly. ChangeTests captures all six.
         includes_adr = script in ('tests/review_adr_test.py', 'tests/goldens_test.py')
-    return scaled_seconds(180) if includes_adr else 180
+    return scaled_seconds(180, env=env) if includes_adr else 180
 
 
 class ChangeTests(unittest.TestCase):
@@ -122,6 +123,21 @@ class CommandTests(unittest.TestCase):
             self.fixture.command('tests/update_goldens.py', goldens.ADR, env=OPT_IN)
         self.assertEqual(run.call_args.kwargs['env'].get(WAIT_SCALE_VARIABLE), '3')
         self.assertEqual(goldens.capture_environment('scratch').get(WAIT_SCALE_VARIABLE), '3')
+
+    def test_adr_timeouts_follow_command_environment(self):
+        os.environ.pop(WAIT_SCALE_VARIABLE, None)
+        for scale, limit in ((None, 180), ('1.5', 270), ('3', 540)):
+            env = dict(OPT_IN)
+            if scale is not None:
+                env[WAIT_SCALE_VARIABLE] = scale
+            for args in (('tests/update_goldens.py',), ('tests/update_goldens.py', goldens.ADR),
+                         ('tests/review_adr_test.py',), ('tests/goldens_test.py', 'ChangeTests')):
+                with self.subTest(scale=scale, args=args), patch.object(subprocess, 'run') as run:
+                    self.fixture.command(*args, env=env)
+                    self.assertEqual(run.call_args.kwargs['env'].get(WAIT_SCALE_VARIABLE), scale)
+                    self.assertEqual(run.call_args.kwargs['timeout'], limit)
+        with patch.object(subprocess, 'run'), self.assertRaisesRegex(ValueError, WAIT_SCALE_VARIABLE):
+            self.fixture.command('tests/update_goldens.py', env=dict(OPT_IN, BUREAU_TEST_WAIT_SCALE='4'))
 
     def test_only_commands_that_can_run_adr_scale(self):
         update = 'tests/update_goldens.py'
@@ -379,6 +395,7 @@ class GoldenTests(Repository):
         sentence = next(node for node in lines.elts if isinstance(node, ast.Constant) and node.value)
         self.replace(brief, ast.get_source_segment(source, sentence), repr(sentence.value + ' Review this brief.'))
 
+        # Each 240s capture limit guards against hangs. The command keeps one shared budget under the runner's file deadline.
         self.update(*goldens.GENERATORS)
         self.assertIn(' Keep the "list" concise.\n', (self.repo / goldens.ADR).read_text())
         self.assertEqual(frozen(), original)
