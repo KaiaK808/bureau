@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from process_helpers import running_processes
+from publication_fixture import private_git_homes
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,7 +96,7 @@ class ModelConflictTests(unittest.TestCase):
         self.env={**os.environ,'PATH':str(self.bin)+os.pathsep+os.environ['PATH'],
                   'BUREAU_CONFIG':str(self.root/'config.json'),'FAKE_SERVICE':str(self.bin/'service'),
                   'BUREAU_TICKET_CONTROL_DIR':str(self.root/'latch'),'BUREAU_ENV_FILE':'/dev/null',
-                  'PYTHONDONTWRITEBYTECODE':'1','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null'}
+                  **private_git_homes(self.root),'PYTHONDONTWRITEBYTECODE':'1','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null'}
         self.settings={'version':2,'repo':{'test_command':shlex.join([sys.executable,str(self.root/'check.py')])},
                        'agents':{'runner':'codex','conflict_resolver':{'enabled':True,'max_attempts':1,'timeout_seconds':5}},
                        'linear':{'teams':[{'states':{'build':'build','build_review':'review','done':'done','cancelled':'cancelled'}}]}}

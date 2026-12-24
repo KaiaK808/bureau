@@ -742,7 +742,8 @@ bureau_publication_prepare || exit $?
             for index, args in enumerate(([remote, '--exec=git-upload-archive', 'main'],
                                           ['--exec=git-upload-archive', remote, 'main'],
                                           ['--remote', str(f.origin), '--exec', 'git-upload-archive', 'main'],
-                                          ['--exe=x', remote, 'main'], ['HEAD', '--exec=x'])):
+                                          ['--exe=x', remote, 'main'], ['HEAD', '--exec=x'],
+                                          ['--mtime=2024-01-02T03:04:05Z', '--exec=x', 'HEAD'])):
                 with self.subTest(args=args):
                     denied, events = f.wrapped(['archive', *args], 'denied-' + str(index))
                     self.assertEqual(denied.returncode, 25, denied.stderr)
@@ -752,6 +753,18 @@ bureau_publication_prepare || exit $?
             allowed, events = f.wrapped(['archive', '--format=tar', 'HEAD'], 'local')
             self.assertEqual(allowed.returncode, 0, allowed.stderr)
             self.assertEqual(events.read_text(), '')
+        self.fixture(check)
+
+    def test_wrapper_allows_local_archive_mtime_values(self):
+        def check(f):
+            timestamp = '2024-01-02T03:04:05Z'
+            output = f.root / 'a.tar'
+            for index, args in enumerate((['--e=' + timestamp], [timestamp, '--output', str(output)])):
+                with self.subTest(args=args):
+                    allowed, events = f.wrapped(['archive', '--mtime', *args, 'HEAD'], 'mtime-' + str(index))
+                    self.assertEqual(allowed.returncode, 0, allowed.stderr)
+                    self.assertEqual(events.read_text(), '')
+            self.assertGreater(output.stat().st_size, 0)
         self.fixture(check)
 
     def test_wrapper_allows_local_archive_paths_and_output_values(self):
@@ -1631,8 +1644,8 @@ export BUREAU_MERGE_TEST_LIBRARY_ONLY=1
 source "$ROOT/tests/test_merge_pipeline_correctness.sh"
 unset BUREAU_MERGE_TEST_LIBRARY_ONLY
 export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-export XDG_CONFIG_HOME="$SANDBOX_ROOT/xdg"
-mkdir "$XDG_CONFIG_HOME"
+export HOME="$SANDBOX_ROOT/home" XDG_CONFIG_HOME="$SANDBOX_ROOT/xdg"
+mkdir "$HOME" "$XDG_CONFIG_HOME"
 sb=$(make_sandbox protected-clean)
 populate_happy_fixtures "$sb"
 python3 -I -B - "$ROOT" "$sb" <<'PREPARE'

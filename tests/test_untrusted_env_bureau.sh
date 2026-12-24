@@ -37,6 +37,8 @@ SCRIPTS="$REPO_ROOT/templates/scripts"
 TMP=$(mktemp -d -t bureau-test.untrusted-bureau.XXXXXXXX)
 TMP=$(cd "$TMP" && pwd -P)
 trap '[ -z "${SERVER:-}" ] || kill "$SERVER" 2>/dev/null; rm -rf "$TMP"' EXIT
+export HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg"
+mkdir "$HOME" "$XDG_CONFIG_HOME"
 fail() { pr1_fail "$@"; }
 MARKS="$TMP/marks"; mkdir -p "$MARKS"
 PROBES=(LINEAR_API_KEY="$PR1_LINEAR" TELEGRAM_BOT_TOKEN="$PR1_TG_TOKEN" TELEGRAM_ALERT_CHAT_ID="$PR1_TG_CHAT"

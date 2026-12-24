@@ -15,6 +15,7 @@ import uuid
 from unittest.mock import patch
 
 import git_maintenance
+from publication_fixture import private_git_homes
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/qa-changed-tests'
@@ -85,7 +86,7 @@ class ChangedTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='.qa-changed-fixture-', dir=os.environ.get('TMPDIR', ROOT))
         self.addCleanup(temp.cleanup); self.root = Path(temp.name).resolve()
-        self.env = {**os.environ, **git_maintenance.OFF_ENV, 'TMPDIR':str(self.root),
+        self.env = {**os.environ, **git_maintenance.OFF_ENV, **private_git_homes(self.root), 'TMPDIR':str(self.root),
                     'GIT_CONFIG_GLOBAL':os.devnull, 'GIT_CONFIG_NOSYSTEM':'1', 'PYTHONDONTWRITEBYTECODE':'1'}
         command = '''set -euo pipefail
 source "$1"
@@ -223,8 +224,9 @@ python3 -c 'import json, os; print(json.dumps({k:v for k,v in os.environ.items()
 
     def brief(self, renderer=a):
         store = self.store if renderer is a else renderer.e.Store(self.repo / '.git/bureau')
-        return renderer.render(store, self.repo, self.issue, self.pr, self.head,
-                               'https://example.invalid/repo/pull/' + str(self.pr), base=self.base)
+        with patch.dict(os.environ, self.env, clear=True):
+            return renderer.render(store, self.repo, self.issue, self.pr, self.head,
+                                   'https://example.invalid/repo/pull/' + str(self.pr), base=self.base)
 
     def check_case(self, source, expected, path='tests/test_change.py', interrupt=False):
         self.publish({path:source})

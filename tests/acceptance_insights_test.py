@@ -28,7 +28,8 @@ def append_observation(args):
 class AcceptanceInsightsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='bureau-pr7-fixture-'); self.addCleanup(self.temp.cleanup)
-        self.environ = patch.dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(self.temp.name).resolve()))
+        self.environ = patch.dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(self.temp.name).resolve()),
+                                  GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
         self.environ.start(); self.addCleanup(self.environ.stop)
         self.home = Path(self.temp.name).resolve() / 'Users/canary-private-operator'
         self.repo = self.home / 'canary-private-client-repository'; self.spec = self.repo / 'specs/001-brief/spec.md'

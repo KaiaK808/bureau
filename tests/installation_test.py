@@ -33,7 +33,9 @@ class InstallationTests(unittest.TestCase):
         # and the installer compares resolved paths.
         self.root = Path(self.temp.name).resolve()
         self.repo = self.root / "target repo"
-        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        environment = patch.dict(os.environ, GIT_ENV)
+        environment.start(); self.addCleanup(environment.stop)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True, env=GIT_ENV)
         git_maintenance.disable(self.repo)
 
     def run_install(self, *args, status=0, program=INSTALLER, env=None):

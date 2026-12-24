@@ -75,8 +75,6 @@ class UntrustedEnvProviderTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='bureau untrusted env '); self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name); self.bin = self.root / 'bin'; self.bin.mkdir()
-        subprocess.run(['git', '-C', str(self.root), 'init', '-q'], check=True)
-        subprocess.run(['git', '-C', str(self.root), 'config', 'maintenance.auto', 'false'], check=True)
         for name in ('claude', 'codex'):
             path = self.bin / name; path.write_text(FAKE); path.chmod(0o755)
         self.config = self.root / 'config.json'
@@ -93,6 +91,8 @@ class UntrustedEnvProviderTests(unittest.TestCase):
         (self.root / 'xdg').mkdir()
         (self.root / 'home').mkdir(); (self.root / 'claude-profile').mkdir()
         self.env.pop('BUREAU_CLAUDE_CONFIG_DIR', None)
+        subprocess.run(['git', '-C', str(self.root), 'init', '-q'], check=True, env=self.env)
+        subprocess.run(['git', '-C', str(self.root), 'config', 'maintenance.auto', 'false'], check=True, env=self.env)
 
     def provider(self, runner, untrusted=None, *extra, code=0, env=None, credentials=None):
         config = {'agents': {'runner': runner}}

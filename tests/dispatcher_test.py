@@ -16,7 +16,7 @@ import zipfile
 from unittest.mock import patch
 
 import git_maintenance
-from publication_fixture import publish_existing
+from publication_fixture import private_git_homes, publish_existing
 from process_helpers import process_group_running, process_running, running_processes
 
 sys.dont_write_bytecode = True
@@ -254,7 +254,7 @@ class DispatcherFixture(unittest.TestCase):
         self.data = dict(issues=[], prs=[], names=NAMES,
                          default_config=dict(agents=dict(merge_publishers=['user:fixture']))); self.save()
         self.env = {k:v for k,v in os.environ.items() if not k.startswith('BUREAU_')}
-        self.env.update(PATH=str(self.bin)+os.pathsep+os.environ['PATH'], DISPATCH_FIXTURE=str(self.root),
+        self.env.update(**private_git_homes(self.root), PATH=str(self.bin)+os.pathsep+os.environ['PATH'], DISPATCH_FIXTURE=str(self.root),
                         DISPATCH_REAL_GIT=REAL_GIT, BUREAU_LINEAR_RETRIES='0', BUREAU_STOP_GRACE_SECONDS='1',
                         BUREAU_IMPL_MAX_ITER='1', PYTHONDONTWRITEBYTECODE='1', TMPDIR=str(self.root),
                         GIT_CEILING_DIRECTORIES=str(self.root), GIT_ALLOW_PROTOCOL='file',

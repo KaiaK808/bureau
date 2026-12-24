@@ -33,10 +33,10 @@ def load(name, path):
     return value
 
 
-def script_texts(root):
+def script_texts(root, env=None):
     """Scan tracked and new source text, excluding ignored debris and binaries."""
     names = subprocess.check_output(['git', '-C', str(root), 'ls-files', '--cached', '--others',
-                                     '--exclude-standard', '-z', '--', 'templates/scripts'])
+                                     '--exclude-standard', '-z', '--', 'templates/scripts'], env=env)
     for name in sorted(set(names.split(b'\0')) - {b''}):
         path = root / os.fsdecode(name)
         assert path.is_file(), f'Inventory source is absent or not a file: {name!r}'
@@ -511,7 +511,7 @@ class ApprovalStructure(unittest.TestCase):
                         'templates/scripts/binary.dat', 'templates/scripts/legacy.sh'],
                        check=True, env=self.env)
         fresh = scripts / 'new.txt'; fresh.write_text('new text\n')
-        texts = dict(script_texts(self.root))
+        texts = dict(script_texts(self.root, self.env))
         self.assertIn(legacy, texts)
         self.assertEqual(texts[legacy].encode('utf-8', errors='surrogateescape'), legacy_bytes)
         self.assertEqual(texts, {tracked: 'tracked text\n', fresh: 'new text\n',
@@ -519,19 +519,19 @@ class ApprovalStructure(unittest.TestCase):
         # The audit must catch the ASCII POST despite the Latin-1 comment;
         # the readable ignored cache and NUL-containing binary stay excluded.
         with self.assertRaisesRegex(AssertionError, 'legacy.sh'):
-            for path, text in script_texts(self.root):
+            for path, text in script_texts(self.root, self.env):
                 self.assertNotRegex(text, r'/statuses(?:/|[\s\x27\"])', str(path))
         legacy.write_bytes(b'#!/bin/bash\n# caf\xe9\n')
         # Negative control: an ignored name already tracked by Git stays in
         # scope, and a real status-writing text change still fails the check.
         tracked.write_text('/statuses/\n')
         with self.assertRaises(AssertionError):
-            for path, text in script_texts(self.root):
+            for path, text in script_texts(self.root, self.env):
                 self.assertNotRegex(text, r'/statuses(?:/|[\s\x27\"])', str(path))
         # Negative control: a deleted tracked source must fail the inventory.
         tracked.unlink()
         with self.assertRaisesRegex(AssertionError, 'tracked.txt'):
-            dict(script_texts(self.root))
+            dict(script_texts(self.root, self.env))
 
     def test_non_utf8_inventory_negative_control(self):
         source = Path(__file__).read_text()

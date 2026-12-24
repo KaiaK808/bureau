@@ -149,6 +149,9 @@ class SemgrepTests(unittest.TestCase):
         self.env = {**os.environ, **git_maintenance.OFF_ENV, 'GIT_CONFIG_GLOBAL':os.devnull, 'GIT_CONFIG_NOSYSTEM':'1',
                     'GIT_AUTHOR_NAME':'Test', 'GIT_AUTHOR_EMAIL':'test@example.invalid',
                     'GIT_COMMITTER_NAME':'Test', 'GIT_COMMITTER_EMAIL':'test@example.invalid'}
+        # The scanner also reads the fixture trees through Git in this process.
+        environment = patch.dict(os.environ, self.env, clear=True)
+        environment.start(); self.addCleanup(environment.stop)
         self.git('init', '-qb', 'main')
         (self.repo / 'a.js').write_text('eval(userText);\nconst value = 1;\n')
         self.commit(); self.base = self.git('rev-parse', 'HEAD')

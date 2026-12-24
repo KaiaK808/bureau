@@ -88,6 +88,8 @@ export GIT_CEILING_DIRECTORIES="$TMP"
 python3 -B "$REPO_ROOT/tests/boundary_gh.py" --install "$TMP/bin"
 export PATH="$TMP/bin:$PATH"
 trap 'rm -rf "$TMP"' EXIT
+export HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg"
+mkdir "$HOME" "$XDG_CONFIG_HOME"
 fail() { pr1_fail "$@"; }
 # run_case <label> <command> [arguments] — one stage shell gets at most 60 s.
 # Kill its process group too: git may be waiting for a hook's children. The

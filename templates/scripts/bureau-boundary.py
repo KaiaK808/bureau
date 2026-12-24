@@ -348,7 +348,7 @@ def git_wrapper(real, events, identity, args):
             if arg == '--': break
             if long_option(arg, '--exec'): return deny()
             if arg == '-o' or ('=' not in arg and long_option(
-                    arg, '--format', '--prefix', '--output', '--add-file', '--add-virtual-file', '--remote')):
+                    arg, '--format', '--prefix', '--output', '--add-file', '--add-virtual-file', '--mtime', '--remote')):
                 next(args_iter, None)
     if operation == 'clone' and any(arg.startswith('-c') or long_option(arg, '--config') for arg in rest): return deny()
     if operation == 'upload-pack':

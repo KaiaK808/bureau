@@ -19,6 +19,7 @@ from unittest import mock
 
 import git_maintenance
 from process_helpers import process_running, running_processes
+from publication_fixture import private_git_homes
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = Path(os.environ.get('BUREAU_CONFLICT_TEST_SCRIPTS', ROOT / 'templates/scripts'))
@@ -35,9 +36,12 @@ class ConflictTests(unittest.TestCase):
         install_boundary_gh(boundary_bin)
         self.comments = self.root / 'linear-comments'
         self.env = {**os.environ, 'PATH': str(boundary_bin) + os.pathsep + os.environ['PATH'], 'BUREAU_CONFIG': str(self.config), 'BUREAU_ENV_FILE': str(self.root / 'no-env'),
-                    'PYTHONDONTWRITEBYTECODE': '1', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+                    **private_git_homes(self.root), 'PYTHONDONTWRITEBYTECODE': '1', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
         for key in ('BUREAU_DRY_RUN', 'BUREAU_RUN_ID', 'BUREAU_STAGE_ATTEMPT_ID', 'BUREAU_ACTIVE_ENTRY', 'BUREAU_CALLER_STOP'):
             self.env.pop(key, None)
+        # Transactions exercised in process also invoke Git.
+        environment = mock.patch.dict(os.environ, self.env, clear=True)
+        environment.start(); self.addCleanup(environment.stop)
         self.git('init', '-q', '-b', 'main')
         git_maintenance.disable(self.repo)
         self.git('config', 'user.name', 'Bureau fixture'); self.git('config', 'user.email', 'fixture@bureau')

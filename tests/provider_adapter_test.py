@@ -186,10 +186,6 @@ class ProviderTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(prefix='bureau provider '); self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name).resolve(); self.bin=self.root/'bin'; self.bin.mkdir()
-        subprocess.run(['git', '-C', str(self.root), 'init', '-q'], check=True)
-        subprocess.run(['git', '-C', str(self.root), 'config', 'maintenance.auto', 'false'], check=True)
-        subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
-                        'commit', '-q', '--allow-empty', '-m', 'fixture'], check=True)
         self.config=self.root/'config.json'; self.config.write_text('{"agents":{"runner":"codex"}}')
         self.prompt=self.root/'prompt.txt'; self.prompt.write_text('Review this fixture')
         fake='#!'+sys.executable+'''
@@ -282,8 +278,7 @@ else:
             path=self.bin/name; path.write_text(fake); path.chmod(0o755)
         self.fake=fake
         self.env={**os.environ,'PATH':str(self.bin)+os.pathsep+os.environ['PATH'],'FAKE_ROOT':str(self.root),
-                  'BUREAU_PROVIDER_LOG_DIR':str(self.root/'evidence'),
-                  'BUREAU_PROVIDER_CONFIG_BASE':subprocess.check_output(['git','-C',str(self.root),'rev-parse','HEAD'],text=True).strip()}
+                  'BUREAU_PROVIDER_LOG_DIR':str(self.root/'evidence')}
         for key in list(self.env):
             if key.startswith(('BUREAU_RUNNER_','BUREAU_MODEL_','BUREAU_CODEX_MODEL_','BUREAU_STAGE_TIMEOUT')): self.env.pop(key)
         # Keep profile selection and transcript fallbacks inside the fixture.
@@ -293,6 +288,19 @@ else:
         self.env.pop('BUREAU_CLAUDE_CONFIG_DIR',None)
         self.env.update(HOME=str(home),CLAUDE_CONFIG_DIR=str(self.root/'claude config'),CODEX_HOME=str(self.root/'codex home'))
         self.env['GATE_HELPER']=str(ROOT/'tests/lib/codex_gate_events.py')
+        subprocess.run(['git', '-C', str(self.root), 'init', '-q'], check=True, env=self.env)
+        subprocess.run(['git', '-C', str(self.root), 'config', 'maintenance.auto', 'false'], check=True, env=self.env)
+        subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        'commit', '-q', '--allow-empty', '-m', 'fixture'], check=True, env=self.env)
+        self.env['BUREAU_PROVIDER_CONFIG_BASE']=subprocess.check_output(['git','-C',str(self.root),'rev-parse','HEAD'],text=True,env=self.env).strip()
+
+    def evidence_store(self):
+        with patch.dict(os.environ, self.env, clear=True):
+            return p.evidence_store(self.root)
+
+    def current_head(self):
+        with patch.dict(os.environ, self.env, clear=True):
+            return p.current_head(self.root)
 
     def command(self,*extra):
         return [sys.executable,str(SCRIPT),'--stage','implement','--config',str(self.config),
@@ -538,7 +546,7 @@ if os.environ['FAULT_OPERATION']=='opt-out': p.e.atomic=checkpoint_atomic
         self.assertFalse(self.gate_action('plan',value,context=context,BUREAU_STAGE_ATTEMPT_ID=uuid.uuid4().hex)['eligible'])
         self.assertFalse(self.gate_action('plan',value,context=context,BUREAU_RUN_ID=uuid.uuid4().hex)['eligible'])
         self.assertFalse(self.gate_action('run',{**valid,'stage_attempt_id':uuid.uuid4().hex})['green'])
-        store=p.evidence_store(self.root)
+        store=self.evidence_store()
         # PR 3 retains no output copy or result prose. Removing provider
         # originals must not disable digest-only gate reconciliation.
         self.assertIsNone(receipt['structured_result'])
@@ -550,7 +558,7 @@ if os.environ['FAULT_OPERATION']=='opt-out': p.e.atomic=checkpoint_atomic
         self.assertFalse(self.gate_action('plan',value,context=context)['eligible'])
 
     def test_gate_rerun_reservation_survives_incomplete_execution(self):
-        store=p.evidence_store(self.root); head=p.current_head(self.root)
+        store=self.evidence_store(); head=self.current_head()
         run=uuid.uuid4().hex; store.begin_run(run,None,self.root,head)
         owner=store.begin_attempt(run,None,'implement','implement',self.root,head)
         command='echo gate'; gate_id=p.g.digest(command)
@@ -636,9 +644,9 @@ p.run=lose_forward
         self.assertEqual(attempt['abort'],'timeout')
         self.assertEqual(attempt['normalized_exit'],124)
         self.assertEqual(attempt['head'],attempt['end_head'])
-        self.assertTrue(p.evidence_store(self.root).valid_execution(attempt))
+        self.assertTrue(self.evidence_store().valid_execution(attempt))
         subprocess.run(['git','-C',str(self.root),'-c','user.name=Test','-c','user.email=test@example.invalid',
-                        'commit','-q','--allow-empty','-m','new HEAD'],check=True)
+                        'commit','-q','--allow-empty','-m','new HEAD'],check=True,env=self.env)
         self.assertFalse(self.gate_action('plan',plain,context=context)['eligible'])
         self.assertFalse(self.gate_action('run',plan)['green'])
         self.assertEqual((self.root/'outside-runs').read_text().splitlines(),['run'])
@@ -787,7 +795,7 @@ p.run=lose_forward
         context=self.root/'context.json'
         # Both passes share a stage and HEAD: the receipt source distinguishes
         # them, while repeated reads of one pass reuse its reserved result.
-        store=p.evidence_store(self.root); head=p.current_head(self.root); run=uuid.uuid4().hex
+        store=self.evidence_store(); head=self.current_head(); run=uuid.uuid4().hex
         store.begin_run(run,None,self.root,head)
         owner=store.begin_attempt(run,None,'implement','implement',self.root,head)
         # Clean Codex children keep CODEX_* fixture inputs, just like login.
@@ -829,7 +837,7 @@ p.run=lose_forward
         command="printf 'run\\n' >> outside-runs"
         self.config.write_text(json.dumps({'agents':{'runner':'codex','providers':{'codex':{'gate_outside_sandbox':True}}},
                                           'repo':{'test_command':command}}))
-        store=p.evidence_store(self.root); head=p.current_head(self.root); run=uuid.uuid4().hex
+        store=self.evidence_store(); head=self.current_head(); run=uuid.uuid4().hex
         store.begin_run(run,None,self.root,head)
         owner=store.begin_attempt(run,None,'implement','implement',self.root,head)
         self.env.update(BUREAU_RUN_ID=run, BUREAU_STAGE_ATTEMPT_ID=owner)
@@ -866,7 +874,7 @@ p.run=lose_forward
         gate=self.gate_action('check',value,context=context)
         self.assertTrue(gate['eligible'],gate); self.assertFalse(gate['green'],gate)
         identity=json.loads(context.read_text())
-        manifest=json.loads(p.evidence_store(self.root).manifest_path(identity['run_id']).read_text())
+        manifest=json.loads(self.evidence_store().manifest_path(identity['run_id']).read_text())
         self.assertEqual(manifest['attempts'][0]['gate_reruns'][0]['result']['normalized_exit'],1)
 
     def test_machine_gate_outside_red_unknown_missing_and_mixed_blockers(self):
@@ -919,10 +927,11 @@ p.run=lose_forward
                     return original_wait(timeout=timeout)
                 child.wait=wait
             return child
-        with patch.object(p.subprocess,'Popen',controlled_popen), patch.object(sys,'stdin',io.StringIO(json.dumps(plan))):
+        with patch.dict(os.environ,self.env,clear=True), patch.object(p.subprocess,'Popen',controlled_popen), \
+                patch.object(sys,'stdin',io.StringIO(json.dumps(plan))):
             first=json.loads(p.gate_action(argparse.Namespace(stage='implement',gate_action='run'),config,options,self.root))
         self.assertFalse(first['green'])
-        manifest=json.loads(p.evidence_store(self.root).manifest_path(plan['run_id']).read_text())
+        manifest=json.loads(self.evidence_store().manifest_path(plan['run_id']).read_text())
         record=manifest['attempts'][0]['gate_reruns'][0]['result']
         retry=self.gate_action('run',plan)
         if first['reason']=='outside gate termination uncertain':
@@ -958,7 +967,7 @@ p.run=lose_forward
             self.assertFalse(result['green'])
             self.assertTrue(result['logs'])
             self.assertTrue(all('started' in Path(log).read_text() for log in result['logs']))
-            manifest=json.loads(p.evidence_store(self.root).manifest_path(plan['run_id']).read_text())
+            manifest=json.loads(self.evidence_store().manifest_path(plan['run_id']).read_text())
             record=manifest['attempts'][0]['gate_reruns'][0]['result']
             if result['reason']=='outside gate termination uncertain':
                 self.assertFalse(result['eligible'])
@@ -967,7 +976,7 @@ p.run=lose_forward
             else:
                 self.assertEqual(record['normalized_exit'],130)
                 self.assertEqual(record['abort'],'kill')
-                self.assertTrue(p.evidence_store(self.root).valid_execution(record))
+                self.assertTrue(self.evidence_store().valid_execution(record))
         finally:
             if proc.poll() is None:
                 proc.send_signal(signal.SIGTERM)
@@ -1040,7 +1049,7 @@ signal.pause()
                 self.assertFalse(result['green'])
                 self.assertIn('injected outside log',Path(result['logs'][0]).read_text())
                 for sig,handler in handlers.items(): self.assertEqual(signal.getsignal(sig),handler)
-                manifest=json.loads(p.evidence_store(self.root).manifest_path(plan['run_id']).read_text())
+                manifest=json.loads(self.evidence_store().manifest_path(plan['run_id']).read_text())
                 record=manifest['attempts'][0]['gate_reruns'][0]['result']
                 self.assertIsNone(record)
                 retry=self.gate_action('run',plan)
@@ -1115,7 +1124,7 @@ signal.pause()
         outside=self.gate_action('run',plan)
         self.assertTrue(outside['green'],outside)
         self.assertIn('OUTPUT_SECRET_SENTINEL',Path(outside['logs'][0]).read_text())
-        store=p.evidence_store(self.root)
+        store=self.evidence_store()
         for file in store.root.rglob('*'):
             if not file.is_file(): continue
             raw=file.read_bytes()
@@ -1252,7 +1261,7 @@ sys.exit(p.main())
     def test_read_only_codex_named_commands_and_source_reads_resolve_from_scratch(self):
         self.repo=self.root/"repo with 'quotes'"; self.repo.mkdir()
         def git(*args):
-            return subprocess.check_output(['git','-C',str(self.repo),*args],text=True).strip()
+            return subprocess.check_output(['git','-C',str(self.repo),*args],text=True,env=self.env).strip()
         git('init','-q'); git('config','maintenance.auto','false')
         git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-q','--allow-empty','-m','base')
         base=git('rev-parse','HEAD')
@@ -2148,7 +2157,7 @@ p.Path.open=refuse_transcript_read
                      'BUREAU_STAGE_TIMEOUT':'1' if mode.endswith('timeout') else '30'}
                 command=self.command()
                 if mode == 'runtime-timeout':
-                    subprocess.run(['git','init','-q',str(self.root)],check=True)
+                    subprocess.run(['git','init','-q',str(self.root)],check=True,env=self.env)
                     git_maintenance.disable(self.root)
                     env['BUREAU_CONFIG']=str(self.config)
                     command=[sys.executable,str(ROOT/'templates/scripts/bureau-runtime.py'),
@@ -2335,9 +2344,9 @@ p.Path.open=refuse_transcript_read
     def test_claude_advisor_checkout_and_pr_head_cannot_enable_it(self):
         origin = self.root/'origin.git'
         checkout = self.root/'checkout'
-        subprocess.run(['git', 'clone', '-q', '--bare', str(self.root), str(origin)], check=True)
+        subprocess.run(['git', 'clone', '-q', '--bare', str(self.root), str(origin)], check=True, env=self.env)
         git_maintenance.disable(origin)
-        subprocess.run(['git', 'clone', '-q', *git_maintenance.CLONE_CONFIG, str(origin), str(checkout)], check=True)
+        subprocess.run(['git', 'clone', '-q', *git_maintenance.CLONE_CONFIG, str(origin), str(checkout)], check=True, env=self.env)
         self.repo = checkout
         self.config.write_text(json.dumps({'agents':{'runner':'claude', 'implement':{'model':'trusted-model'}}}))
         proposed = checkout/'.bureau.json'
@@ -2346,9 +2355,9 @@ p.Path.open=refuse_transcript_read
                 config = {'agents':{'runner':'claude',
                     'implement':{'model':'proposed-model', 'advisor_enabled':source == 'pr-head'}}}
                 proposed.write_text(json.dumps(config))
-                subprocess.run(['git', '-C', str(checkout), 'add', '.bureau.json'], check=True)
+                subprocess.run(['git', '-C', str(checkout), 'add', '.bureau.json'], check=True, env=self.env)
                 subprocess.run(['git', '-C', str(checkout), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
-                                'commit', '-qm', 'test: proposed configuration'], check=True)
+                                'commit', '-qm', 'test: proposed configuration'], check=True, env=self.env)
                 if source == 'checkout':
                     config['agents']['implement']['advisor_enabled'] = True
                     proposed.write_text(json.dumps(config))
@@ -2901,7 +2910,7 @@ p.Path.open=refuse_transcript_read
         store=p.e.Store(self.root/'.git/bureau'); run=receipt['run_id']; attempt=receipt['stage_attempt_id']
         source=self.root/'review-artifact.txt'; source.write_text(' '.join(sentinels))
         command='printf '+json.dumps(' '.join(sentinels))
-        head=p.current_head(self.root)
+        head=self.current_head()
         for kind in ('gate','artifact'):
             store.gate(run,attempt,source,head,head,command,1,kind)
         # Wait diagnostics and PR URL query strings cannot smuggle text either.
@@ -3107,11 +3116,11 @@ p.e.Store.put_receipt=denied
     def test_commits_and_prior_receipts_do_not_turn_timeout_or_provider_error_into_success(self):
         schema=self.receipt_schema()
         self.run_provider('--schema',str(schema),FINAL='{"status":"COMPLETE"}')
-        before=p.current_head(self.root)
+        before=self.current_head()
         # Work can be committed before a provider fails; the outcome is still an error.
         subprocess.run(['git','-C',str(self.root),'-c','user.name=Test','-c','user.email=test@example.invalid',
-                        'commit','-q','--allow-empty','-m','work completed'],check=True)
-        self.assertNotEqual(before,p.current_head(self.root))
+                        'commit','-q','--allow-empty','-m','work completed'],check=True,env=self.env)
+        self.assertNotEqual(before,self.current_head())
         for code,env in [(124,{'SLEEP':'2','BUREAU_STAGE_TIMEOUT':'.05'}),(22,{'FAIL':'provider failed'})]:
             result=self.run_provider('--schema',str(schema),code=code,**env)
             self.assertEqual(result.stdout,'')

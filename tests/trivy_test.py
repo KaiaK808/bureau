@@ -139,6 +139,9 @@ class TrivyTests(unittest.TestCase):
                   'GIT_CONFIG_GLOBAL':os.devnull,'GIT_CONFIG_NOSYSTEM':'1',
                   'GIT_AUTHOR_NAME':'Test','GIT_COMMITTER_NAME':'Test','GIT_AUTHOR_EMAIL':'test@example.invalid',
                   'GIT_COMMITTER_EMAIL':'test@example.invalid','PYTHONDONTWRITEBYTECODE':'1'}
+        # The scanner also reads the fixture trees through Git in this process.
+        environment=patch.dict(os.environ,self.env,clear=True)
+        environment.start();self.addCleanup(environment.stop)
         self.git('init','-qb','main')
         self.write('requirements.txt','safe==1.0\n');self.write('Dockerfile','FROM scratch\nUSER 1000\n')
         self.commit();self.base=self.head
@@ -1238,7 +1241,8 @@ class RealBinaryTests(unittest.TestCase):
             git('add','.');git('commit','-qm','test: real binary fixture');base=git('rev-parse','HEAD')
             git('commit','--allow-empty','-qm','test: final head');head=git('rev-parse','HEAD')
             config=dict(qa=dict(trivy=dict(enabled=True,cache_dir=os.environ['BUREAU_TRIVY_CACHE'])))
-            value=m.measure(repo,config,base,head,_state=root/'state')
+            with patch.dict(os.environ,env,clear=True):
+                value=m.measure(repo,config,base,head,_state=root/'state')
             self.assertEqual(value['receipt']['status'],'measured',value['projection'])
             report=json.loads(Path(value['receipt']['report_path']).read_text())
             for side in ('base','head'):
