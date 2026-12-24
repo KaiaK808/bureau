@@ -53,7 +53,9 @@ Set `SUITE_OUTPUT` to an output directory outside the worktree and use a fresh t
 
 Start with a clean checkout. The runner rejects an incomplete checkout (sparse checkout or missing tracked test files). A partial clone with all current files present is allowed. The runner records the commit and its root tree before launching tests. It checks HEAD and checkout integrity at the start, after shards, around each rerun and before publishing a green receipt. An invalid receipt includes a `reason`.
 
-The same checkout checks apply to every initialized submodule, including nested ones. The runner rejects a populated submodule directory without usable Git metadata. An uninitialized submodule may have an empty directory or no directory. The runner rejects `core.worktree` redirects to a different directory and index entries marked assume-unchanged or skip-worktree. It runs Git status with untracked files and submodule changes visible even when local configuration hides them. Symlinks to the same checkout and linked worktrees are allowed.
+The same checkout checks apply to every initialized submodule, up to 32 levels deep. The runner rejects deeper nesting, populated submodule directories without usable Git metadata, `core.worktree` redirects to a different directory and index entries marked assume-unchanged or skip-worktree. It runs Git status with untracked files and submodule changes visible even when local configuration hides them. Symlinks to the same checkout and linked worktrees are allowed.
+
+An uninitialized submodule may have an empty directory or no directory. The suite can still pass, but its receipt cannot be inherited. The runner allows only the exact Git status rows for a missing gitlink and its modified ancestors. If a later checkpoint finds a previously initialized submodule absent or empty, the run is invalid. Initialize all submodules before running the suite for verification or inheritance.
 
 The runner compares `run.sh --list` with the top-level `tests/test_*.sh` paths in the recorded commit, then freezes a disjoint, exhaustive partition. It runs manifests with the shard selector unset and waits for every shard to end. Only then can it rerun failed files, once each and serially. A direct `run.sh` invocation never retries.
 
@@ -61,6 +63,7 @@ Only `FAIL` and cleanly terminated `TIMEOUT` files with complete, consistent rec
 
 Output includes `suite-TAG-s1.log`, `suite-TAG-s2.log` (with the default two shards), `suite-TAG-rerun-<file>.log` and the atomic receipt `suite-TAG-result.json`. Schema version 1 records the tested commit (`sha`) and its root Git tree (`tree`) as 40-digit hexadecimal IDs, plus `tag`, `project`, `state` and the evidence below.
 
+- `submodules.uninitialized` lists the sorted, repository-relative gitlink paths found empty or absent at any checkpoint, even if later restored. A complete checkout records `"submodules": {"complete": true, "uninitialized": []}`, including when there are no gitlinks. An incomplete check sets `complete` to `false`.
 - `shards` lists each shard's files, log and exit code. `attempts` maps each selected file to its parallel result and any serial result. Each attempt records the file, phase, outcome, log, deadline, elapsed seconds and cleanup status.
 - `first_pass_failures` lists the initial failures. `rerun_logs` and `recovered` map files to serial logs and recovery reasons. `not_attempted` lists skipped reruns. A recovered green receipt also carries `proposal_ids`, which can be empty.
 
@@ -76,9 +79,9 @@ python3 scripts/suite_inherit.py "$SUITE_OUTPUT/suite-sample-result.json" HEAD
 
 The runner and helper use `is_green` in `tests/run_suite.py`. Every tracked test must appear exactly once in the shard selection with matching attempts, cleanup evidence, logs and shard exit codes. A `passed` receipt requires every parallel attempt to pass. For `passed_after_serial_rerun`, each initial failure must have exactly one successful serial attempt with the same deadline, and the failure, rerun and recovery lists must agree. Neither state allows outstanding reruns.
 
-The helper requires `sha` to name a commit object and checks `tree` against both that commit and the resolved candidate. Any commit with exactly the tested tree can inherit, including an empty commit on top of it. Success exits 0 and prints exactly one line, `suite inherited from <sha>, tree <tree>, candidate <resolved-candidate-sha>`. Use the printed candidate ID for subsequent steps because a branch can move.
+The helper also requires `submodules.complete` to be `true` and `submodules.uninitialized` to be empty. It requires `sha` to name a commit object and checks `tree` against both that commit and the resolved candidate. Any commit with exactly the tested tree can inherit a qualifying receipt, including an empty commit on top of it. Success exits 0 and prints exactly one line, `suite inherited from <sha>, tree <tree>, candidate <resolved-candidate-sha>`. Use the printed candidate ID for subsequent steps because a branch can move.
 
-Refusals exit 1 with a `refused:` reason. These include ambiguous refs, inconsistent evidence, older version 1 receipts without `tree` and any tree difference, even a single byte under `docs/`. If a branch and tag share a name, pass the full ref or the commit ID.
+Refusals exit 1 with a `refused:` reason. These include ambiguous refs, inconsistent evidence, older version 1 receipts missing `tree` or `submodules`, and any tree difference, even a single byte under `docs/`. If a branch and tag share a name, pass the full ref or the commit ID.
 
 A recovered file has reason `failed_in_parallel_passed_serially`: an **observed
 file-level flake**, not a proven cause. Detached processes that left their test's

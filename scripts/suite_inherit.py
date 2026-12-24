@@ -54,6 +54,20 @@ def main():
     if not isinstance(tree, str) or not OBJECT_ID.fullmatch(tree):
         return refuse('invalid tree')
 
+    # A suite can pass with optional submodules missing, but cannot certify the tree.
+    if 'submodules' not in receipt:
+        return refuse('missing submodules field')
+    modules = receipt['submodules']
+    if not isinstance(modules, dict) or type(modules.get('complete')) is not bool:
+        return refuse('invalid submodules field')
+    paths = modules.get('uninitialized')
+    if not isinstance(paths, list) or not all(isinstance(p, str) and p for p in paths):
+        return refuse('invalid submodules field')
+    if not modules['complete']:
+        return refuse(f'uninitialized submodules: {paths!r}' if paths else 'incomplete submodule check')
+    if paths:
+        return refuse('inconsistent submodules field')
+
     sha, tree = sha.lower(), tree.lower()
     try:
         if git('cat-file', '-t', sha) != 'commit':

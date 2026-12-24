@@ -1199,7 +1199,9 @@ python3 -B tests/run_suite.py --out "$SUITE_OUTPUT" --tag "$SUITE_TAG" \
 
 These commands are for scheduled local validation by maintainers. The runner refuses hosted CI, shard, manifest and Git repository overrides even when the variables are empty. It rejects an incomplete checkout (sparse checkout or missing tracked test files). A partial clone with all current files present is allowed.
 
-The runner checks the main checkout and every initialized submodule recursively. It rejects a populated submodule directory without usable Git metadata. An uninitialized submodule may have an empty directory or no directory. The runner rejects `core.worktree` redirects to a different directory, untracked files and other changes reported by Git status. It also checks the main and submodule indexes for assume-unchanged and skip-worktree entries, which can hide edits from Git status.
+The runner checks the main checkout and up to 32 levels of initialized submodules. It rejects deeper nesting, populated submodule directories without usable Git metadata, `core.worktree` redirects to a different directory and index entries marked assume-unchanged or skip-worktree. It rejects untracked files and other Git status changes except for the exact deletion and parent modification rows caused by absent gitlinks.
+
+An uninitialized submodule may have an empty directory or no directory. The suite can pass in either case, but its receipt cannot be inherited. A run is invalid if a checkpoint finds a previously initialized submodule absent or empty. The verifier below requires all submodules initialized, including nested ones, both during the run and at verification. If `submodules.complete` is false, initialize the paths in `submodules.uninitialized` and rerun with a fresh tag.
 
 After the suite exits 0, keep exclusive admission and run this read-only verifier from the same clean source repository root in the same shell. The helper checks the receipt against the tested commit, its tracked tests and the candidate tree. The wrapper also checks the expected run identity, shard count, on-disk selection and proposal outbox. Stop on a missing receipt, any error or a nonzero exit.
 
@@ -1209,9 +1211,23 @@ bash <<'BASH'
 set -eu
 SUITE_RECEIPT="$SUITE_OUTPUT/suite-$SUITE_TAG-result.json"
 SUITE_SHA=$(git rev-parse HEAD)
-SUITE_STATUS=$(git -c status.showUntrackedFiles=all status --porcelain --untracked-files=all --ignore-submodules=none)
-[ -z "$SUITE_STATUS" ]
-python3 -B scripts/suite_inherit.py "$SUITE_RECEIPT" HEAD > /dev/null
+verify_suite_checkout() {
+  python3 -B - "$SUITE_SHA" <<'PYTHON'
+import sys
+sys.path.insert(0, 'tests')
+from run_suite import ROOT, Submodules, check_checkout, check_git_environment
+check_git_environment()
+modules = Submodules()
+check_checkout(ROOT, sys.argv[1], submodules=modules)
+if modules.uninitialized:
+    sys.exit(f'uninitialized submodules: {sorted(modules.uninitialized)!r}')
+PYTHON
+}
+verify_suite_checkout
+if ! SUITE_INHERIT=$(python3 -B scripts/suite_inherit.py "$SUITE_RECEIPT" HEAD); then
+  printf '%s\n' "$SUITE_INHERIT" >&2
+  exit 1
+fi
 SUITE_FILES=$(python3 -B - <<'PYTHON'
 import json
 from pathlib import Path
@@ -1247,9 +1263,7 @@ for id in $(jq -r '.proposal_ids // [] | .[]' "$SUITE_RECEIPT"); do
     .id == $id and (.file as $f | $receipt[0].recovered | has($f))
   ' "$SUITE_STATE/proposals/$id.json" > /dev/null
 done
-[ "$SUITE_SHA" = "$(git rev-parse HEAD)" ]
-SUITE_STATUS=$(git -c status.showUntrackedFiles=all status --porcelain --untracked-files=all --ignore-submodules=none)
-[ -z "$SUITE_STATUS" ]
+verify_suite_checkout
 printf '%s\n' true
 BASH
 ```
@@ -1262,7 +1276,7 @@ Only after verification succeeds, inspect and handle each open proposal, then ac
 python3 -B tests/run_suite.py --state-dir "$SUITE_STATE" --project "$SUITE_PROJECT" --resolve-proposal ID
 ```
 
-To check a later `HEAD` against the verified receipt, run `python3 -B scripts/suite_inherit.py "$SUITE_OUTPUT/suite-$SUITE_TAG-result.json" HEAD` in the same repository. Success exits 0 and prints `suite inherited from <sha>, tree <tree>, candidate <resolved-candidate-sha>`. Bind approval to the printed candidate commit. The helper exits 1 with a `refused:` reason for ambiguous refs, incomplete or contradictory results, older version 1 receipts without `tree` or any tree difference, including documentation edits.
+To check a later `HEAD` against the verified receipt, run `python3 -B scripts/suite_inherit.py "$SUITE_OUTPUT/suite-$SUITE_TAG-result.json" HEAD` in the same repository. Success exits 0 and prints `suite inherited from <sha>, tree <tree>, candidate <resolved-candidate-sha>`. Bind approval to the printed candidate commit. The helper exits 1 with a `refused:` reason for ambiguous refs, incomplete or contradictory results, older version 1 receipts missing `tree` or `submodules`, or any tree difference, including documentation edits.
 
 See the [complete receipt/proposal contract](../tests/README.md#local-full-suite-and-serial-reruns). Recovered green is an observed file-level flake, not a cause; hosted CI and direct `tests/run.sh` never retry.
 

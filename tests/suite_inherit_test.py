@@ -22,9 +22,9 @@ class InheritTests(SuiteFixture):
         (self.repo / 'code').write_bytes(b'a')
         self.record('passed', 0)
 
-    def record(self, state, code):
+    def record(self, state, code, *, tag=None):
         self.commit()
-        child, self.receipt = self.run_suite(tag=state)
+        child, self.receipt = self.run_suite(tag=tag or state)
         self.assert_state(child, self.receipt, state, code)
         self.sha = self.git('rev-parse', 'HEAD')
         self.tree = self.git('rev-parse', 'HEAD^{tree}')
@@ -53,6 +53,63 @@ class InheritTests(SuiteFixture):
         self.fail_once()
         self.record('passed_after_serial_rerun', 0)
         self.assert_inherits(self.sha, self.sha)
+
+    def test_initialized_nested_submodule_inherits(self):
+        self.add_submodule(nested=True)
+        self.record('passed', 0, tag='initialized')
+        self.assertEqual(self.receipt['submodules'], {'complete': True, 'uninitialized': []})
+        self.assert_inherits(self.sha)
+
+    def assert_submodule_checkouts(self, guard, empty_passes):
+        path = self.add_submodule()
+        self.plant('test_a.sh', f'if [ {guard} ]; then bash "../{path}/check.sh"; fi\n')
+        self.commit()
+        sha, tree = self.git('rev-parse', 'HEAD'), self.git('rev-parse', 'HEAD^{tree}')
+        module = self.repo / path
+        for tag in ('initialized', 'empty', 'absent', 'restored'):
+            with self.subTest(checkout=tag):
+                if tag == 'empty':
+                    self.git('submodule', 'deinit', '-q', '--', path)
+                    self.assertEqual(list(module.iterdir()), [])
+                elif tag == 'absent':
+                    module.rmdir()
+                elif tag == 'restored':
+                    self.git('-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--', path)
+                child, self.receipt = self.run_suite(tag)
+                passed = tag == 'absent' or (tag == 'empty' and empty_passes)
+                self.assert_state(child, self.receipt, 'passed' if passed else 'failed', int(not passed))
+                self.assertEqual((self.receipt['sha'], self.receipt['tree']), (sha, tree))
+                if tag in ('empty', 'absent'):
+                    self.assertEqual(self.receipt['submodules'], {'complete': False, 'uninitialized': [path]})
+                    self.check(1, f'refused: uninitialized submodules: {[path]!r}')
+                else:
+                    self.assertEqual(self.receipt['submodules'], {'complete': True, 'uninitialized': []})
+                    self.check(1, 'refused: not green')
+
+    def test_submodule_directory_guard(self):
+        self.assert_submodule_checkouts('-d "../a module"', empty_passes=False)
+
+    def test_submodule_file_guard(self):
+        self.assert_submodule_checkouts('-f "../a module/check.sh"', empty_passes=True)
+
+    def test_missing_submodules_field_is_refused(self):
+        del self.receipt['submodules']
+        self.check(1, 'refused: missing submodules field')
+
+    def test_incomplete_submodules_are_refused(self):
+        self.receipt['submodules'] = {'complete': False, 'uninitialized': ['a module/inner', 'other']}
+        self.check(1, "refused: uninitialized submodules: ['a module/inner', 'other']")
+        self.receipt['submodules']['uninitialized'] = []
+        self.check(1, 'refused: incomplete submodule check')
+
+    def test_invalid_submodules_field_is_refused(self):
+        for modules in (None, [], {}, {'complete': 1, 'uninitialized': []}, {'complete': True},
+                        {'complete': True, 'uninitialized': 'path'}, {'complete': False, 'uninitialized': [1]}):
+            with self.subTest(submodules=modules):
+                self.receipt['submodules'] = modules
+                self.check(1, 'refused: invalid submodules field')
+        self.receipt['submodules'] = {'complete': True, 'uninitialized': ['a module']}
+        self.check(1, 'refused: inconsistent submodules field')
 
     def test_git_overrides_pointing_elsewhere(self):
         other = self.copy_repo()

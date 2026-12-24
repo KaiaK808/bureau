@@ -25,6 +25,7 @@ RUN_KEY = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
 TEST_NAME = re.compile(r'test_[A-Za-z0-9_.-]+\.sh')
 RECOVERY = 'failed_in_parallel_passed_serially'
 MAX_RERUNS = 5
+MAX_SUBMODULE_DEPTH = 32
 CANCEL_SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 
 
@@ -155,7 +156,14 @@ def tracked_tests(sha):
     return sorted(p.removeprefix('tests/') for p in paths if re.fullmatch(r'tests/test_[^/]*\.sh', p))
 
 
-def check_gitlinks(root, relative):
+class Submodules:
+    """Gitlink paths relative to the main checkout at one integrity checkpoint."""
+    def __init__(self):
+        self.initialized = set()
+        self.uninitialized = set()
+
+
+def check_gitlinks(root, relative, depth, submodules):
     """Return only the status entries caused by absent uninitialized submodules."""
     allowed = set()
     # Unlike submodule foreach, the index still names a checkout that lost its .git.
@@ -170,25 +178,31 @@ def check_gitlinks(root, relative):
             try:
                 mode = module.lstat().st_mode
             except FileNotFoundError:
+                submodules.uninitialized.add(str(path))
                 allowed.add(' D ' + name)
                 continue
             if not stat.S_ISDIR(mode):
                 raise ValueError(f'submodule {str(path)!r}: not a directory')
             if not any(module.iterdir()):
+                submodules.uninitialized.add(str(path))
                 continue
             if not (module / '.git').exists():
                 raise ValueError(reason)
+            submodules.initialized.add(str(path))
             # A missing nested gitlink marks its parent modified even at the pinned HEAD.
-            if check_checkout(module, metadata.split()[1], relative=path):
+            if check_checkout(module, metadata.split()[1], relative=path, depth=depth + 1,
+                              submodules=submodules):
                 allowed.add(' M ' + name)
         except (OSError, subprocess.SubprocessError) as error:
             raise ValueError(reason) from error
     return allowed
 
 
-def check_checkout(root, sha=None, *, relative=Path()):
+def check_checkout(root, sha=None, *, relative=Path(), depth=0, submodules=None):
     """Return whether Git reports changes due solely to absent gitlinks."""
     prefix = f'submodule {str(relative)!r}: ' if relative.parts else ''
+    if depth > MAX_SUBMODULE_DEPTH:
+        raise ValueError(prefix + f'submodule nesting exceeds {MAX_SUBMODULE_DEPTH} levels')
     top = git('rev-parse', '--show-toplevel', root=root)
     if Path(top).resolve() != root.resolve():
         raise ValueError(prefix + 'Git top level differs from checkout root (check core.worktree)')
@@ -199,17 +213,13 @@ def check_checkout(root, sha=None, *, relative=Path()):
             raise ValueError(prefix + 'index contains skip-worktree entries')
         if entry[:1].islower():
             raise ValueError(prefix + 'index contains assume-unchanged entries')
-    allowed = check_gitlinks(root, relative)
+    allowed = check_gitlinks(root, relative, depth, submodules or Submodules())
     status = git('-c', 'status.showUntrackedFiles=all', 'status', '--porcelain', '-z',
                  '--untracked-files=all', '--ignore-submodules=none', root=root)
     if ((sha is not None and git('rev-parse', 'HEAD', root=root) != sha)
             or any(row and row not in allowed for row in status.split('\0'))):
         raise ValueError('HEAD changed or worktree is dirty')
     return bool(status)
-
-
-def integrity(sha):
-    check_checkout(ROOT, sha)
 
 
 def valid_record(row):
@@ -293,9 +303,26 @@ class Suite:
         self.cancelled = False
         self.active = []
         self.files = []
+        self.initialized = set()
         self.result = dict(schema_version=1, state='invalid', sha=None, tree=None, tag=args.tag,
+                           submodules=dict(complete=False, uninitialized=[]),
                            project=args.project, shards=[], attempts={}, first_pass_failures=[],
                            rerun_logs={}, not_attempted=[], recovered={})
+
+    def integrity(self):
+        current = Submodules()
+        report = self.result['submodules']
+        report['complete'] = False
+        try:
+            check_checkout(ROOT, self.result['sha'], submodules=current)
+        finally:
+            # Restoring a module cannot certify tests that ran without it.
+            report['uninitialized'] = sorted(current.uninitialized.union(report['uninitialized']))
+        lost = self.initialized & current.uninitialized
+        if lost:
+            raise ValueError(f'previously initialized submodules unavailable: {sorted(lost)!r}')
+        self.initialized.update(current.initialized)
+        report['complete'] = not report['uninitialized']
 
     def signal(self, signum, frame):
         self.cancelled = True
@@ -349,7 +376,7 @@ class Suite:
         check_git_environment()
         result['sha'] = git('rev-parse', '--verify', 'HEAD^{commit}')
         result['tree'] = git('rev-parse', result['sha'] + '^{tree}')
-        integrity(result['sha'])
+        self.integrity()
         env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
         env.pop('BUREAU_TEST_RESULTS', None)
         env.pop('BUREAU_TEST_TIMINGS', None)
@@ -381,7 +408,7 @@ class Suite:
                                 {**env, 'BUREAU_TEST_MANIFEST': str(manifest), 'BUREAU_TEST_RESULTS': str(records)}, ROOT)
             runners.append((child, records, names))
         self.wait()  # Every shard has ended before validation or any serial rerun.
-        integrity(result['sha'])
+        self.integrity()
         for info, (child, records, names) in zip(result['shards'], runners):
             info['exit_code'] = child.returncode
             for row in read_records(records, names, deadlines, child.returncode):
@@ -394,7 +421,7 @@ class Suite:
             return
         for index, name in enumerate(failures):
             self.check_cancelled()
-            integrity(result['sha'])
+            self.integrity()
             records = scratch / f'rerun-{index}.jsonl'
             log = args.out / f'suite-{args.tag}-rerun-{name}.log'
             result['rerun_logs'][name] = str(log)
@@ -402,7 +429,7 @@ class Suite:
                                 {**env, 'BUREAU_TEST_RESULTS': str(records)}, ROOT / 'tests')
             result['not_attempted'].remove(name)
             self.wait()
-            integrity(result['sha'])
+            self.integrity()
             row, = read_records(records, [name], deadlines, child.returncode)
             result['attempts'][name].append({**row, 'log': str(log), 'phase': 'serial'})
             if row['outcome'] != 'PASS':
@@ -410,7 +437,7 @@ class Suite:
                 return
             result['recovered'][name] = RECOVERY
         self.check_cancelled()
-        integrity(result['sha'])
+        self.integrity()
         result['state'] = 'passed_after_serial_rerun' if failures else 'passed'
 
     def run(self):
@@ -420,7 +447,7 @@ class Suite:
                 self.execute(Path(directory))
                 self.check_cancelled()
                 if self.result['recovered']:
-                    integrity(self.result['sha'])
+                    self.integrity()
                     self.result['proposal_ids'] = ledger(self.args.state_dir, self.result)
         except KeyboardInterrupt:
             self.result.update(state='cancelled', reason='signal received')
@@ -435,7 +462,7 @@ class Suite:
                 self.check_publication_cancelled()
                 code = {'failed': 1, 'invalid': 2, 'cancelled': 130}.get(self.result['state'])
                 if code is None:
-                    integrity(self.result['sha'])
+                    self.integrity()
                     if not is_green(self.result, self.files):
                         raise ValueError('inconsistent suite receipt')
                     code = 0

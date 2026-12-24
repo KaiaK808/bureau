@@ -83,6 +83,26 @@ class SuiteFixture(unittest.TestCase):
         self.git('add', '.')
         self.git('commit', '-qm', 'fixture')
 
+    def add_submodule(self, *, nested=False, embedded=False):
+        local = ('-c', 'protocol.file.allow=always', 'submodule')
+        source = self.base / 'source'
+        self.init_repo(source)
+        (source / 'check.sh').write_text('exit 1\n')
+        self.git('-C', str(source), 'add', 'check.sh')
+        self.git('-C', str(source), 'commit', '-qm', 'failing check')
+        if nested:
+            parent = self.base / 'parent'
+            self.init_repo(parent)
+            self.git('-C', str(parent), *local, 'add', '-q', str(source), 'inner')
+            self.git('-C', str(parent), 'commit', '-qm', 'pin inner module')
+            source = parent
+        if embedded:
+            self.git('-c', 'protocol.file.allow=always', 'clone', '-q', str(source), 'a module')
+        self.git(*local, 'add', '-q', str(source), 'a module')
+        if nested:
+            self.git(*local, 'update', '--init', '--recursive')
+        return 'a module/inner' if nested else 'a module'
+
     def copy_repo(self):
         return shutil.copytree(self.repo, self.base / 'other')
 
@@ -116,6 +136,7 @@ class SuiteTests(SuiteFixture):
         self.assertEqual(result['schema_version'], 1)
         self.assertEqual(result['sha'], self.git('rev-parse', 'HEAD'))
         self.assertEqual(result['tree'], self.git('rev-parse', 'HEAD^{tree}'))
+        self.assertEqual(result['submodules'], {'complete': True, 'uninitialized': []})
 
     def failing_checkout(self):
         # Both checkouts have the same inventory. Only the runner's checkout passes.
@@ -256,26 +277,6 @@ class SuiteTests(SuiteFixture):
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assert_refused_before_launch('HEAD changed or worktree is dirty')
 
-    def add_submodule(self, *, nested=False, embedded=False):
-        local = ('-c', 'protocol.file.allow=always', 'submodule')
-        source = self.base / 'source'
-        self.init_repo(source)
-        (source / 'check.sh').write_text('exit 1\n')
-        self.git('-C', str(source), 'add', 'check.sh')
-        self.git('-C', str(source), 'commit', '-qm', 'failing check')
-        if nested:
-            parent = self.base / 'parent'
-            self.init_repo(parent)
-            self.git('-C', str(parent), *local, 'add', '-q', str(source), 'inner')
-            self.git('-C', str(parent), 'commit', '-qm', 'pin inner module')
-            source = parent
-        if embedded:
-            self.git('-c', 'protocol.file.allow=always', 'clone', '-q', str(source), 'a module')
-        self.git(*local, 'add', '-q', str(source), 'a module')
-        if nested:
-            self.git(*local, 'update', '--init', '--recursive')
-        return 'a module/inner' if nested else 'a module'
-
     def assert_missing_metadata_refused(self, *, nested=False, embedded=False):
         path = self.add_submodule(nested=nested, embedded=embedded)
         self.plant('test_a.sh', f'bash "../{path}/check.sh"\n')
@@ -381,6 +382,7 @@ class SuiteTests(SuiteFixture):
         self.assertEqual(list(module.iterdir()), [])
         child, result = self.run_suite()
         self.assert_state(child, result, 'passed', 0)
+        self.assertEqual(result['submodules'], {'complete': False, 'uninitialized': ['a module']})
 
     def test_absent_uninitialized_submodule_is_allowed(self):
         module = self.deinit_submodule()
@@ -388,12 +390,68 @@ class SuiteTests(SuiteFixture):
         self.assertFalse(module.exists())
         child, result = self.run_suite()
         self.assert_state(child, result, 'passed', 0)
+        self.assertEqual(result['submodules'], {'complete': False, 'uninitialized': ['a module']})
 
     def test_absent_nested_submodule_is_allowed(self):
         module = self.deinit_submodule(nested=True)
         module.rmdir()
         child, result = self.run_suite()
         self.assert_state(child, result, 'passed', 0)
+        self.assertEqual(result['submodules'], {'complete': False, 'uninitialized': ['a module/inner']})
+
+    def test_submodule_restored_during_shard_stays_incomplete(self):
+        path = self.add_submodule(nested=True)
+        self.plant('test_a.sh', f'mv "$SUITE_ONCE" "../{path}"\n')
+        self.commit()
+        (self.repo / path).rename(self.base / 'once')
+        child, result = self.run_suite()
+        self.assert_state(child, result, 'passed', 0)
+        self.assertTrue((self.repo / path / 'check.sh').is_file())
+        self.assertEqual(result['submodules'], {'complete': False, 'uninitialized': [path]})
+
+    def assert_nested_submodule_loss(self, *, empty):
+        path = self.add_submodule(nested=True)
+        body = f'mv "../{path}" "$SUITE_ONCE"\n'
+        if empty:
+            body += f'mkdir "../{path}"\n'
+        self.plant('test_a.sh', body)
+        self.commit()
+        child, result = self.run_suite()
+        self.assert_state(child, result, 'invalid', 2)
+        self.assertEqual(result['reason'], f'previously initialized submodules unavailable: {[path]!r}')
+        self.assertEqual(result['submodules'], {'complete': False, 'uninitialized': [path]})
+        self.assertEqual(result['attempts'], {})
+        self.assert_no_rerun(result)
+
+    def test_nested_submodule_disappears_during_shard(self):
+        self.assert_nested_submodule_loss(empty=False)
+
+    def test_nested_submodule_empties_during_shard(self):
+        self.assert_nested_submodule_loss(empty=True)
+
+    def test_submodule_disappears_during_rerun(self):
+        path = self.add_submodule()
+        self.plant('test_a.sh', f'if mkdir "$SUITE_ONCE" 2>/dev/null; then exit 1; fi\nmv "../{path}" "$SUITE_ONCE"\n')
+        self.commit()
+        child, result = self.run_suite()
+        self.assert_state(child, result, 'invalid', 2)
+        self.assertEqual(result['reason'], f'previously initialized submodules unavailable: {[path]!r}')
+        self.assertEqual(result['submodules'], {'complete': False, 'uninitialized': [path]})
+        self.assertEqual([row['phase'] for row in result['attempts']['test_a.sh']], ['parallel'])
+
+    def test_submodule_depth_limit_publishes_invalid_receipt(self):
+        # Reuse one real index at every level. The finite chain ends even without the guard.
+        self.commit()
+        self.git('update-index', '--add', '--cacheinfo', '160000', self.git('rev-parse', 'HEAD'), 'm')
+        self.git('commit', '-qm', 'pin child')
+        module = self.repo
+        for _ in range(suite.MAX_SUBMODULE_DEPTH + 1):
+            module = module / 'm'
+            module.mkdir()
+            (module / '.git').write_text(f"gitdir: {self.repo / '.git'}\n")
+        path = str(module.relative_to(self.repo))
+        self.assert_refused_before_launch(
+            f'submodule {path!r}: submodule nesting exceeds {suite.MAX_SUBMODULE_DEPTH} levels')
 
     def test_file_in_place_of_submodule(self):
         module = self.deinit_submodule()
@@ -411,6 +469,16 @@ class SuiteTests(SuiteFixture):
         module.rmdir()
         self.git('-C', str(module.parent), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                  'commit', '--allow-empty', '-qm', 'move parent')
+        self.assert_refused_before_launch('HEAD changed or worktree is dirty')
+
+    def test_absent_nested_submodule_does_not_hide_gitmodules_edit(self):
+        module = self.deinit_submodule(nested=True)
+        module.rmdir()
+        with (module.parent / '.gitmodules').open('a') as config:
+            config.write('# changed during checkout\n')
+        status = ('status', '--porcelain', '--ignore-submodules=none')
+        self.assertEqual(self.git(*status), 'M "a module"')
+        self.assertEqual(self.git('-C', str(module.parent), *status), 'M .gitmodules\n D inner')
         self.assert_refused_before_launch('HEAD changed or worktree is dirty')
 
     def test_git_overrides_pointing_elsewhere(self):
@@ -638,7 +706,7 @@ fi
     def test_inconsistent_green_is_not_published(self):
         run = self.synthetic_suite()
         run.result['attempts'].clear()
-        with patch.object(run, 'execute'), patch.object(suite, 'integrity'):
+        with patch.object(run, 'execute'), patch.object(run, 'integrity'):
             self.assertEqual(run.run(), 2)
         receipt = json.loads((self.out / 'suite-sample-result.json').read_text())
         self.assertEqual((receipt['state'], receipt['reason']), ('invalid', 'inconsistent suite receipt'))
@@ -664,7 +732,7 @@ fi
                             injected.append(True)
                             signal.raise_signal(signum)
 
-                    with patch.object(run, 'execute'), patch.object(suite, 'integrity'), \
+                    with patch.object(run, 'execute'), patch.object(run, 'integrity'), \
                             patch.object(suite.os, 'fsync', side_effect=fsync), \
                             patch.object(suite.os, 'replace', side_effect=replace):
                         code = run.run()
@@ -694,7 +762,7 @@ fi
                         real_replace(source, target)
 
                     errors = io.StringIO()
-                    with patch.object(run, 'execute'), patch.object(suite, 'integrity'), \
+                    with patch.object(run, 'execute'), patch.object(run, 'integrity'), \
                             patch.object(suite.os, 'replace', side_effect=replace), \
                             patch.object(suite.sys, 'stderr', errors):
                         code = run.run()
@@ -760,7 +828,7 @@ PY
         original = path.read_bytes().rstrip(b'\n')
         path.write_bytes(original)
         run = self.synthetic_suite(recovered=True)
-        with patch.object(run, 'execute'), patch.object(suite, 'integrity'):
+        with patch.object(run, 'execute'), patch.object(run, 'integrity'):
             code = run.run()
         result = json.loads((self.out / 'suite-sample-result.json').read_text())
         self.assertEqual(code, 2)
@@ -801,7 +869,7 @@ PY
                 path = directory / (stem + '.json')
                 original = json.dumps(proposal).encode()
                 path.write_bytes(original)
-                with patch.object(run, 'execute'), patch.object(suite, 'integrity'):
+                with patch.object(run, 'execute'), patch.object(run, 'integrity'):
                     code = run.run()
                 result = json.loads((self.out / f'suite-{index}-result.json').read_text())
                 self.assertEqual(code, 2)
