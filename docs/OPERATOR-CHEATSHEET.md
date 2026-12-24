@@ -97,11 +97,11 @@ Changing a runtime flag does not install its optional tools or rewrite project i
 
 The silence watchdog, ticket budget and progress policy are off by default. The implementation loop limits and review caps still apply. Under the default review caps, an unresolved fourth review ends in `BLOCK` and exit 25.
 
-Resync all scripts and restart drivers before enabling the watchdog. Keep both silence windows below the hard deadline for each call. The adapter checks the wall clock first. If a window equals or exceeds the deadline, a timeout returns 124 instead of triggering a watchdog hold (exit 25).
+Resync all scripts and restart drivers before enabling the watchdog. For a watchdog hold (exit 25), keep both silence windows below each call's hard deadline by a clear margin. The wall clock normally wins a tie (exit 124) because the adapter checks it first. The watchdog can still fire first if the deadline passes between checks.
 
-On an ordinary call, `agents.providers.<runner>.silence_timeout_seconds: 1800` can trigger a hold before the default 3,600 s deadline. Shorten `silence_child_timeout_seconds: 3600` for a live tool child because the wall clock wins the tie. For implementation, shorten both windows under `agents.implement`. The default pass limit is 1,800 s or the remaining loop budget, whichever is less. It takes precedence over both example windows.
+On an ordinary call, `agents.providers.<runner>.silence_timeout_seconds: 1800` can trigger a hold before the default 3,600 s deadline. Shorten `silence_child_timeout_seconds: 3600` for a live tool child to avoid a tie. For implementation, shorten both windows under `agents.implement`. The default pass limit is 1,800 s or the remaining loop budget, whichever is less.
 
-Under `agents.ticket_budget`, set `provider_calls: 100` and `wall_seconds: 72000`. Leave `agents.ticket_progress` off without a contract whose gates prove the requirements. Watchdog, budget and progress stops hold the ticket with exit 25. Inspect it with `python3 -I scripts/bureau-ticket.py --repo . --issue TEAM-123 status`. See [recommended caps for unattended runs](configuration.md#recommended-caps-for-unattended-runs).
+Under `agents.ticket_budget`, set `provider_calls: 100` and `wall_seconds: 72000`. Leave `agents.ticket_progress` off without a contract whose gates prove the requirements. When the watchdog, budget or progress policy stops a stage, Bureau holds the ticket with exit 25. If the optional finding verifier goes silent, the review loop receives exit 25, marks the finding `unverifiable` and continues without a hold. Inspect the ticket with `python3 -I scripts/bureau-ticket.py --repo . --issue TEAM-123 status`. See [recommended caps for unattended runs](configuration.md#recommended-caps-for-unattended-runs).
 
 ## Needs-human recovery
 
