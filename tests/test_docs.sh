@@ -399,14 +399,23 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
     jump.symlink_to('missing/..',target_is_directory=True)
     alternate=seed.parent/'MANUAL'
     if not alternate.exists():alternate.symlink_to(seed,target_is_directory=True)
-    for path,reason in (('.','outside'),('docs/site','outside'),(checkout/'preview','outside'),
-                        (docs_alias/'preview','outside'),(alternate/'preview','outside'),
-                        (missing/'..'/'manual/docs/preview',"'..'"),(used,'empty'),(used/'index.html','must be a directory'),
-                        (alias,'symlink'),(missing/'..'/'alias',"'..'"),(alias/'..'/'preview',"'..'"),
-                        (jump/'alias','parent directory must exist'),(missing/'preview','parent directory must exist')):
+    file_alias=seed.parent/'file-alias'
+    file_alias.symlink_to(used/'index.html')
+    outside='must be outside the repository checkout'
+    climb="must not contain '..'"
+    unresolved='parent directory must exist'
+    for path,reason in (('/','must name a directory'),('.',outside),('docs/site',outside),
+                        (checkout/'preview',outside),(docs_alias/'preview',outside),(alternate/'preview',outside),
+                        (missing/'..'/'manual/docs/preview',climb),(missing/'..'/'alias',climb),(alias/'..'/'preview',climb),
+                        (used,'directory must be empty'),(used/'index.html','must be a directory'),
+                        (alias,'must not be a symlink'),(file_alias/'preview','parent must be a directory'),
+                        (jump/'alias',unresolved),(missing/'preview',unresolved)):
         result=subprocess.run([sys.executable,'-B',str(cli),'--output-dir',str(path)],cwd=seed,
                               capture_output=True,text=True,timeout=10)
-        assert result.returncode==2 and '--output-dir' in result.stderr and reason in result.stderr,(path,result)
+        expected='render_docs.py: error: argument --output-dir: '+reason
+        suffix=r': .+' if reason==unresolved else ''
+        diagnostic=result.stderr.splitlines()[-1] if result.stderr else ''
+        assert result.returncode==2 and re.fullmatch(re.escape(expected)+suffix,diagnostic),(path,expected,result)
     assert not git(seed,'status','--porcelain'),'Refused output changed the checkout'
     # A linked ancestor is allowed when the resolved target is a new directory outside the checkout.
     linked=subprocess.run([sys.executable,'-B',str(cli),'--output-dir',str(alias/'preview')],cwd=seed,

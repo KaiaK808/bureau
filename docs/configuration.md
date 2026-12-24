@@ -349,7 +349,7 @@ Version 1 configurations (including an absent version) and migrated configuratio
 | `agents.<stage>.sandbox` | stage-dependent | Codex `read-only` or `workspace-write`; provider defaults also supported |
 | `agents.providers.codex.gate_outside_sandbox` | `false` | Boolean, Codex implementation/QA only. Bureau runs the configured full gate outside Codex's inner sandbox after each successful implementation pass and in QA's final phase, using the existing outside runner, teardown and receipt. The agent may run focused tests; it does not run the full gate or request a sandbox escape. Absent/false preserves existing behavior; other types fail with 22 before a Codex call. Resync the complete scripts scope and restart drivers before enabling |
 | `agents.<stage>.timeout_seconds` | 3600 | Adapter timeout per provider call (900 before v3.1), also configurable by provider (`agents.providers.<provider>.timeout_seconds`); `BUREAU_STAGE_TIMEOUT` in the process environment wins over both. Implement brings its own limits. Doctor warns when an enabled `spec`, `spec_review`, `ux`, `qa` or `code_review` stage gets less than 1800 s per call: their calls often run 15 to 30 minutes and end with `124` when cut off |
-| `agents.<stage>.silence_timeout_seconds` | `0` (off) | Maximum seconds without a useful provider event, measured with a monotonic clock. Stage value overrides `agents.providers.<provider>.silence_timeout_seconds`, then `0`. Finite JSON number in `[0, 86400]`; explicit `0` disables an inherited default. Invalid values fail with 22 before a provider call. Silence exits 25 and holds the ticket for a human after withdrawal checks |
+| `agents.<stage>.silence_timeout_seconds` | `0` (off) | Maximum seconds without a useful provider event, measured with a monotonic clock. Stage value overrides `agents.providers.<provider>.silence_timeout_seconds`, then `0`. Finite JSON number in `[0, 86400]`; explicit `0` disables an inherited default. Invalid values fail with 22 before a provider call. When silence stops a stage, the stage exits with 25 and holds the ticket for a human after withdrawal checks. Silence from the optional finding verifier does not by itself trigger a human hold. Independent ticket budget and withdrawal checks can still hold the ticket. For example, a token budget with `allow_unknown_usage: false` stops the ticket if usage is unknown. If the checks pass, the review loop marks the finding `unverifiable` whether the watchdog or the verifier's 60 s deadline fired first |
 | `agents.<stage>.silence_child_timeout_seconds` | normal silence window | Optional longer silence window while an identified owned tool child is alive. Stage value overrides `agents.providers.<provider>.silence_child_timeout_seconds`, then the effective normal window. Finite JSON number in `[0, 86400]`, no shorter than the normal window. Measured from the last useful event; child liveness never slides the deadline. CLI liveness, unrelated descendants and unfinished tool items alone grant no extension |
 | `agents.workbench_runner` | default runner | Interactive bench provider; zero panes omits it |
 | `agents.upstream_summary` | false | Optional read-only upstream summary model pass |
@@ -456,14 +456,14 @@ Ticket budgets are off by default. They cover every provider attempt for the iss
 {
   "agents": {
     "ticket_budget": {
-      "tokens": 200000,
-      "provider_calls": 20,
-      "wall_seconds": 14400,
+      "tokens": 400000000,
+      "provider_calls": 100,
+      "wall_seconds": 72000,
       "allow_unknown_usage": false
     },
     "ticket_progress": {
       "enabled": true,
-      "max_non_improving_turns": 2,
+      "max_non_improving_turns": 8,
       "contract": {
         "fulfilled_requirements": {
           "required-behavior": {"command_id": "repo.test_command", "command": "bash tests/acceptance.sh"}
@@ -478,6 +478,8 @@ Ticket budgets are off by default. They cover every provider attempt for the iss
 }
 ```
 
+The 400 million tokens in this example are an illustrative allowance above the measured maximum of 212 million. Copying the example also enables stops on unknown usage. With `allow_unknown_usage: false`, one call without usage data stops the ticket. That would have stopped about half the sample (36 of 76 tickets, 47.37%). Omit `tokens` to use the [recommended budget below](#recommended-caps-for-unattended-runs).
+
 Each dimension is independently optional; absent/null/0 disables it. Wrong types, unknown keys, negative/nonfinite limits or invalid contracts refuse execution with 24. Tokens/calls require integers; wall seconds may be fractional. Auth/help probes, deterministic shell checks and conflict-resolution validation receipts are not paid provider attempts; only identities admitted through the ticket ledger count. Wall time sums provider intervals, including concurrent calls, excluding idle queue time. Tokens include input/output plus Claude's disjoint cache-read/cache-creation input. Codex cached input is already included in input tokens. Every required counter must be reported; otherwise the attempt and aggregate token total stay unknown. Every valid reported counter still contributes to the known lower bound. Accounting is independent of `session.cost_tracking`.
 
 `allow_unknown_usage: true` explicitly permits unreported tokens, retaining null totals and enforcing the known lower bound. It does not relax call/time limits or lost-accounting holds. Failed/invalid/timed-out attempts count too. Every provider turn needs completed usage: a measured turn followed by a failed, interrupted or truncated turn makes the whole attempt unknown. Abandoned attempts retain unknown usage and their open wall interval counts conservatively. A live adapter's birth identity postpones its unknown-usage decision until completion. Thresholds use `>=`. Call slots are reserved atomically before paid work; token/time limits can overshoot by already admitted concurrent calls. Existing stage timeouts still apply.
@@ -486,9 +488,61 @@ Progress is a separate opt-in policy. A turn is one completed background work st
 
 The dispatcher's lane cap is the batch concurrency cap, `agents.parallel_lanes`, also used by `orchestrate.sh --execute`; there is no separate batch-budget knob. Lane limits bound simultaneous tickets; ticket budgets bound each ticket's spending. The legacy absent-setting defaults remain two dispatch lanes and three explicit batch lanes.
 
+<a id="ticket-ledger"></a>
+
 Inspect with `python3 -I scripts/bureau-ticket.py --repo . --issue TEAM-123 status`. Authoritative records live under `<common-git-dir>/bureau/tickets/TEAM-123.json`, outside prunable evidence. A sibling `TEAM-123.attempts.json` retains only ledger-admitted attempt identities. When either policy is enabled, initialization durably writes `<common-git-dir>/bureau/ticket-witnesses/TEAM-123.json` before creating the ledger. Existing admission history is preserved and carried into the initial ledger even if the optional ledger was deleted: retained identities spend call slots, missing token measurements remain unknown, and missing wall intervals count conservatively from the epoch. This marker is separate runtime state outside provider-writable worktrees, including for progress without provider calls. With a policy enabled and a witness present, a missing, empty or unreadable ledger, or missing admitted attempt rows, stops with 25 / `budget`, `accounting_lost: true`, even with unknown usage allowed. Keep the ledger, admission history and witness across cleanup. Receipts of any age or type never witness accounting loss or add paid attempts; old receipts without a ledger do not stop an upgraded repository with configuration `{}`. With a policy enabled, invalid ledgers, including invalid nested stop reasons/exit pairs, fail closed with 24. With both policies disabled, accounting I/O errors, malformed/truncated JSON and invalid accounting types warn without changing checkpoint or runtime finalization exits; accounting-loss policy holds are disabled too.
 
 To resume, stop drivers, inspect preserved work and the ledger, reconcile ownership, and raise an exhausted limit if appropriate. A deliberate new lifetime allowance/progress reset requires `python3 -I scripts/bureau-ticket.py --repo . --issue TEAM-123 reset --acknowledge-accounting-loss`, outside a run environment and with no ticket ownership claim. Then clear the ticket's dispatcher skip/human hold. Deleting or emptying a witnessed ledger is not a reset command. Separate clones/hosts and calls bypassing Bureau's adapter are outside this local contract. Compare installed drift, resync all scripts together including `bureau-ticket.py`, and restart drivers before enabling. Tests use fake providers/services, real Git and per-guard negative controls; live adopter/provider qualification remains outstanding. See the [stop protocol](stage-protocol.md#ticket-budget-and-progress-stops).
+
+### Recommended caps for unattended runs
+
+The silence watchdog (`agents.<stage>.silence_timeout_seconds: 0`), every dimension of `agents.ticket_budget` and the progress policy (`agents.ticket_progress.enabled: false`) are off by default. Tight limits can stop healthy work, so adjust the example to your repository.
+
+For a watchdog hold, keep both silence windows below each call's hard deadline by a clear margin. Ordinary provider calls default to 3,600 s (`timeout_seconds`). The implementation loop allows 1,800 s per pass by default (`BUREAU_IMPL_ITER_TIMEOUT`). If the loop has less time left in its total budget (`BUREAU_IMPL_TOTAL_TIMEOUT`), the pass gets only that time. With these defaults, shorten the example's child window for ordinary calls. Set shorter values for both windows under `agents.implement`.
+
+The hard deadline runs from the start of the call. The adapter checks the wall clock first, scans processes, then reads the clock again to check for silence. The wall clock normally wins a tie (exit 124), but the watchdog can fire first (exit 25) if the deadline passes between checks. The implementation loop counts a pass that times out with exit 124 and can continue.
+
+| Default hard deadline | 1,800 s of silence | 3,600 s of silence with a live tool child |
+|---|---|---|
+| Ordinary call (3,600 s) | The watchdog can hold the ticket if silence starts early enough. | The wall clock normally wins the tie. |
+| Implementation pass (at most 1,800 s) | The wall clock normally wins the tie at 1,800 s. With less time left in the loop, the deadline comes sooner. | The wall clock expires first. |
+
+```json
+{
+  "agents": {
+    "providers": {
+      "claude": {
+        "silence_timeout_seconds": 1800,
+        "silence_child_timeout_seconds": 3600
+      },
+      "codex": {
+        "silence_timeout_seconds": 1800,
+        "silence_child_timeout_seconds": 3600
+      }
+    },
+    "ticket_budget": {
+      "provider_calls": 100,
+      "wall_seconds": 72000
+    }
+  }
+}
+```
+
+**Measured basis.** The sample covers 2,057 provider calls across 76 tickets in Claude and Codex stages from 2026-11-15 to 2026-12-23. The longest gap between transcript events in a completed call was 1,125 s. The longest such gap for Codex was 322 s.
+
+Of the 45 calls that hit the wall-clock limit, only 5 had transcripts. The longest gap between recorded events in those 5 transcripts was 584 s. Repeated lifecycle events can appear in a transcript without resetting the watchdog. The 584 s gap therefore cannot rule out a longer stretch without useful activity or a silent hang. The logs cannot establish whether the other 40 calls went silent.
+
+Per ticket, the median was 25 provider calls, the 90th percentile was 45 and the maximum was 58. Summed provider wall time per ticket had a median of 8,041 s, a 90th percentile of 20,866 s and a maximum of 33,761 s. Reported token totals per ticket had a median of 48 million and a maximum of 212 million. On 36 of 76 tickets, at least one call lacked usage data. Stage attempts per ticket had a median of 13 and a maximum of 33.
+
+**Silence.** The 1,800 s window exceeds the longest observed transcript gap in a completed call. The 3,600 s window applies only while an identified tool child is alive. Both windows run from the last useful event. A live child never extends the hard deadline, and even a busy call can reach it.
+
+Enabling the watchdog switches Claude stages to `--output-format stream-json` with `--verbose --include-partial-messages`. Resync the complete scripts scope, including `bureau-activity.py`, and restart drivers before enabling it. Local tests use fake providers, so run one bounded live stage before leaving runs unattended.
+
+**Ticket budget.** Start with 100 provider calls and 72,000 s of summed provider wall time, about 1.7 and 2.1 times the measured maxima, respectively. These limits stop a looping ticket while leaving room for long, healthy runs. Leave the token limit off to avoid stops on unknown usage. If you need a token limit, measure your own totals and choose `allow_unknown_usage` deliberately. Enabling any budget dimension makes the [ticket ledger](#ticket-ledger) authoritative. Losing it then stops the ticket with exit 25.
+
+**Progress.** Leave `agents.ticket_progress` off unless the repository has a contract whose gate commands prove its requirements. If you enable the policy with an empty contract, it stalls after two completed turns at the default threshold. Once the gates are in place, start with `max_non_improving_turns: 8`. This starting point comes from the stage sequence. The measurements do not show how often new facts qualified.
+
+Without optional stages or new qualifying facts, spec, spec review and implementation take turns 1 through 3. If each review requests changes, reviews fall on turns 4, 6 and 8. Implementation rework takes turns 5 and 7. The third `REQUEST_CHANGES` sends the ticket back to Build on turn 8. The progress policy then stalls the ticket with exit 25 before its third implementation rework pass. The default review caps (`agents.max_review_cycles: 3` and `agents.max_review_rounds: 4`) would allow that pass and a fourth review. Inspect `non_improving_turns` in the output of `python3 -I scripts/bureau-ticket.py --repo . --issue TEAM-123 status`, then adjust `agents.ticket_progress.max_non_improving_turns` in `.bureau.json`.
 
 ### Advisory lesson budgets
 
