@@ -1070,6 +1070,42 @@ sys.exit(r.execute(repo, args, r.Store(repo)))
                         if fault=='expired-run': self.assertGreaterEqual(removal.call_count,4)
                     self.assertEqual({p:p.read_bytes() for p in before},before,'refused cursor write changed persisted waits')
 
+    def test_observe_open_timeout_removes_response_headers(self):
+        evidence = r.e.Store(self.store.root)
+        issue = self.config['linear']['teams'][0]['key'] + '-1'
+        evidence.open_wait(issue, 'needs-human:code_review', 'technical', 'Blocked', 'operator')
+        tmp = self.repo / 'temporary files'
+        tmp.mkdir()
+        bin_dir = self.repo / 'bin'
+        bin_dir.mkdir()
+        marker = 'X-Bureau-Sweep: pending'
+        curl = bin_dir / 'curl'
+        curl.write_text(f'''#!/bin/bash
+set -e
+previous=""
+for arg in "$@"; do
+  if [ "$previous" = -D ]; then
+    printf 'HTTP/2 429\\r\\nRetry-After: 60\\r\\n{marker}\\r\\n\\r\\n' > "$arg"
+    printf '%s' "$arg" > header-path
+  fi
+  previous="$arg"
+done
+exec "$WRITEOUT" 429 "$@"
+''')
+        curl.chmod(0o755)
+        sleep = bin_dir / 'sleep'
+        sleep.write_text('#!/bin/bash\nprintf "%s" "$1" > wait-seconds\nexec /bin/sleep "$@"\n')
+        sleep.chmod(0o755)
+        env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ['PATH'], TMPDIR=str(tmp),
+                   LINEAR_API_KEY='dummy', BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT='60',
+                   WRITEOUT=str(ROOT / 'tests/lib/curl-writeout.sh'))
+        subprocess.run([sys.executable, '-I', '-B', str(SCRIPT), 'observe-open'], cwd=self.repo,
+                       env=env, check=True, capture_output=True, timeout=COMMAND_TIMEOUT_SECONDS)
+        self.assertEqual((self.repo / 'wait-seconds').read_text(), '60')
+        self.assertIn(tmp, Path((self.repo / 'header-path').read_text()).parents)
+        self.assertFalse(any(marker.encode() in p.read_bytes() for p in tmp.rglob('*') if p.is_file()),
+                         'a response header survived the sweep timeout')
+
     def test_slow_ticket_does_not_advance_unvisited_observation_cursors(self):
         now=[1000.0]; evidence=r.e.Store(self.store.root,clock=lambda:now[0])
         issues=['TEAM-'+str(n) for n in range(1,5)]

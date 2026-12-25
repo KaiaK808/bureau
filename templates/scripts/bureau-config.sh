@@ -851,10 +851,19 @@ _bureau_linear_fetch() (
   local curl_args=(--connect-timeout "$connect" --max-time "$max_time")
   # Bash 3.2 can unwind function locals before EXIT runs on a signal. Keep the path in the fetch subshell.
   _bureau_linear_headers=""
-  trap 'if [ -n "$_bureau_linear_headers" ]; then rm -f -- "$_bureau_linear_headers"; fi' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  trap 'exit 129' HUP
+  _bureau_linear_cleanup() {
+    if [ -n "$_bureau_linear_headers" ]; then rm -f -- "$_bureau_linear_headers" || true; fi
+    if [ -n "${1:-}" ]; then
+      # A conditional caller can swallow an exit status. Restore the signal and send it to this fetch.
+      # Bash 3.2 lacks BASHPID and $$ names the caller. With exec the new shell's parent is the fetch.
+      trap - EXIT "$1"
+      kill -s "$1" "$(exec /bin/sh -c 'echo "$PPID"')"
+    fi
+  }
+  trap '_bureau_linear_cleanup' EXIT
+  trap '_bureau_linear_cleanup INT' INT
+  trap '_bureau_linear_cleanup TERM' TERM
+  trap '_bureau_linear_cleanup HUP' HUP
   # Older curl versions can dump headers even when write-out cannot select a header.
   _bureau_linear_headers=$(mktemp "${TMPDIR:-/tmp}/bureau-linear-headers.XXXXXX" 2>/dev/null) || _bureau_linear_headers=""
   if [ -n "$_bureau_linear_headers" ]; then curl_args+=(-D "$_bureau_linear_headers"); fi

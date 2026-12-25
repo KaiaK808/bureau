@@ -349,6 +349,61 @@ traced_fetch
 expect 27 1 "" "exhaustion preserves caller traps and tracing"
 echo "PASS traced fetches keep answers, headers and rejected settings private and preserve caller traps and tracing"
 
+# A conditional caller can consume a numeric exit status even under set -e.
+queue ratelimit@429:60
+python3 - "$SB" "$SCRIPTS/bureau-config.sh" <<'PY'
+import os, signal, subprocess, sys, time
+from pathlib import Path
+
+sb = Path(sys.argv[1])
+script = '''
+source "$1"
+set -e
+if linear_query dummy; then
+  echo success
+else
+  echo "rc=$?"
+fi
+echo continued
+'''
+def default_int():
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+def test_conditional_fetch_sigint(phase, command):
+    directory = sb / phase
+    directory.mkdir()
+    marker = directory / 'in-flight'
+    stub = directory / command
+    stub.write_text('#!/bin/bash\n: > "$MARKER"\nexec /bin/sleep 120\n')
+    stub.chmod(0o755)
+    env = dict(os.environ, PATH=f"{directory}:{sb}/bin:" + os.environ['PATH'],
+               TMPDIR=str(sb / 'header files'), MARKER=str(marker), LINEAR_API_KEY='dummy',
+               BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT='60')
+    proc = subprocess.Popen(['/bin/bash', '-c', script, 'caller', sys.argv[2]], cwd=sb, env=env,
+                            start_new_session=True, preexec_fn=default_int, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not marker.exists():
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                sys.exit(f'FAIL conditional fetch never reached the {phase}')
+            time.sleep(.05)
+        os.killpg(proc.pid, signal.SIGINT)
+        out, err = proc.communicate(timeout=60)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+    if command == 'sleep' and 'linear rate-limited, retrying in 60s' not in err:
+        sys.exit('FAIL conditional fetch did not reach the rate-limit wait')
+    if 'continued' in out or proc.returncode != -signal.SIGINT:
+        sys.exit(f'FAIL conditional fetch during {phase} did not terminate by SIGINT (status {proc.returncode})')
+    print(f'PASS SIGINT ends a conditional fetch during a {phase}')
+
+test_conditional_fetch_sigint('request', 'curl')
+test_conditional_fetch_sigint('rate-limit wait', 'sleep')
+PY
+
 # --- every caller hands 27 on ----------------------------------------------------------
 queue errors
 for call in '_resolve_issue_uuid EXP-1' 'get_issue_state EXP-1' 'get_issue_detail EXP-1' \
