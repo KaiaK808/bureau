@@ -35,6 +35,12 @@ copy_runtime_scripts() {
   [ "${#files[@]}" -eq 0 ] || cp "${files[@]}" "$SCRIPTS_DIR/"
 }
 
+private_git_homes() {
+  # Git reads its default ignore file even with GIT_CONFIG_GLOBAL disabled.
+  mkdir "$1/home" "$1/xdg" || return
+  export HOME="$1/home" XDG_CONFIG_HOME="$1/xdg"
+}
+
 sandbox_init() {
   local issue="${1:-EXP-1}"
   local branch="${2:-test-branch}"

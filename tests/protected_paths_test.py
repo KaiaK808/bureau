@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -770,11 +771,17 @@ bureau_publication_prepare || exit $?
     def test_wrapper_allows_local_archive_paths_and_output_values(self):
         def check(f):
             (f.repo / '-usage.txt').write_text('Usage.\n')
-            f.git('add', '--', '-usage.txt')
-            tree = f.git('write-tree')
-            allowed, events = f.wrapped(['archive', tree, '--', '-usage.txt'])
-            self.assertEqual(allowed.returncode, 0, allowed.stderr)
-            self.assertEqual(events.read_text(), '')
+            (f.repo / '--exec=notes').write_text('Notes.\n')
+            f.git('add', '--', '-usage.txt', '--exec=notes')
+            f.git('commit', '-qm', 'test: archive option-shaped paths')
+            for index, name in enumerate(('-usage.txt', '--exec=notes')):
+                with self.subTest(path=name):
+                    allowed, events = f.wrapped(['archive', 'HEAD', '--', name], 'path-' + str(index), text=False)
+                    self.assertEqual(allowed.returncode, 0, allowed.stderr)
+                    self.assertEqual(events.read_text(), '')
+                    self.assertTrue(allowed.stdout)
+                    with tarfile.open(fileobj=io.BytesIO(allowed.stdout)) as archive:
+                        self.assertEqual(archive.getnames(), [name])
             for index, output in enumerate((str(f.root / '-update.tar'), '-update.tar', '--exec=x')):
                 with self.subTest(output=output):
                     allowed, events = f.wrapped(['archive', '--output', output, 'HEAD'], 'output-' + str(index))
@@ -819,7 +826,7 @@ bureau_publication_prepare || exit $?
     def test_remote_classification_follows_git_spellings(self):
         # These expectations cover process_env only. Git rejects abbreviated
         # --remote for archive before connecting, but we classify it as remote.
-        source = {'GH_TOKEN': 'dummy-gh', 'KEEP': 'ordinary'}
+        source = dict(GITHUB_PROBES, KEEP='ordinary')
         remote = ('remote add --fet one url', 'remote add --fetch one url', 'remote add -f one url',
                   'remote add -ft main one url', 'remote add -fmmain one url',
                   'remote set-head --aut origin', 'remote set-head --auto origin', 'remote set-head -a origin',
@@ -827,7 +834,8 @@ bureau_publication_prepare || exit $?
                   'archive --remote=origin HEAD', 'archive --remote origin HEAD', 'archive --rem=origin HEAD')
         local = ('remote show', 'remote -v show', 'remote show -n origin', 'remote add --no-fetch one url',
                  'remote add one url', 'remote add fetch url', 'remote add -tfoo one url', 'remote add -mfoo one url',
-                 'archive HEAD', 'archive --output=x.tar HEAD')
+                 'archive HEAD', 'archive --output=x.tar HEAD',
+                 'archive HEAD -- --remote=notes', 'archive --output --remote=x HEAD')
         for args in remote + local:
             with self.subTest(args=args):
                 env = boundary.process_env(['git', *args.split()], source)

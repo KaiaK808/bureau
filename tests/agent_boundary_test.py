@@ -69,9 +69,9 @@ class Fixture:
 
     def end(self): return self.b.end(self.snapshot, self.attempts)
 
-    def wrapped(self, args, label='wrapper', input=None):
+    def wrapped(self, args, label='wrapper', input=None, text=True):
         env, events = boundary.child_environment(self.env, self.root / label, 'implement', 'repository')
-        p = subprocess.run(['git', *args], env=env, cwd=self.repo, input=input, capture_output=True, text=True, timeout=10)
+        p = subprocess.run(['git', *args], env=env, cwd=self.repo, input=input, capture_output=True, text=text, timeout=10)
         if events.stat().st_size:
             boundary.atomic(self.attempts, {'attempts':[json.loads(line) for line in events.read_text().splitlines()]})
         return p, events

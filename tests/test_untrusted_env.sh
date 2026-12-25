@@ -32,6 +32,7 @@ ENV_SH="$REPO_ROOT/templates/scripts/bureau-env.sh"
 PROVIDER="$REPO_ROOT/templates/scripts/bureau-provider.py"
 TMPD=$(mktemp -d -t bureau-test.untrusted.XXXXXXXX)
 trap 'teardown 2>/dev/null || true; rm -rf "$TMPD"' EXIT
+private_git_homes "$TMPD" || exit 1
 fail() { pr1_fail "$@"; }
 config() { printf '%s\n' "$2" > "$TMPD/$1.json"; printf '%s' "$TMPD/$1.json"; }
 
@@ -283,7 +284,7 @@ grep -q '^\*\*Build\*\*: Passed' "$SANDBOX/gh_calls.log" || fail "2 review defau
 pr1_check_bureau_calls "2 review default" gh
 teardown
 review_run '"clean"'
-pr1_check_env "$PR1_MARKS/review.env" "2 review clean" clean
+pr1_check_env "$PR1_MARKS/review.env" "2 review clean" clean 1 "HOME=$TMPD/home"
 [ "$LAST_RC" = 20 ] || fail "2 review clean: expected 20, got $LAST_RC"
 teardown
 review_run '"cleen"'

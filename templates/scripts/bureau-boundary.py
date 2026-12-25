@@ -162,7 +162,7 @@ def process_env(command=(), environ=None):
         else:
             remote = sub in ('add', 'clone', 'update')
     elif operation == 'archive':
-        remote = any(long_option(arg, '--remote') for arg in args)
+        remote = any(long_option(arg, '--remote') for arg in archive_options(args))
     if not remote and not (command and os.path.basename(command[0]) == 'gh'):
         names += GITHUB_TOKEN_NAMES
     values = [environ.get(name, '') for name in names]
@@ -226,6 +226,18 @@ def long_option(arg, *names):
     # Git accepts unambiguous long-option abbreviations too.
     option = arg.split('=', 1)[0]
     return option.startswith('--') and len(option) > 2 and any(name.startswith(option) for name in names)
+
+
+def archive_options(args):
+    # Git accepts options after the tree, up to the path separator.
+    args_iter = iter(args)
+    for arg in args_iter:
+        if arg == '--': break
+        if not arg.startswith('-'): continue
+        yield arg
+        if arg == '-o' or ('=' not in arg and long_option(
+                arg, '--format', '--prefix', '--output', '--add-file', '--add-virtual-file', '--mtime', '--remote')):
+            next(args_iter, None)
 
 
 def remote_read_helper(command, deny, env=None):
@@ -341,15 +353,8 @@ def git_wrapper(real, events, identity, args):
     if operation in ('clone', 'fetch', 'pull', 'ls-remote', 'fetch-pack') and any(
             long_option(arg, '--upload-pack', '--exec') or arg.startswith('-u') for arg in rest):
         return deny()
-    if operation == 'archive':
-        # Git accepts options after the tree, up to the path separator.
-        args_iter = iter(rest)
-        for arg in args_iter:
-            if arg == '--': break
-            if long_option(arg, '--exec'): return deny()
-            if arg == '-o' or ('=' not in arg and long_option(
-                    arg, '--format', '--prefix', '--output', '--add-file', '--add-virtual-file', '--mtime', '--remote')):
-                next(args_iter, None)
+    if operation == 'archive' and any(long_option(arg, '--exec') for arg in archive_options(rest)):
+        return deny()
     if operation == 'clone' and any(arg.startswith('-c') or long_option(arg, '--config') for arg in rest): return deny()
     if operation == 'upload-pack':
         # This server helper reads a local repository only; no remote service
