@@ -151,6 +151,11 @@ def git(*args, root=ROOT):
     return os.fsdecode(result.stdout).removesuffix('\n')
 
 
+def git_index(root, *args):
+    # Stale change notifications can hide deleted files even in initialized submodules.
+    return git('-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', *args, root=root)
+
+
 def tracked_tests(sha):
     paths = git('ls-tree', '-r', '--name-only', '-z', sha, '--', 'tests').split('\0')
     return sorted(p.removeprefix('tests/') for p in paths if re.fullmatch(r'tests/test_[^/]*\.sh', p))
@@ -167,7 +172,7 @@ def check_gitlinks(root, relative, depth, submodules):
     """Return only the status entries caused by absent uninitialized submodules."""
     allowed = set()
     # Unlike submodule foreach, the index still names a checkout that lost its .git.
-    for entry in git('ls-files', '--stage', '-z', root=root).split('\0'):
+    for entry in git_index(root, 'ls-files', '--stage', '-z').split('\0'):
         if not entry.startswith('160000 '):
             continue
         metadata, name = entry.split('\t', 1)
@@ -208,14 +213,14 @@ def check_checkout(root, sha=None, *, relative=Path(), depth=0, submodules=None)
         raise ValueError(prefix + 'Git top level differs from checkout root (check core.worktree)')
     if git('config', '--type=bool', '--default=false', 'core.sparseCheckout', root=root) != 'false':
         raise ValueError(prefix + 'sparse checkout is enabled')
-    for entry in git('ls-files', '-v', '-z', root=root).split('\0'):
+    for entry in git_index(root, 'ls-files', '-v', '-z').split('\0'):
         if entry.startswith('S '):
             raise ValueError(prefix + 'index contains skip-worktree entries')
         if entry[:1].islower():
             raise ValueError(prefix + 'index contains assume-unchanged entries')
     allowed = check_gitlinks(root, relative, depth, submodules or Submodules())
-    status = git('-c', 'status.showUntrackedFiles=all', 'status', '--porcelain', '-z',
-                 '--untracked-files=all', '--ignore-submodules=none', root=root)
+    status = git_index(root, '-c', 'status.showUntrackedFiles=all', 'status', '--porcelain', '-z',
+                       '--untracked-files=all', '--ignore-submodules=none')
     if ((sha is not None and git('rev-parse', 'HEAD', root=root) != sha)
             or any(row and row not in allowed for row in status.split('\0'))):
         raise ValueError('HEAD changed or worktree is dirty')

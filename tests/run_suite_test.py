@@ -4,6 +4,7 @@ import json
 import io
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -167,6 +168,7 @@ class SuiteTests(SuiteFixture):
         self.assert_state(child, result, 'invalid', 2)
         self.assertEqual(result['reason'], reason)
         self.assertEqual(result['shards'], [])
+        return result
 
     def test_core_worktree_redirect_hides_passing_edit(self):
         self.plant('test_a.sh', 'exit 1\n')
@@ -266,6 +268,52 @@ class SuiteTests(SuiteFixture):
         self.plant('test_extra.sh', 'exit 0\n')
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assert_refused_before_launch('HEAD changed or worktree is dirty')
+
+    def assert_fsmonitor_cannot_hide_deletion(self, path):
+        self.plant('test_a.sh', f'if [ -f "../{path}/check.sh" ]; then bash "../{path}/check.sh"; fi\n')
+        self.commit()
+        hook = self.base / 'monitor'
+        hook.write_text("#!/bin/sh\nprintf 't1\\000'\n")
+        hook.chmod(0o755)
+        self.git('-C', path, 'config', 'core.fsmonitor', shlex.quote(str(hook)))
+        self.git('-C', path, 'config', 'core.fsmonitorHookVersion', '2')
+        self.git('-C', path, 'update-index', '--fsmonitor')
+        self.assertEqual(self.git('-C', path, 'status', '--porcelain'), '')
+        check = self.repo / path / 'check.sh'
+        check.unlink()
+        self.assertEqual(self.git('-C', path, 'status', '--porcelain'), '')
+        result = self.assert_refused_before_launch('HEAD changed or worktree is dirty')
+        self.assertFalse(suite.is_green(result, ['test_a.sh', 'test_b.sh']))
+
+        check.write_text('exit 1\n')
+        child, result = self.run_suite('intact')
+        self.assert_state(child, result, 'failed', 1)
+        self.assertEqual([row['outcome'] for row in result['attempts']['test_a.sh']], ['FAIL', 'FAIL'])
+
+    def test_fsmonitor_hides_deleted_file(self):
+        (self.repo / 'check.sh').write_text('exit 1\n')
+        self.assert_fsmonitor_cannot_hide_deletion('.')
+
+    def test_fsmonitor_hides_deleted_submodule_file(self):
+        self.assert_fsmonitor_cannot_hide_deletion(self.add_submodule())
+
+    def test_fsmonitor_hides_deleted_nested_submodule_file(self):
+        self.assert_fsmonitor_cannot_hide_deletion(self.add_submodule(nested=True))
+
+    def test_checkout_ignores_git_caches_at_every_checkpoint(self):
+        self.add_submodule(nested=True)
+        self.fail_once()
+        self.commit()
+        trace = self.base / 'trace'
+        child, result = self.run_suite(env={'GIT_TRACE2_EVENT': str(trace)})
+        self.assert_state(child, result, 'passed_after_serial_rerun', 0)
+        # A parent's status can mask a missing override in the runner's own submodule query.
+        queries = [args for args in git_maintenance.commands(trace)
+                   if '-C' in args and ('status' in args or 'ls-files' in args)]
+        self.assertTrue(queries)
+        for args in queries:
+            self.assertIn('core.fsmonitor=false', args)
+            self.assertIn('core.untrackedCache=false', args)
 
     def test_config_cannot_hide_dirty_submodule(self):
         nested = self.repo / 'nested'

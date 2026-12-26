@@ -1199,9 +1199,11 @@ python3 -B tests/run_suite.py --out "$SUITE_OUTPUT" --tag "$SUITE_TAG" \
 
 These commands are for scheduled local validation by maintainers. The runner refuses hosted CI, shard, manifest and Git repository overrides even when the variables are empty. It rejects an incomplete checkout (sparse checkout or missing tracked test files). A partial clone with all current files present is allowed.
 
-The runner checks the main checkout and up to 32 levels of initialized submodules. It rejects deeper nesting, populated submodule directories without usable Git metadata, `core.worktree` redirects to a different directory and index entries marked assume-unchanged or skip-worktree. It rejects untracked files and other Git status changes except for the exact deletion and parent modification rows caused by absent gitlinks.
+The runner checks the main checkout and up to 32 levels of initialized submodules. The runner and verifier use `-c core.fsmonitor=false -c core.untrackedCache=false` for every Git status and index query at every level. The runner rejects deeper nesting, populated submodule directories without usable Git metadata, `core.worktree` redirects to a different directory and index entries marked assume-unchanged or skip-worktree. It rejects untracked files and other Git status changes except for the exact deletion and parent modification rows caused by absent gitlinks.
 
 An uninitialized submodule may have an empty directory or no directory. The suite can pass in either case, but its receipt cannot be inherited. A run is invalid if a checkpoint finds a previously initialized submodule absent or empty. The verifier below requires all submodules initialized, including nested ones, both during the run and at verification. If `submodules.complete` is false, initialize the paths in `submodules.uninitialized` and rerun with a fresh tag.
+
+Inheritance trusts the receipt as the runner wrote it, and the checks detect only malformed or inconsistent receipts. Never use a receipt edited by hand or copied from an untrusted checkout.
 
 After the suite exits 0, keep exclusive admission and run this read-only verifier from the same clean source repository root in the same shell. The helper checks the receipt against the tested commit, its tracked tests and the candidate tree. The wrapper also checks the expected run identity, shard count, on-disk selection and proposal outbox. Stop on a missing receipt, any error or a nonzero exit.
 

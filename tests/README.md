@@ -67,6 +67,8 @@ Output includes `suite-TAG-s1.log`, `suite-TAG-s2.log` (with the default two sha
 - `shards` lists each shard's files, log and exit code. `attempts` maps each selected file to its parallel result and any serial result. Each attempt records the file, phase, outcome, log, deadline, elapsed seconds and cleanup status.
 - `first_pass_failures` lists the initial failures. `rerun_logs` and `recovered` map files to serial logs and recovery reasons. `not_attempted` lists skipped reruns. A recovered green receipt also carries `proposal_ids`, which can be empty.
 
+Inheritance trusts the receipt as the runner wrote it, and the checks detect only malformed or inconsistent receipts. Never use a receipt edited by hand or copied from an untrusted checkout.
+
 The green states are `passed` and `passed_after_serial_rerun` (exit 0). Other outcomes are `failed` (1), `invalid` or usage/I/O error (2), and `cancelled` (130). SIGINT, SIGTERM and SIGHUP stop new work, signal active runners for their own cleanup, and wait up to 50 seconds before killing a stuck runner, with a further three-second reap deadline per forced kill.
 
 Finalization blocks those signals and checks pending cancellation again after fsync, immediately before replacing the result. Once a green receipt replaces the result, a pending signal cannot change the receipt or its exit code. Failed publication removes any old result and attempts a non-green receipt. If that also fails, stderr reports the error and the exit is 2 (130 when cancelled). A missing result never means green.
