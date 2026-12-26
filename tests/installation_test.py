@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import git_maintenance
+from publication_fixture import private_git_homes
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "scripts/bureau_install.py"
@@ -33,6 +34,8 @@ class InstallationTests(unittest.TestCase):
         # and the installer compares resolved paths.
         self.root = Path(self.temp.name).resolve()
         self.repo = self.root / "target repo"
+        homes = patch.dict(GIT_ENV, private_git_homes(self.root))
+        homes.start(); self.addCleanup(homes.stop)
         environment = patch.dict(os.environ, GIT_ENV)
         environment.start(); self.addCleanup(environment.stop)
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True, env=GIT_ENV)

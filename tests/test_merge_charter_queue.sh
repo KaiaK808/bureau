@@ -8,7 +8,8 @@ unset BUREAU_MERGE_TEST_LIBRARY_ONLY
 trap 'chmod -R u+rwx "$SANDBOX_ROOT" 2>/dev/null || true; rm -rf "$SANDBOX_ROOT"' EXIT
 export GIT_ALLOW_PROTOCOL=file PYTHONDONTWRITEBYTECODE=1
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CEILING_DIRECTORIES="$SANDBOX_ROOT"
-mkdir -p "$SANDBOX_ROOT/deny"
+export HOME="$SANDBOX_ROOT/home" XDG_CONFIG_HOME="$SANDBOX_ROOT/xdg"
+mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$SANDBOX_ROOT/deny"
 for command in gh curl wget ssh linear claude codex; do
   printf '#!/bin/sh\necho "DENIED real transport" >&2\nexit 97\n' > "$SANDBOX_ROOT/deny/$command"
   chmod +x "$SANDBOX_ROOT/deny/$command"

@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 
+from publication_fixture import private_git_homes
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
 CACHE_IGNORE = 'scripts/__pycache__/'
@@ -32,7 +34,7 @@ class BytecodeTests(unittest.TestCase):
         self.scripts = self.repo / 'scripts'
         shutil.copytree(SCRIPTS, self.scripts, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         self.case_sensitive = not (self.repo / 'Scripts').exists()
-        self.env = dict(GIT_ENV)
+        self.env = dict(GIT_ENV, **private_git_homes(self.repo.parent))
         self.env['GIT_CEILING_DIRECTORIES'] = str(self.repo.parent)
         for name in list(self.env):
             if name.startswith('BUREAU_') or name in ('BASH_ENV', 'ENV', 'GIT_DIR', 'GIT_WORK_TREE',

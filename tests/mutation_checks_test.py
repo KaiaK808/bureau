@@ -14,6 +14,7 @@ from contextlib import ExitStack, nullcontext
 from unittest.mock import Mock, patch
 
 import git_maintenance
+from publication_fixture import private_git_homes
 
 import process_helpers
 from process_helpers import process_running, running_processes
@@ -821,7 +822,7 @@ def work():
         repo = self.root/'archive-source'; scripts = repo/'templates/scripts'; scripts.mkdir(parents=True)
         path = scripts/'subject.py'
         path.write_text('def work(): raise ValueError("historical mutation")\n')
-        env = {**os.environ, 'GIT_CONFIG_GLOBAL':'/dev/null', 'GIT_CONFIG_NOSYSTEM':'1'}
+        env = {**os.environ, **private_git_homes(self.root), 'GIT_CONFIG_GLOBAL':'/dev/null', 'GIT_CONFIG_NOSYSTEM':'1'}
         for args in (('init','-q'), git_maintenance.OFF_CONFIG, ('add','.'),
                      ('-c','user.name=fixture','-c','user.email=fixture@bureau','commit','-qm','old behavior')):
             subprocess.run(['git','-C',str(repo),*args], env=env, check=True, capture_output=True, timeout=5)

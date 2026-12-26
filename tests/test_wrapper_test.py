@@ -16,6 +16,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+from publication_fixture import private_git_homes
+
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
@@ -109,8 +111,8 @@ class WrapperTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name).resolve()
         # No host Git config, maintenance, credentials or hooks.
-        env = {k: v for k, v in os.environ.items() if k in ('PATH', 'HOME', 'TMPDIR', 'SYSTEMROOT')}
-        env.update(PYTHONDONTWRITEBYTECODE='1',
+        env = {k: v for k, v in os.environ.items() if k in ('PATH', 'TMPDIR', 'SYSTEMROOT')}
+        env.update(**private_git_homes(self.base), PYTHONDONTWRITEBYTECODE='1',
                    GIT_DISCOVERY_ACROSS_FILESYSTEM='0', LC_ALL='C', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                    GIT_AUTHOR_NAME='Fixture', GIT_COMMITTER_NAME='Fixture',
                    GIT_AUTHOR_EMAIL='fixture@example.invalid', GIT_COMMITTER_EMAIL='fixture@example.invalid',

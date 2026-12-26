@@ -12,6 +12,7 @@ import unittest
 ROOT = Path(sys.argv.pop()).resolve()
 sys.path.insert(0, str(ROOT/'tests'))
 import git_maintenance
+from publication_fixture import private_git_homes
 
 
 class ReleaseVerifyTests(unittest.TestCase):
@@ -20,7 +21,7 @@ class ReleaseVerifyTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name)/'repository with spaces'
         self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
-                        **git_maintenance.OFF_ENV)
+                        **git_maintenance.OFF_ENV, **private_git_homes(temp.name))
         subprocess.run(['git', 'init', '--template=', '-q', str(self.repo)],
                        check=True, capture_output=True, env=self.env, timeout=10)
         git_maintenance.disable(self.repo)

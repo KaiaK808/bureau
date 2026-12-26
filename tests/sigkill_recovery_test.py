@@ -15,6 +15,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from publication_fixture import private_git_homes
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(os.environ.get('BUREAU_TEST_RUNTIME_SCRIPT', ROOT / 'templates/scripts/bureau-runtime.py'))
 spec = importlib.util.spec_from_file_location('recovery_runtime', SCRIPT)
@@ -46,6 +48,7 @@ class RecoveryReportTests(unittest.TestCase):
         settings = {'maintenance.auto': 'false', 'gc.auto': '0', 'receive.autogc': 'false',
                     'core.hooksPath': str(self.hooks), 'init.templateDir': str(self.template)}
         self.env.update(GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null', GIT_CONFIG_NOSYSTEM='1',
+                        **private_git_homes(self.root),
                         GIT_TEMPLATE_DIR=str(self.template), GIT_CONFIG_COUNT=str(len(settings)),
                         PYTHONDONTWRITEBYTECODE='1')
         for index, (key, value) in enumerate(settings.items()):

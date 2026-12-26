@@ -740,17 +740,28 @@ bureau_publication_prepare || exit $?
     def test_wrapper_denies_archive_exec(self):
         def check(f):
             remote = '--remote=' + str(f.origin)
+            helper = f.repo / 'archive-helper'
+            helper.write_text('#!/bin/sh\n: >helper-ran\nexit 1\n')
+            helper.chmod(0o700)
+            marker = f.repo / 'helper-ran'
+            override = ['--prefix', '--exec=./archive-helper', '--remote=origin', 'project/', 'main']
+            subprocess.run([f.real, 'archive', *override], cwd=f.repo, env=f.env, capture_output=True, timeout=10)
+            self.assertTrue(marker.exists())
+            marker.unlink()
+            f.env.update(GITHUB_PROBES)
             for index, args in enumerate(([remote, '--exec=git-upload-archive', 'main'],
                                           ['--exec=git-upload-archive', remote, 'main'],
                                           ['--remote', str(f.origin), '--exec', 'git-upload-archive', 'main'],
+                                          ['--exec=x', '--no-exec', 'HEAD'],
                                           ['--exe=x', remote, 'main'], ['HEAD', '--exec=x'],
-                                          ['--mtime=2024-01-02T03:04:05Z', '--exec=x', 'HEAD'])):
+                                          ['--mtime=2024-01-02T03:04:05Z', '--exec=x', 'HEAD'], override)):
                 with self.subTest(args=args):
                     denied, events = f.wrapped(['archive', *args], 'denied-' + str(index))
                     self.assertEqual(denied.returncode, 25, denied.stderr)
                     event = json.loads(events.read_text())
                     self.assertEqual(event['type'], 'agent_publication_denied')
                     self.assertEqual(event['operation'], 'archive')
+            self.assertFalse(marker.exists())
             allowed, events = f.wrapped(['archive', '--format=tar', 'HEAD'], 'local')
             self.assertEqual(allowed.returncode, 0, allowed.stderr)
             self.assertEqual(events.read_text(), '')
@@ -824,22 +835,50 @@ bureau_publication_prepare || exit $?
         self.fixture(check)
 
     def test_remote_classification_follows_git_spellings(self):
-        # These expectations cover process_env only. Git rejects abbreviated
-        # --remote for archive before connecting, but we classify it as remote.
         source = dict(GITHUB_PROBES, KEEP='ordinary')
         remote = ('remote add --fet one url', 'remote add --fetch one url', 'remote add -f one url',
                   'remote add -ft main one url', 'remote add -fmmain one url',
                   'remote set-head --aut origin', 'remote set-head --auto origin', 'remote set-head -a origin',
                   'remote show origin', 'remote update', 'remote prune origin',
-                  'archive --remote=origin HEAD', 'archive --remote origin HEAD', 'archive --rem=origin HEAD')
+                  'archive --remote=origin HEAD', 'archive --remote origin HEAD',
+                  'archive --prefix --remote=origin project/ main', 'archive --no-remote --remote=origin HEAD')
         local = ('remote show', 'remote -v show', 'remote show -n origin', 'remote add --no-fetch one url',
                  'remote add one url', 'remote add fetch url', 'remote add -tfoo one url', 'remote add -mfoo one url',
                  'archive HEAD', 'archive --output=x.tar HEAD',
-                 'archive HEAD -- --remote=notes', 'archive --output --remote=x HEAD')
+                 'archive HEAD -- --remote=notes', 'archive --output --remote=x HEAD',
+                 'archive --prefix --output --remote=notes project/ HEAD',
+                 'archive --remote=origin --no-remote HEAD', 'archive --rem=origin HEAD')
         for args in remote + local:
             with self.subTest(args=args):
                 env = boundary.process_env(['git', *args.split()], source)
                 self.assertEqual(env, source if args in remote else {'KEEP': 'ordinary'})
+
+    def test_archive_transport_matches_git(self):
+        def check(f):
+            version = re.search(r'(\d+)\.(\d+)', f.git('--version'))
+            if tuple(map(int, version.groups())) < (2, 50):
+                self.skipTest('Archive transport comparison requires Git 2.50 or newer')
+            f.git('--git-dir=' + str(f.origin), 'symbolic-ref', 'HEAD', 'refs/heads/main')
+            trace = f.root / 'archive.trace'
+            for args in ('--prefix --exec=git-upload-archive --remote=origin project/ main',
+                         '--prefix --remote=origin project/ main', '--prefix --output --remote=notes project/ HEAD',
+                         '--remote=origin --no-remote HEAD', '--no-remote --remote=origin HEAD',
+                         'HEAD -- --remote=notes', 'HEAD -- --exec=notes', '--output --remote=x HEAD',
+                         '--remote=origin HEAD', '--remote origin HEAD', '-o --remote=x HEAD',
+                         '-ofile --remote=origin main', '--output=file --remote=origin main',
+                         '-vo file --remote=origin main', '-vo --remote=origin main',
+                         '--out --remote=origin main', '--rem=origin HEAD', '--exe=git-upload-archive --remote=origin main',
+                         '--prefix --rem=origin HEAD', '--remote=origin --no-rem HEAD',
+                         '--no-output --remote=origin main', '--exec=x --no-exec HEAD'):
+                with self.subTest(args=args):
+                    trace.write_text('')
+                    # The remote can reject forwarded options after Git has already connected.
+                    subprocess.run([f.real, 'archive', *args.split()], cwd=f.repo, capture_output=True,
+                                   env=dict(f.env, GIT_TRACE2_EVENT=str(trace)), timeout=10)
+                    events = map(json.loads, trace.read_text().splitlines())
+                    contacted = any(e['event'] == 'child_start' and 'git-upload-archive' in e['argv'][0] for e in events)
+                    self.assertEqual(boundary.archive_options(args.split())[0], contacted)
+        self.fixture(check)
 
     def test_wrapper_executes_with_screened_environment(self):
         def check(f):

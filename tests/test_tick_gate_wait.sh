@@ -36,8 +36,8 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SB=$(mktemp -d -t bureau-test.tick-gate-wait.XXXXXXXX)
 SB=$(cd "$SB" && pwd -P)
 trap 'rm -rf "$SB"' EXIT
-export HOME="$SB/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-mkdir -p "$HOME" "$SB/bin"
+export HOME="$SB/home" XDG_CONFIG_HOME="$SB/xdg" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$SB/bin"
 FAILS=0
 fail() { echo "FAIL $*" >&2; sed 's/^/  | /' "$SB/tick.err" 2>/dev/null | tail -25 >&2; FAILS=$((FAILS + 1)); }
 

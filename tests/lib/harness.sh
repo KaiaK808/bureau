@@ -51,6 +51,7 @@ sandbox_init() {
   export GIT_CEILING_DIRECTORIES="$parent"
   SANDBOX=$(mktemp -d "${parent%/}/bureau-test.XXXXXXXX") || return
   export SANDBOX
+  private_git_homes "$SANDBOX" || return
 
   # Real git repo + a bare origin so `git fetch origin` and `git push origin`
   # in the pipeline succeed. The pipeline does `git rev-parse --verify

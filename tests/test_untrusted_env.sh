@@ -284,7 +284,7 @@ grep -q '^\*\*Build\*\*: Passed' "$SANDBOX/gh_calls.log" || fail "2 review defau
 pr1_check_bureau_calls "2 review default" gh
 teardown
 review_run '"clean"'
-pr1_check_env "$PR1_MARKS/review.env" "2 review clean" clean 1 "HOME=$TMPD/home"
+pr1_check_env "$PR1_MARKS/review.env" "2 review clean" clean 1 "HOME=$SANDBOX/home"
 [ "$LAST_RC" = 20 ] || fail "2 review clean: expected 20, got $LAST_RC"
 teardown
 review_run '"cleen"'

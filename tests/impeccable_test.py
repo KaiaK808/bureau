@@ -62,6 +62,8 @@ class ImpeccableTests(unittest.TestCase):
         self.config = {'design': {'impeccable': {'enabled': True, 'skill_version': '4.9.0', 'engine_version': '0.1.23',
                                                'skill_path': str(self.skill)}}}
         self.calls = self.root / 'detector-calls.jsonl'
+        homes = patch.dict(GIT_ENV, private_git_homes(self.root))
+        homes.start(); self.addCleanup(homes.stop)
         self.env_patch = patch.dict(os.environ, {**GIT_ENV, 'TMPDIR': str(self.root), 'FAKE_DETECTOR_CALLS': str(self.calls)}, clear=True)
         self.env_patch.start(); self.addCleanup(self.env_patch.stop)
         self.git('init', '-q', '-b', 'main')

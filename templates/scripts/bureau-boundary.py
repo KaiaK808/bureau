@@ -162,7 +162,7 @@ def process_env(command=(), environ=None):
         else:
             remote = sub in ('add', 'clone', 'update')
     elif operation == 'archive':
-        remote = any(long_option(arg, '--remote') for arg in archive_options(args))
+        remote, _ = archive_options(args)
     if not remote and not (command and os.path.basename(command[0]) == 'gh'):
         names += GITHUB_TOKEN_NAMES
     values = [environ.get(name, '') for name in names]
@@ -229,15 +229,26 @@ def long_option(arg, *names):
 
 
 def archive_options(args):
-    # Git accepts options after the tree, up to the path separator.
+    # Git 2.50.1 takes only full long names before passing unknown options to the archive parser.
+    remote = has_exec = archive_value = False
     args_iter = iter(args)
     for arg in args_iter:
         if arg == '--': break
-        if not arg.startswith('-'): continue
-        yield arg
-        if arg == '-o' or ('=' not in arg and long_option(
-                arg, '--format', '--prefix', '--output', '--add-file', '--add-virtual-file', '--mtime', '--remote')):
-            next(args_iter, None)
+        name, attached, value = arg.partition('=')
+        if name in ('--remote', '--exec', '--output') or arg == '-o':
+            if not attached: value = next(args_iter, None)
+            if name == '--remote': remote = bool(value)
+            if name == '--exec': has_exec = True  # Never clear a denial on --no-exec.
+        elif name == '--no-remote':
+            remote = False
+        elif name in ('--no-output', '--no-exec') or arg.startswith('-o'):
+            continue
+        else:
+            # Deny abbreviated --exec unless it is a second-pass value such as --mtime --e=<timestamp>.
+            if not archive_value and long_option(arg, '--exec'): has_exec = True
+            archive_value = not archive_value and not attached and long_option(
+                arg, '--format', '--prefix', '--add-file', '--add-virtual-file', '--mtime')
+    return remote, has_exec
 
 
 def remote_read_helper(command, deny, env=None):
@@ -353,7 +364,7 @@ def git_wrapper(real, events, identity, args):
     if operation in ('clone', 'fetch', 'pull', 'ls-remote', 'fetch-pack') and any(
             long_option(arg, '--upload-pack', '--exec') or arg.startswith('-u') for arg in rest):
         return deny()
-    if operation == 'archive' and any(long_option(arg, '--exec') for arg in archive_options(rest)):
+    if operation == 'archive' and archive_options(rest)[1]:
         return deny()
     if operation == 'clone' and any(arg.startswith('-c') or long_option(arg, '--config') for arg in rest): return deny()
     if operation == 'upload-pack':

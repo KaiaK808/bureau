@@ -18,6 +18,7 @@ import uuid
 from unittest.mock import patch
 
 import git_maintenance
+from publication_fixture import private_git_homes
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('doctor', ROOT / 'templates/scripts/bureau-doctor.py')
@@ -46,6 +47,8 @@ class Repo(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='bureau doctor checks '); self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
         self.repo = self.base / 'main checkout'
+        homes = patch.dict(GIT_ENV, private_git_homes(self.base))
+        homes.start(); self.addCleanup(homes.stop)
         env = patch.dict(os.environ, GIT_ENV); env.start(); self.addCleanup(env.stop)
         git(self.base, 'init', '-q', str(self.repo))
         git_maintenance.disable(self.repo)
