@@ -5,32 +5,84 @@ source "$(dirname "$0")/lib/pr5-interrupt.sh"
 
 python3 -B - "$PR5_ROOT" <<'PY'
 from pathlib import Path
-import shutil
+import stat
 import sys
 import tempfile
+import unittest
 
-root = Path(sys.argv[1])
-
-
-def mentions(repo):
-    return sorted(path.relative_to(repo) for tree in ('templates', 'scripts')
-                  for path in (repo / tree).rglob('*')
-                  if path.is_file() and b'BUREAU_TEST_WAIT_SCALE' in path.read_bytes())
+root = Path(sys.argv.pop(1))
 
 
-found = mentions(root)
+def files(directory):
+    if directory.is_symlink():
+        raise ValueError(f'Directory symlink: {directory}')
+    for path in directory.iterdir():
+        mode = path.stat().st_mode
+        if stat.S_ISDIR(mode):
+            yield from files(path)
+        elif stat.S_ISREG(mode):
+            yield path
+
+
+def mentions(repo, *, report=False):
+    found = []
+    counts = {}
+    for tree in ('templates', 'scripts'):
+        counts[tree] = 0
+        for path in files(repo / tree):
+            if b'BUREAU_TEST_WAIT_SCALE' in path.read_bytes():
+                found.append(path.relative_to(repo))
+            counts[tree] += 1
+        if report:
+            print(f'{tree}/: scanned {counts[tree]} files')
+    for tree, count in counts.items():
+        if not count:
+            raise ValueError(f'No regular files in {tree}/')
+    return sorted(found)
+
+
+try:
+    found = mentions(root, report=True)
+except (OSError, ValueError) as error:
+    raise SystemExit(str(error))
 if found:
     raise SystemExit('Product files mention BUREAU_TEST_WAIT_SCALE: ' + ', '.join(map(str, found)))
 
-with tempfile.TemporaryDirectory() as scratch:
-    copy = Path(scratch)
-    planted = [Path('scripts/probe'), Path('templates/scripts/probe')]
-    for tree in ('scripts', 'templates'):
-        shutil.copytree(root / tree, copy / tree)
-    for path in planted:
-        (copy / path).write_text('# BUREAU_TEST_WAIT_SCALE\n')
-    if mentions(copy) != planted:
-        raise SystemExit('Wait scale guard missed a planted mention')
+
+class GuardTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.repo = Path(scratch.name)
+        (self.repo / 'templates').mkdir()
+        (self.repo / 'templates/clean').touch()
+
+    def test_missing_and_empty_scripts(self):
+        with self.assertRaises(FileNotFoundError):
+            mentions(self.repo)
+        (self.repo / 'scripts').mkdir()
+        with self.assertRaisesRegex(ValueError, 'No regular files in scripts/'):
+            mentions(self.repo)
+
+    def test_directory_symlink(self):
+        (self.repo / 'scripts').mkdir()
+        (self.repo / 'scripts/clean').touch()
+        target = self.repo / 'target'
+        target.mkdir()
+        (target / 'probe').write_text('echo "$BUREAU_TEST_WAIT_SCALE"\n')
+        (self.repo / 'templates/scripts').symlink_to(target, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'Directory symlink'):
+            mentions(self.repo)
+
+    def test_planted_mentions(self):
+        planted = [Path('scripts/probe'), Path('templates/scripts/probe')]
+        for path in planted:
+            (self.repo / path).parent.mkdir()
+            (self.repo / path).write_text('# BUREAU_TEST_WAIT_SCALE\n')
+        self.assertEqual(mentions(self.repo), planted)
+
+
+unittest.main()
 PY
 
 pr5_setup

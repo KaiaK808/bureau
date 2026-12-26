@@ -26,12 +26,11 @@ LEGACY = 'tests/fixtures/review-legacy/verdict.txt'
 OPT_IN = {'BUREAU_UPDATE_GOLDENS': '1'}
 
 
-def command_timeout(args, env):
-    # Allow time for any command that can reach the ADR review, even if a selector or path check later skips it.
+def command_timeout(args, env, repo):
     script, *names = args
     if script == 'tests/update_goldens.py':
         try:
-            includes_adr = goldens.ADR in goldens.targets(names, env)
+            includes_adr = goldens.ADR in goldens.targets(names, env, root=repo)
         except ValueError:
             # Refusals happen before the first capture.
             includes_adr = False
@@ -94,7 +93,7 @@ class Repository(unittest.TestCase):
     def command(self, *args, env=None):
         env = {**os.environ, **(env or {})}
         return subprocess.run([sys.executable, '-B', *args], cwd=self.repo, capture_output=True,
-                              text=True, timeout=command_timeout(args, env), env=env)
+                              text=True, timeout=command_timeout(args, env, self.repo), env=env)
 
     def update(self, *names):
         result = self.command('tests/update_goldens.py', *names, env=OPT_IN)
@@ -119,10 +118,28 @@ class CommandTests(unittest.TestCase):
         self.fixture.setUp()
 
     def test_command_preserves_wait_scale(self):
+        os.environ['LANG'] = 'C'
         with patch.object(subprocess, 'run') as run:
             self.fixture.command('tests/update_goldens.py', goldens.ADR, env=OPT_IN)
-        self.assertEqual(run.call_args.kwargs['env'].get(WAIT_SCALE_VARIABLE), '3')
-        self.assertEqual(goldens.capture_environment('scratch').get(WAIT_SCALE_VARIABLE), '3')
+        for env in (run.call_args.kwargs['env'], goldens.capture_environment('scratch')):
+            self.assertEqual(env.get(WAIT_SCALE_VARIABLE), '3')
+            self.assertEqual(env.get('LANG'), 'C')
+
+    def test_adr_timeout_uses_child_checkout(self):
+        source = self.fixture.repo
+        adr = source / goldens.ADR
+        adr.symlink_to(adr.rename(source / 'guidance'))
+        self.fixture.repo = source / 'child'
+        shutil.copytree(source / 'tests', self.fixture.repo / 'tests')
+        with patch.object(goldens, 'ROOT', source), patch(__name__ + '.ROOT', source):
+            with self.assertRaisesRegex(ValueError, 'not an allowlisted golden'):
+                goldens.targets([], OPT_IN)
+            with patch.object(subprocess, 'run') as run:
+                self.fixture.command('tests/update_goldens.py', env=OPT_IN)
+        options = run.call_args.kwargs
+        self.assertIn(goldens.ADR, goldens.targets([], options['env'], root=options['cwd']))
+        self.assertEqual(scaled_seconds(60, env=options['env']), 180)
+        self.assertEqual(options['timeout'], 540)
 
     def test_adr_timeouts_follow_command_environment(self):
         os.environ.pop(WAIT_SCALE_VARIABLE, None)
@@ -450,10 +467,13 @@ def qa_prompts():
 def acceptance():
     return run_fixture(sys.executable, 'bureau-acceptance.py') + (ROOT / 'tests/extra.txt').read_text()
 
+def adr_environment():
+    return json.dumps({key: os.environ.get(key) for key in (WAIT_SCALE_VARIABLE, 'LANG')}) + '\\n'
+
 GENERATORS = {
     IMPECCABLE: ux_prompts,
     SEMGREP: lambda: dict(prompts=dict(security='Review'), comment='Result', verdict='Approve', review_policy='Policy'),
-    TRIVY: qa_prompts, BRIEF: acceptance, ADR: lambda: 'Guidance\\n',
+    TRIVY: qa_prompts, BRIEF: acceptance, ADR: adr_environment,
     LESSONS: lambda: dict(IMPL_SYSTEM='Implement', PROMPT='Work', QA_RESULT='Verify'),
 }
 """
@@ -481,13 +501,15 @@ class ProvenanceTests(Repository):
 
     def test_capture_deadline_covers_large_direct_adr_waits(self):
         for name, scale in ((goldens.ADR, '1'), (goldens.ADR, '1.5'), (goldens.ADR, '3'), (goldens.BRIEF, '3')):
-            with self.subTest(name=name, scale=scale), patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE=scale), \
+            expected = {WAIT_SCALE_VARIABLE: scale, 'LANG': 'C'}
+            with self.subTest(name=name, scale=scale), patch.dict(os.environ, expected), \
                     patch.object(subprocess.Popen, 'communicate', autospec=True,
                                  side_effect=subprocess.Popen.communicate) as communicate:
-                goldens.capture_one(self.repo, name)
+                captured = goldens.capture_one(self.repo, name)
                 timeout = communicate.call_args_list[0].kwargs['timeout']
                 self.assertEqual(timeout, 240)
                 if name == goldens.ADR:
+                    self.assertEqual(json.loads(captured), expected)
                     self.assertGreaterEqual(timeout, scaled_seconds(60) + 60)
 
     def test_skip_only_when_range_and_worktree_are_unrelated(self):

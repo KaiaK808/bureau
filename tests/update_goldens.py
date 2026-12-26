@@ -130,14 +130,14 @@ def prompt_update(name, captured):
     return serialize(name, updated).encode('utf-8')
 
 
-def destination(name):
-    path = ROOT / name
+def destination(name, *, root=None):
+    path = (ROOT if root is None else root) / name
     if name not in GENERATORS or path.resolve() != path or path.is_symlink():
         raise ValueError(f'not an allowlisted golden: {name}')
     return path
 
 
-def targets(args, env=None):
+def targets(args, env=None, *, root=None):
     env = os.environ if env is None else env
     if 'CI' in env or 'GITHUB_ACTIONS' in env:
         raise ValueError('refusing to update goldens under CI or GITHUB_ACTIONS')
@@ -145,7 +145,7 @@ def targets(args, env=None):
         raise ValueError('set BUREAU_UPDATE_GOLDENS=1 to update goldens')
     names = list(dict.fromkeys(args or GENERATORS))
     for name in names:
-        destination(name)
+        destination(name, root=root)
     return names
 
 
