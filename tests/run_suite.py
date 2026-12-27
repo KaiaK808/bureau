@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -26,6 +27,7 @@ TEST_NAME = re.compile(r'test_[A-Za-z0-9_.-]+\.sh')
 RECOVERY = 'failed_in_parallel_passed_serially'
 MAX_RERUNS = 5
 MAX_SUBMODULE_DEPTH = 32
+DIRTY = 'HEAD changed or worktree is dirty'
 CANCEL_SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 
 
@@ -140,7 +142,9 @@ def check_git_environment():
 
 
 def git_result(*args, root=ROOT):
-    return subprocess.run(['git', '-C', str(root.resolve()), '--no-replace-objects', *args],
+    # Bypass stale change notifications without stripping caches from the index.
+    return subprocess.run(['git', '-C', str(root.resolve()), '--no-replace-objects', '--no-optional-locks',
+                           '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', *args],
                           env={**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'LC_ALL': 'C'},
                           capture_output=True, timeout=15)
 
@@ -149,11 +153,6 @@ def git(*args, root=ROOT):
     result = git_result(*args, root=root)
     result.check_returncode()
     return os.fsdecode(result.stdout).removesuffix('\n')
-
-
-def git_index(root, *args):
-    # Stale change notifications can hide deleted files even in initialized submodules.
-    return git('-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', *args, root=root)
 
 
 def tracked_tests(sha):
@@ -168,25 +167,66 @@ class Submodules:
         self.uninitialized = set()
 
 
-def check_gitlinks(root, relative, depth, submodules):
+def check_entry(root, name, mode, oid, algorithm):
+    """Compare raw Git blobs and return the on-disk mode for gitlinks."""
+    *parents, leaf = name.split('/')
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(root, flags)
+    try:
+        # Pin every ancestor so a symlink cannot redirect a later read.
+        for part in parents:
+            child = os.open(part, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        info = os.lstat(leaf, dir_fd=directory)
+        if mode == '160000':
+            return info.st_mode
+        if stat.S_ISLNK(info.st_mode):
+            if mode != '120000':
+                raise ValueError(DIRTY)
+            target = os.readlink(os.fsencode(leaf), dir_fd=directory)
+            digest = hashlib.new(algorithm, f'blob {len(target)}\0'.encode())
+            digest.update(target)
+        else:
+            if not stat.S_ISREG(info.st_mode) or mode not in ('100644', '100755'):
+                raise ValueError(DIRTY)
+            if bool(info.st_mode & stat.S_IXUSR) != (mode == '100755'):
+                raise ValueError(DIRTY)
+            digest = hashlib.new(algorithm, f'blob {info.st_size}\0'.encode())
+            fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, 'rb') as stream:
+                while chunk := stream.read(1024 * 1024):
+                    digest.update(chunk)
+        if digest.hexdigest() != oid:
+            raise ValueError(DIRTY)
+    except OSError as error:
+        if mode == '160000' and isinstance(error, FileNotFoundError):
+            return None
+        raise ValueError(DIRTY) from error
+    finally:
+        os.close(directory)
+
+
+def check_tree(root, head, algorithm, relative, depth, submodules):
     """Return only the status entries caused by absent uninitialized submodules."""
     allowed = set()
-    # Unlike submodule foreach, the index still names a checkout that lost its .git.
-    for entry in git_index(root, 'ls-files', '--stage', '-z').split('\0'):
-        if not entry.startswith('160000 '):
+    for entry in git('ls-tree', '-r', '-z', '--full-tree', head, root=root).split('\0'):
+        if not entry:
             continue
         metadata, name = entry.split('\t', 1)
+        mode, _, oid = metadata.split()
+        actual = check_entry(root, name, mode, oid, algorithm)
+        if mode != '160000':
+            continue
         module = root / name
         path = relative / name
         reason = f'submodule {str(path)!r}: populated directory without usable Git metadata'
         try:
-            try:
-                mode = module.lstat().st_mode
-            except FileNotFoundError:
+            if actual is None:
                 submodules.uninitialized.add(str(path))
                 allowed.add(' D ' + name)
                 continue
-            if not stat.S_ISDIR(mode):
+            if not stat.S_ISDIR(actual):
                 raise ValueError(f'submodule {str(path)!r}: not a directory')
             if not any(module.iterdir()):
                 submodules.uninitialized.add(str(path))
@@ -195,7 +235,7 @@ def check_gitlinks(root, relative, depth, submodules):
                 raise ValueError(reason)
             submodules.initialized.add(str(path))
             # A missing nested gitlink marks its parent modified even at the pinned HEAD.
-            if check_checkout(module, metadata.split()[1], relative=path, depth=depth + 1,
+            if check_checkout(module, oid, relative=path, depth=depth + 1,
                               submodules=submodules):
                 allowed.add(' M ' + name)
         except (OSError, subprocess.SubprocessError) as error:
@@ -208,22 +248,24 @@ def check_checkout(root, sha=None, *, relative=Path(), depth=0, submodules=None)
     prefix = f'submodule {str(relative)!r}: ' if relative.parts else ''
     if depth > MAX_SUBMODULE_DEPTH:
         raise ValueError(prefix + f'submodule nesting exceeds {MAX_SUBMODULE_DEPTH} levels')
-    top = git('rev-parse', '--show-toplevel', root=root)
-    if Path(top).resolve() != root.resolve():
+    root = root.resolve()
+    algorithm, head, top = git('rev-parse', '--show-object-format', 'HEAD', '--show-toplevel',
+                                root=root).split('\n', 2)
+    if Path(top).resolve() != root:
         raise ValueError(prefix + 'Git top level differs from checkout root (check core.worktree)')
     if git('config', '--type=bool', '--default=false', 'core.sparseCheckout', root=root) != 'false':
         raise ValueError(prefix + 'sparse checkout is enabled')
-    for entry in git_index(root, 'ls-files', '-v', '-z').split('\0'):
+    for entry in git('ls-files', '-v', '-z', root=root).split('\0'):
         if entry.startswith('S '):
             raise ValueError(prefix + 'index contains skip-worktree entries')
         if entry[:1].islower():
             raise ValueError(prefix + 'index contains assume-unchanged entries')
-    allowed = check_gitlinks(root, relative, depth, submodules or Submodules())
-    status = git_index(root, '-c', 'status.showUntrackedFiles=all', 'status', '--porcelain', '-z',
-                       '--untracked-files=all', '--ignore-submodules=none')
-    if ((sha is not None and git('rev-parse', 'HEAD', root=root) != sha)
+    allowed = check_tree(root, head, algorithm, relative, depth, submodules or Submodules())
+    status = git('-c', 'status.showUntrackedFiles=all', 'status', '--porcelain', '-z',
+                 '--untracked-files=all', '--ignore-submodules=none', root=root)
+    if ((sha is not None and head != sha) or git('rev-parse', 'HEAD', root=root) != head
             or any(row and row not in allowed for row in status.split('\0'))):
-        raise ValueError('HEAD changed or worktree is dirty')
+        raise ValueError(DIRTY)
     return bool(status)
 
 

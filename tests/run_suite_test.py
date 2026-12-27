@@ -188,17 +188,22 @@ class SuiteTests(SuiteFixture):
         self.assertEqual(result['attempts'], {})
         self.assert_no_rerun(result)
 
-    def test_post_shard_redirect_stops_before_reading_records(self):
-        self.plant('test_a.sh', 'git config core.worktree "$SUITE_OTHER"\n')
-        self.commit()
+    def fixture_suite(self):
         self.out.mkdir()
         # Load the fixture copy so Git and the shard runners use the same checkout.
         spec = importlib.util.spec_from_file_location('fixture_suite', self.tests / 'run_suite.py')
         fixture = importlib.util.module_from_spec(spec)
         with patch.object(sys, 'path', sys.path.copy()):
             spec.loader.exec_module(fixture)
-        run = fixture.Suite(suite.argparse.Namespace(out=self.out, tag='sample', project='sample', shards=2))
+        run = fixture.Suite(suite.argparse.Namespace(out=self.out, tag='sample', project='sample',
+                                                    shards=2, state_dir=self.state))
         self.addCleanup(run.stop)
+        return fixture, run
+
+    def test_post_shard_redirect_stops_before_reading_records(self):
+        self.plant('test_a.sh', 'git config core.worktree "$SUITE_OTHER"\n')
+        self.commit()
+        fixture, run = self.fixture_suite()
         with patch.dict(os.environ, self.env, SUITE_OTHER=str(self.copy_repo()), clear=True), \
                 patch.object(fixture, 'read_records', wraps=fixture.read_records) as read:
             with self.assertRaises(ValueError) as caught:
@@ -269,9 +274,84 @@ class SuiteTests(SuiteFixture):
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assert_refused_before_launch('HEAD changed or worktree is dirty')
 
-    def assert_fsmonitor_cannot_hide_deletion(self, path):
-        self.plant('test_a.sh', f'if [ -f "../{path}/check.sh" ]; then bash "../{path}/check.sh"; fi\n')
+    def assert_dirty_before_launch(self, tag):
+        result = self.assert_refused_before_launch('HEAD changed or worktree is dirty', tag=tag)
+        self.assertFalse(suite.is_green(result, ['test_a.sh', 'test_b.sh']))
+
+    def assert_intact_fails(self, tag):
+        child, result = self.run_suite(tag)
+        self.assert_state(child, result, 'failed', 1)
+        self.assertEqual([row['outcome'] for row in result['attempts']['test_a.sh']], ['FAIL', 'FAIL'])
+
+    def assert_tree_changes_refused(self, path):
+        root = self.repo / path
+        folder = root / 'guard'
+        folder.mkdir()
+        check, link = folder / 'check.sh', folder / 'link'
+        check.write_text('exit 1\n')
+        check.chmod(0o755)
+        link.symlink_to(check.name)
+        while root != self.repo:
+            self.git('-C', str(root), 'add', '.')
+            self.git('-C', str(root), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                     'commit', '-qm', 'pin failing check')
+            root = root.parent
+        self.plant('test_a.sh', f'd="../{path}/guard"\n'
+                   'if [ ! -L "$d" ] && [ -L "$d/link" ] && [ -x "$d/check.sh" ]; then bash "$d/link"; fi\n')
         self.commit()
+
+        for key, value in (('core.trustctime', 'false'), ('core.checkStat', 'minimal'),
+                           ('core.fileMode', 'false'), ('core.symlinks', 'false')):
+            with self.subTest(setting=key):
+                self.git('-C', path, 'config', key, value)
+                if key == 'core.fileMode':
+                    check.chmod(0o644)
+                elif key == 'core.symlinks':
+                    link.unlink()
+                    link.write_text(check.name)
+                else:
+                    # Minimal stat still checks whole ctime seconds. Avoid crossing a second.
+                    stamp = int(time.time()) - 120
+                    for _ in range(3):
+                        check.write_text('exit 1\n')
+                        os.utime(check, (stamp, stamp))
+                        self.git('-C', path, 'update-index', '--refresh')
+                        before = int(check.stat().st_ctime)
+                        check.write_text('exit 0\n')
+                        os.utime(check, (stamp, stamp))
+                        if int(check.stat().st_ctime) == before:
+                            break
+                self.assertEqual(self.git('-C', path, 'status', '--porcelain'), '')
+                self.assert_dirty_before_launch(key)
+                check.write_text('exit 1\n')
+                check.chmod(0o755)
+                link.unlink()
+                link.symlink_to(check.name)
+                self.assert_intact_fails('intact-' + key)
+                self.git('-C', path, 'config', '--unset', key)
+
+        moved = self.base / 'moved'
+        folder.rename(moved)
+        folder.symlink_to(moved)
+        # Status also sees this replacement. The tree comparison must reject it on its own.
+        with patch.dict(os.environ, self.env, clear=True), self.assertRaises(ValueError):
+            suite.check_tree(self.repo / path, self.git('-C', path, 'rev-parse', 'HEAD'),
+                             self.git('-C', path, 'rev-parse', '--show-object-format'), Path(), 0, suite.Submodules())
+        self.assert_dirty_before_launch('parent')
+        folder.unlink()
+        moved.rename(folder)
+        self.assert_intact_fails('intact-parent')
+
+    def test_checkout_tree_changes(self):
+        self.assert_tree_changes_refused('.')
+
+    def test_submodule_tree_changes(self):
+        self.assert_tree_changes_refused(self.add_submodule())
+
+    def test_nested_submodule_tree_changes(self):
+        self.assert_tree_changes_refused(self.add_submodule(nested=True))
+
+    def warm_fsmonitor(self, path):
         hook = self.base / 'monitor'
         hook.write_text("#!/bin/sh\nprintf 't1\\000'\n")
         hook.chmod(0o755)
@@ -279,16 +359,17 @@ class SuiteTests(SuiteFixture):
         self.git('-C', path, 'config', 'core.fsmonitorHookVersion', '2')
         self.git('-C', path, 'update-index', '--fsmonitor')
         self.assertEqual(self.git('-C', path, 'status', '--porcelain'), '')
+
+    def assert_fsmonitor_cannot_hide_deletion(self, path):
+        self.plant('test_a.sh', f'if [ -f "../{path}/check.sh" ]; then bash "../{path}/check.sh"; fi\n')
+        self.commit()
+        self.warm_fsmonitor(path)
         check = self.repo / path / 'check.sh'
         check.unlink()
         self.assertEqual(self.git('-C', path, 'status', '--porcelain'), '')
-        result = self.assert_refused_before_launch('HEAD changed or worktree is dirty')
-        self.assertFalse(suite.is_green(result, ['test_a.sh', 'test_b.sh']))
-
+        self.assert_dirty_before_launch('sample')
         check.write_text('exit 1\n')
-        child, result = self.run_suite('intact')
-        self.assert_state(child, result, 'failed', 1)
-        self.assertEqual([row['outcome'] for row in result['attempts']['test_a.sh']], ['FAIL', 'FAIL'])
+        self.assert_intact_fails('intact')
 
     def test_fsmonitor_hides_deleted_file(self):
         (self.repo / 'check.sh').write_text('exit 1\n')
@@ -300,20 +381,59 @@ class SuiteTests(SuiteFixture):
     def test_fsmonitor_hides_deleted_nested_submodule_file(self):
         self.assert_fsmonitor_cannot_hide_deletion(self.add_submodule(nested=True))
 
+    def test_checkout_preserves_index_caches(self):
+        nested = self.add_submodule(nested=True)
+        self.commit()
+        indexes = {}
+        for path in (nested, str(Path(nested).parent), '.'):
+            self.git('-C', path, 'config', 'core.untrackedCache', 'true')
+            self.warm_fsmonitor(path)
+            index = self.repo / path / self.git('-C', path, 'rev-parse', '--git-path', 'index')
+            indexes[index] = index.read_bytes()
+            self.assertIn(b'FSMN', indexes[index])
+            self.assertIn(b'UNTR', indexes[index])
+        with patch.dict(os.environ, self.env, clear=True):
+            suite.check_checkout(self.repo, self.git('rev-parse', 'HEAD'))
+        for index, before in indexes.items():
+            self.assertEqual(index.read_bytes(), before, str(index))
+        (self.repo / nested / 'check.sh').unlink()
+        self.assertEqual(self.git('-C', nested, 'status', '--porcelain'), '')
+        self.assert_dirty_before_launch('deleted')
+
     def test_checkout_ignores_git_caches_at_every_checkpoint(self):
-        self.add_submodule(nested=True)
+        nested = self.repo / self.add_submodule(nested=True)
         self.fail_once()
         self.commit()
         trace = self.base / 'trace'
-        child, result = self.run_suite(env={'GIT_TRACE2_EVENT': str(trace)})
-        self.assert_state(child, result, 'passed_after_serial_rerun', 0)
-        # A parent's status can mask a missing override in the runner's own submodule query.
-        queries = [args for args in git_maintenance.commands(trace)
-                   if '-C' in args and ('status' in args or 'ls-files' in args)]
-        self.assertTrue(queries)
-        for args in queries:
-            self.assertIn('core.fsmonitor=false', args)
-            self.assertIn('core.untrackedCache=false', args)
+        fixture, run = self.fixture_suite()
+        with patch.dict(os.environ, self.env, GIT_TRACE2_EVENT=str(trace), clear=True), \
+                patch.object(fixture, 'check_entry', wraps=fixture.check_entry) as compare:
+            self.assertEqual(run.run(), 0, run.result)
+        self.assertEqual(run.result['state'], 'passed_after_serial_rerun')
+        # Start, after shards, before and after the rerun, pass, ledger and publication.
+        checkpoints = 7
+        overrides = ['--no-replace-objects', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+                     '-c', 'core.untrackedCache=false']
+        queries = []
+        for args in git_maintenance.commands(trace):
+            if '-C' not in args:
+                continue  # Exclude Git's internal recursive status processes.
+            self.assertEqual(args[3:3 + len(overrides)], overrides)
+            if '--verify' in args or '--name-only' in args or args[-1].endswith('^{tree}'):
+                continue  # The initial commit, tree ID and test inventory are outside the checkpoints.
+            queries.append((Path(args[2]), args[3 + len(overrides):]))
+        for root in (self.repo, nested.parent, nested):
+            head = self.git('-C', str(root), 'rev-parse', 'HEAD')
+            expected = [['rev-parse', '--show-object-format', 'HEAD', '--show-toplevel'],
+                        ['config', '--type=bool', '--default=false', 'core.sparseCheckout'],
+                        ['ls-files', '-v', '-z'], ['ls-tree', '-r', '-z', '--full-tree', head],
+                        ['-c', 'status.showUntrackedFiles=all', 'status', '--porcelain', '-z',
+                         '--untracked-files=all', '--ignore-submodules=none'],
+                        ['rev-parse', 'HEAD']]
+            self.assertEqual([cmd for cwd, cmd in queries if cwd == root], expected * checkpoints)
+            names = self.git('-C', str(root), 'ls-tree', '-r', '--name-only', 'HEAD').splitlines()
+            self.assertEqual([call.args[1] for call in compare.call_args_list if call.args[0] == root],
+                             names * checkpoints)
 
     def test_config_cannot_hide_dirty_submodule(self):
         nested = self.repo / 'nested'

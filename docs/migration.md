@@ -1199,7 +1199,7 @@ python3 -B tests/run_suite.py --out "$SUITE_OUTPUT" --tag "$SUITE_TAG" \
 
 These commands are for scheduled local validation by maintainers. The runner refuses hosted CI, shard, manifest and Git repository overrides even when the variables are empty. It rejects an incomplete checkout (sparse checkout or missing tracked test files). A partial clone with all current files present is allowed.
 
-The runner checks the main checkout and up to 32 levels of initialized submodules. The runner and verifier use `-c core.fsmonitor=false -c core.untrackedCache=false` for every Git status and index query at every level. The runner rejects deeper nesting, populated submodule directories without usable Git metadata, `core.worktree` redirects to a different directory and index entries marked assume-unchanged or skip-worktree. It rejects untracked files and other Git status changes except for the exact deletion and parent modification rows caused by absent gitlinks.
+The runner and verifier use the same checkout check at the root and up to 32 levels of initialized submodules. They compare raw file bytes, owner execute bits, file types and symlink targets with the commit tree. Every integrity query uses `--no-optional-locks -c core.fsmonitor=false -c core.untrackedCache=false` to bypass cached changes without rewriting the index. The runner rejects deeper nesting, populated submodule directories without usable Git metadata, `core.worktree` redirects to a different directory and index entries marked assume-unchanged or skip-worktree. It rejects untracked files and other Git status changes except for the exact deletion and parent modification rows caused by absent gitlinks.
 
 An uninitialized submodule may have an empty directory or no directory. The suite can pass in either case, but its receipt cannot be inherited. A run is invalid if a checkpoint finds a previously initialized submodule absent or empty. The verifier below requires all submodules initialized, including nested ones, both during the run and at verification. If `submodules.complete` is false, initialize the paths in `submodules.uninitialized` and rerun with a fresh tag.
 
@@ -1212,7 +1212,7 @@ export SUITE_OUTPUT SUITE_STATE SUITE_TAG SUITE_PROJECT SUITE_SHARDS
 bash <<'BASH'
 set -eu
 SUITE_RECEIPT="$SUITE_OUTPUT/suite-$SUITE_TAG-result.json"
-SUITE_SHA=$(git rev-parse HEAD)
+SUITE_SHA=$(git --no-optional-locks --no-replace-objects -c core.fsmonitor=false -c core.untrackedCache=false rev-parse HEAD)
 verify_suite_checkout() {
   python3 -B - "$SUITE_SHA" <<'PYTHON'
 import sys
