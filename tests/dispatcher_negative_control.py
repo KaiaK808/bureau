@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synchronized real workers exceed two lanes only with the semaphore removed."""
+"""Exercise the dispatcher semaphore and batch lock against synchronized workers."""
 import time
 import unittest
 from dispatcher_test import DispatcherFixture
@@ -47,5 +47,46 @@ class SemaphoreControl(DispatcherFixture):
         print('PASS NEGATIVE CONTROL: '+(str(error) or type(error).__name__),flush=True)
 
 
+class BatchLockControl(DispatcherFixture):
+    def baseline(self):
+        with baseline_fixture(self.root):
+            child = self.start()
+            try:
+                self.wait_for(lambda: self.live_lanes() == 2, timeout=300, label='baseline dispatcher lanes')
+                with self.batch() as batch:
+                    self.assert_batch_refused(batch)
+            finally:
+                self.stop(child)
+            self.cleanup()
+        self.children.clear()
+        self.files.clear()
+        print('PASS shipped batch refused with two dispatcher lanes held', flush=True)
+
+    def test_private_batch_lock_bypass(self):
+        for n in (1, 2): self.ticket(n, hold=True)
+        file = self.repo / 'scripts/orchestrate.sh'
+        text = file.read_text()
+        needle = '''if [ "$EXECUTE" = 1 ] && [ "$DRY_RUN" != 1 ] && [ "${BUREAU_BATCH_LOCKED:-0}" != 1 ]; then
+  export BUREAU_MAX_CONCURRENT="$MAX_CONCURRENT"
+  bureau_exec_runtime python3 -I -B "$(dirname "$0")/bureau-dispatch.py" --repo "$REPO_DIR" batch -- bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+fi
+'''
+        self.assertEqual(text.count(needle), 1, 'batch lock mutation anchor changed')
+        self.baseline()
+        file.write_text(text.replace(needle, '', 1))
+        child = self.start()
+        try:
+            self.wait_for(lambda: self.live_lanes() == 2, timeout=300, label='held dispatcher lanes before batch')
+            with self.batch():
+                self.wait_for(lambda: bool(self.batch_pids()), timeout=15)
+                with caught_mutation() as caught:
+                    self.live_lanes()
+        finally:
+            self.stop(child)
+        self.assertIn('3 live lanes exceeded agents.parallel_lanes=2', str(caught[0]))
+        print('PASS NEGATIVE CONTROL: ' + str(caught[0]), flush=True)
+
+
 if __name__ == '__main__':
-    unittest.main(defaultTest='SemaphoreControl.test_private_semaphore_bypass', verbosity=2)
+    unittest.main(defaultTest=['SemaphoreControl.test_private_semaphore_bypass',
+                               'BatchLockControl.test_private_batch_lock_bypass'], verbosity=2)

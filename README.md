@@ -89,7 +89,7 @@ The tmux launchers run one continuous dispatcher with two lanes by default. Star
 
 | Operation | Entry point |
 |---|---|
-| Preview a batch schedule | `bash scripts/orchestrate.sh --execute --schedule schedule.json --max-concurrent 3 --no-merge --dry-run` |
+| Preview a batch schedule | `bash scripts/orchestrate.sh --execute --schedule schedule.json --no-merge --dry-run` |
 | Execute that reviewed schedule | Repeat without `--dry-run`; a review stop halts its serial lane |
 | Port an upstream change | `bash scripts/upstream-port.sh --sha COMMIT` or `--pr NUMBER`, after configuring the upstream and build/test commands |
 

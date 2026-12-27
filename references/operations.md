@@ -9,7 +9,7 @@ Read this reference when choosing or updating background operation. Setup instal
 | Continuous queue | `bash scripts/start-bureau-v2.sh` | Supervised per-stage loops in tmux; configured polling and optional gated merging |
 | Bounded tick | `bash scripts/bureau-tick.sh --no-merge` | Select and run at most one eligible stage; preserve a review boundary |
 | Single ticket | `bash scripts/shepherd.sh --no-tmux --no-merge TEAM-123` | Drive the named ticket in its claimed worker until completion or a stop; `--worktree DIR` selects a different worker path |
-| Batch | `bash scripts/orchestrate.sh --execute --schedule schedule.json --max-concurrent 3 --no-merge` | Run independent lanes concurrently, serial chains in order; a nonzero result, including a review stop, halts that lane |
+| Batch | `bash scripts/orchestrate.sh --execute --schedule schedule.json --no-merge` | Stop the dispatcher pool first. Independent lanes run concurrently and each chain runs in order. A nonzero result, including a review stop, halts that lane |
 | Upstream port | `bash scripts/upstream-port.sh --sha COMMIT` or `--pr NUMBER` | Apply a selected upstream commit or merged PR, run configured build/tests and publish a port PR |
 
 Use the actual ticket identifiers and reviewed schedule. The shared conflict scheduler produces `serialChains`, `parallelSafe` and any `blocked` work. The executor refuses unresolved blocked work; a prediction is not a substitute for reviewing dependencies and shared generated files. Start with `orchestrate.sh ... --dry-run` to inspect the planned commands without launching shepherds. See the [operator guide](../docs/OPERATOR-CHEATSHEET.md).

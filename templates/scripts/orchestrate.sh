@@ -14,29 +14,23 @@
 #       Read {"serialChains":[[...]],"parallelSafe":[...]} (the brain's output)
 #       and run it SERIALLY (legacy default — parallelSafe flattened to chains).
 #   scripts/orchestrate.sh --execute --schedule path/to/schedule.json
-#       The d&a EXECUTOR: run lanes CONCURRENTLY in per-ticket worktrees,
-#       capped at agents.parallel_lanes when set (otherwise 3). Each serialChain is one lane
-#       (serial within); each parallelSafe ticket is its own lane.
+#       Run concurrent lanes under bureau/dispatch.lock in the common Git directory.
+#       Each serialChain runs in order in one lane. Each parallelSafe ticket gets its own lane.
 #
 # Flags:
-#   --execute          Concurrent lane execution (per-ticket worktrees). Without
-#                      it, behaviour is the legacy serial path (unchanged).
-#   --max-concurrent N Compatibility override of agents.parallel_lanes, ahead
-#                      of $BUREAU_MAX_CONCURRENT; otherwise the batch default is 3.
+#   --execute          Run concurrent lanes. Serial execution takes no lane lock.
+#   --max-concurrent N Overrides $BUREAU_MAX_CONCURRENT, then agents.parallel_lanes (batch default 3).
 #   --no-merge         pass through to shepherd (halt before Merge)
-#   --dry-run          print the plan + the shepherd commands; mutate nothing
+#   --dry-run          Print the plan and shepherd commands without taking the lock.
 #
 # Behaviour:
 #   * serialChains: each chain runs strictly in order; a ticket must reach a
 #     terminal Linear state (Done) before the next starts. A non-zero shepherd
 #     exit STOPS that chain/lane and is reported loudly — never silently skipped.
-#   * --execute: lanes run in background, ≤ MAX_CONCURRENT at a time, each in its
-#     own worktree `.worktrees/shepherd-lane-<i>` (via `shepherd.sh --worktree`),
-#     so two builds never share a checkout. The conflict-aware-schedule brain is
-#     trusted to keep main.rs-colliding tickets OUT of the parallelSafe set
-#     (The frontier can widen later; the executor needs no change for it).
-#     Spawned shepherds inherit BUREAU_RUNNER_*/BUREAU_CODEX_MODEL_* env, so
-#     concurrent lanes can run qa/code_review on Codex (off the Claude quota).
+#   * A batch outside Git exits 24. If a dispatcher, batch or stage poller holds the lock, the batch exits 21 immediately without starting a lane.
+#   * Each lane keeps the exclusive lock until it finishes, even if the batch parent dies.
+#   * Up to MAX_CONCURRENT lanes run in separate `.worktrees/shepherd-lane-<i>` worktrees via `shepherd.sh --worktree`.
+#   * The schedule must keep conflicting tickets out of parallelSafe. Shepherds inherit BUREAU_RUNNER_* and BUREAU_CODEX_MODEL_* settings.
 #
 # Exit codes mirror bureau-config.sh::exit_class for the FIRST failing ticket;
 # 0 only if every scheduled ticket reached Done.
@@ -66,6 +60,7 @@ if declare -F bureau_get >/dev/null && [ "$(bureau_get '.agents.parallel_lanes !
 fi
 MAX_CONCURRENT=$(bureau_number BUREAU_MAX_CONCURRENT "${BUREAU_MAX_CONCURRENT-$MAX_CONCURRENT}" 3 1 1000)
 
+ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     --chain)          CHAIN_CSV="$2"; shift 2 ;;
@@ -129,6 +124,12 @@ elif [ -n "$SCHEDULE_FILE" ]; then
 else
   echo "orchestrate: need --chain CSV or --schedule FILE" >&2; exit 2
 fi
+
+if [ "$EXECUTE" = 1 ] && [ "$DRY_RUN" != 1 ] && [ "${BUREAU_BATCH_LOCKED:-0}" != 1 ]; then
+  export BUREAU_MAX_CONCURRENT="$MAX_CONCURRENT"
+  bureau_exec_runtime python3 -I -B "$(dirname "$0")/bureau-dispatch.py" --repo "$REPO_DIR" batch -- bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+fi
+unset BUREAU_BATCH_LOCKED
 
 echo "═══════════════════════════════════════"
 echo "  orchestrate — bureau-workflow executor"

@@ -225,6 +225,7 @@ A stage or the shepherd stops with 21 when the run may not take the ticket or it
 - Nothing is written for a cancelled run, or when the holder is a live run: the second run ends with 21 and names the run that is still active.
 - A preserved worktree that preparation can take over without loss is no halt: for a target branch (every stage but spec), the existing rule requires an explicit former-worker failure note and re-registers a linked worktree of this repository whose status is clean and whose HEAD equals or is behind the freshly fetched `origin/<branch>`. Implement additionally retains a HEAD ahead only by verified clean merges of the resolved base (valid configured `repo.base_branch`, else symbolic `origin/HEAD`, else `main`), after a recorded ordinary failure 22/23 of this issue in this workspace. An unresolvable selected base disables that merge-only acceptance. It excludes the base's ordinary commits, verifies both parents and each clean merge tree, and skips both resetting checkouts. Reuse the **same worktree path**; a new path still finds its branch held. See the [exact acceptance rule](stage-protocol.md#implement-retries-with-clean-base-merges). Tracked/untracked dirt, ordinary own commits, conflict resolutions, extra changes, missing `merge-tree --write-tree`, unreadable refs/fetches or changed evidence still produce 21 without discarding work. Ignored files do not count as dirt.
 - A failing implement stage still pushes a merge-only state (one CI run), as before. If that push is refused, a later tick can re-accept the retained clean base merge under the rule above. Iteration/end-of-run, timeout, `/goal`, EXIT-trap and signal pushes keep their existing behavior. Old preservation records without a recorded exit code do not authorize merge-only reuse; reconcile them explicitly.
+- A batch refused by the [busy lane lock](#batch-reports-a-busy-lane-lock) exits 21 and writes nothing to any ticket.
 - A 21 for another reason writes nothing, as before: the state changed during the stage, a stage started outside a disposable worker, a git command failed inside the reset, or a stage's own branch check at its start.
 
 Follow the comment (for an interrupted run, the steps under [`shepherd.sh` bailed mid-run](#shepherdsh-bailed-mid-run--how-to-resume)), remove `needs-human` and rerun.
@@ -358,6 +359,14 @@ To recover:
 ```
 
 Inspect that lane's saved work and ownership before reuse. After resolving the blocker, recheck the schedule and current ticket states; completed tickets are skipped, but preserved workers are not automatically reset.
+
+### Batch reports a busy lane lock
+
+If `orchestrate.sh --execute` reports that another process owns the common Git directory, it exits 21 before starting a lane. The dispatcher pool, a legacy stage poller, another batch or lanes that outlived their parent can hold `bureau/dispatch.lock` across worktrees.
+
+Stop the dispatcher pool or stage pollers and wait for any active lanes to finish before retrying. If another batch is running, let it finish. A supervised pool started during a batch waits for the batch and its lanes to release the lock. Never delete the lock file. A running process can still hold the old file while another locks its replacement.
+
+Use `--dry-run` to preview a schedule without the lock. Batch execution outside a Git repository exits 24.
 
 ### `upstream-port.sh` exit 15 · test gate false-negative
 

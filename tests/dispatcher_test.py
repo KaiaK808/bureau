@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real local Git, trusted policy/ownership/workers, fake service transports."""
+from contextlib import contextmanager
 import importlib.util
 import io
 import json
@@ -691,6 +692,114 @@ class DispatcherFixture(unittest.TestCase):
         result=subprocess.run(['bash',str(self.repo/'scripts/queue-loop.sh'),'implement','1'],env=self.env,cwd=self.repo,capture_output=True,text=True,timeout=10)
         self.assertEqual(result.returncode,21,result.stdout+result.stderr)
         self.stop(child)
+
+    @contextmanager
+    def script_group(self, command, **env):
+        with (self.root / (Path(command[1]).stem + '.out')).open('w') as output:
+            child = subprocess.Popen(command, cwd=self.repo, env={**self.env, **env}, stdout=output,
+                                     stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                yield child
+            finally:
+                # The batch leader can be gone while its lanes still own the lock.
+                try: os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+                child.wait(timeout=5)
+
+    def batch(self):
+        stub = self.root / 'stub.sh'
+        stub.write_text('''#!/bin/bash
+file="$DISPATCH_FIXTURE/${!#}.pid"
+echo "$$" > "$file.tmp" && mv "$file.tmp" "$file" || exit 1
+while [ ! -f "$DISPATCH_FIXTURE/release-batch" ]; do
+    [ "$SECONDS" -lt 90 ] || exit 124
+    sleep .05
+done
+exit 0
+''')
+        self.batch_tickets = {'TST-' + str(n) for n in (3, 4, 5)}
+        schedule = self.root / 'batch schedule.json'
+        schedule.write_text(json.dumps(dict(serialChains=[], parallelSafe=sorted(self.batch_tickets))))
+        return self.script_group(['bash', 'scripts/orchestrate.sh', '--execute', '--schedule', str(schedule)],
+                                 SHEPHERD_BIN=str(stub))
+
+    def batch_pids(self):
+        return {file.stem: int(file.read_text()) for file in self.root.glob('TST-*.pid')}
+
+    def live_lanes(self):
+        live = len(running_processes(self.batch_pids().values()))
+        for event in self.events():
+            if event.get('phase') == 'implement':
+                if event['kind'] == 'provider-start': live += 1
+                if event['kind'] == 'provider-end': live -= 1
+        self.assertLessEqual(live, 2, f'{live} live lanes exceeded agents.parallel_lanes=2')
+        return live
+
+    def assert_batch_refused(self, batch):
+        self.wait_for(lambda: self.live_lanes() == 2 and batch.poll() is not None, timeout=15)
+        output = (self.root / 'orchestrate.out').read_text()
+        self.assertEqual(batch.returncode, 21, output)
+        self.assertIn('dispatch: another dispatcher, batch run or stage poller owns this common Git directory', output)
+        self.assertFalse(self.batch_pids())
+        self.assertEqual(len(self.started()), 2)
+
+    def test_batch_refused_while_dispatcher_owns_lanes(self):
+        for n in (1, 2): self.ticket(n, hold=True)
+        child = self.start()
+        try:
+            self.wait_for(lambda: self.live_lanes() == 2, timeout=300, label='two held dispatcher lanes')
+            with self.batch() as batch:
+                self.assert_batch_refused(batch)
+        finally:
+            self.stop(child)
+
+    def assert_dispatcher_refused(self):
+        child = self.start()
+        self.wait_for(lambda: child.poll() is not None or self.events('service'), timeout=15)
+        self.assertEqual(child.poll(), 21, self.output())
+        self.assertFalse(self.events('provider-start'))
+        self.assertEqual(self.live_lanes(), 2)
+
+    def check_dispatcher_restart(self):
+        issue, _ = self.ticket(1, hold=True)
+        child = self.start()
+        try:
+            self.wait_for(lambda: self.live_lanes() == 1, timeout=120, label='dispatcher lane after batch release')
+            self.assertEqual([row['issue'] for row in self.started()], [issue])
+        finally:
+            self.stop(child)
+
+    def test_dispatcher_and_poller_refused_while_batch_owns_lanes(self):
+        with self.batch() as batch:
+            self.wait_for(lambda: self.live_lanes() == 2, timeout=15)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                self.assertEqual(self.live_lanes(), 2)
+                time.sleep(.05)
+            self.assert_dispatcher_refused()
+            with self.script_group(['bash', 'scripts/queue-loop.sh', 'implement', '1']) as poller:
+                self.wait_for(lambda: poller.poll() is not None or self.events('service'), timeout=15)
+                self.assertEqual(poller.poll(), 21, (self.root / 'queue-loop.out').read_text())
+            self.assertEqual(self.live_lanes(), 2)
+            self.assertEqual(len(self.batch_pids()), 2)
+            self.assertFalse(self.events('provider-start'))
+            self.release('batch')
+            self.assertEqual(batch.wait(timeout=15), 0, (self.root / 'orchestrate.out').read_text())
+            self.assertEqual(set(self.batch_pids()), self.batch_tickets)
+            self.assertEqual(self.live_lanes(), 0)
+        self.check_dispatcher_restart()
+
+    def test_batch_lanes_keep_lock_after_parent_loss(self):
+        with self.batch() as batch:
+            self.wait_for(lambda: self.live_lanes() == 2, timeout=15)
+            batch.kill()
+            self.assertEqual(batch.wait(timeout=5), -signal.SIGKILL)
+            self.assertEqual(self.live_lanes(), 2)
+            self.assert_dispatcher_refused()
+            self.release('batch')
+            self.wait_for(lambda: self.live_lanes() == 0 and not process_group_running(batch.pid), timeout=15)
+            self.assertEqual(len(self.batch_pids()), 2)
+        self.check_dispatcher_restart()
 
     def test_shutdown_reaps_provider_before_zombie_group_probe(self):
         # Model the macOS denial for an unreaped, zombie-only provider group.
