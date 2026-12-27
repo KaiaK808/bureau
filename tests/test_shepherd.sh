@@ -18,6 +18,7 @@
 # NOTE: no `set -e`. The assertion helpers below return non-zero on failure;
 # the test runner aggregates results and reports a per-scenario summary.
 set -uo pipefail
+unset BUREAU_TEST_WAIT_SCALE
 
 REPO_ROOT="$(cd "$(dirname "$0")" && cd .. && pwd)"
 REAL_SHEPHERD="$REPO_ROOT/templates/scripts/shepherd.sh"

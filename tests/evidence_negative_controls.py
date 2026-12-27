@@ -10,6 +10,7 @@ import tempfile
 
 import git_maintenance
 from mutation_checks import mutation_caught, snapshot_files
+from process_helpers import product_environment
 
 ROOT=Path(__file__).resolve().parents[1]
 SCRIPTS=ROOT/'templates/scripts'
@@ -47,7 +48,7 @@ print(json.dumps({'data': {'issue': {'branchName': 'main', 'comments': {
     result=subprocess.run([sys.executable,str(root/'bureau-runtime.py'),'--repo',str(baseline),
                            'exec','--issue','TEAM-1','--entry','implement-pipeline.sh','--',sys.executable,'-c','pass'],
                           capture_output=True,text=True,timeout=12,
-                          env={**os.environ, 'PATH':str(fake_bin)+os.pathsep+os.environ['PATH']})
+                          env={**product_environment(), 'PATH':str(fake_bin)+os.pathsep+os.environ['PATH']})
     assert result.returncode==0, result.stdout+result.stderr
     records=baseline/'.git/bureau/evidence/v1/stage-outcomes.jsonl'
     assert records.is_file(), 'successful baseline stage outcome missing'

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import supervision_pipeline_test as fixture
-from process_helpers import run_pipeline
+from process_helpers import product_environment, run_pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
@@ -39,7 +39,7 @@ def shell(source, raw='', **env):
         'parse_claude_json', 'review_convergence', 'review_counts', 'apply_build_failure',
         'decide_review_verdict', '_review_count', '_review_shown', 'bureau_comment_projection'))
     completed = subprocess.run(['/bin/bash', '-euo', 'pipefail', '-c', helpers + '\n' + source],
-                               input=raw, env={**os.environ, **env}, capture_output=True, text=True, timeout=10)
+                               input=raw, env={**product_environment(), **env}, capture_output=True, text=True, timeout=10)
     if completed.returncode: raise AssertionError(completed.stderr)
     return completed.stdout.strip()
 

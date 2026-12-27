@@ -16,6 +16,7 @@
 # Negative controls: post_comment without the cap sends the whole body and fails with 27;
 # the review without it posts more than GitHub accepts.
 set -euo pipefail
+unset BUREAU_TEST_WAIT_SCALE
 source "$(dirname "$0")/lib/harness.sh"
 source "$(dirname "$0")/lib/pr2-gate.sh"
 unset BUREAU_CALLER_STOP

@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import git_maintenance
 from process_helpers import (COMMAND_TIMEOUT_SECONDS, PIPELINE_TIMEOUT_SECONDS,
-                             PROCESS_EXIT_TIMEOUT_SECONDS, communicate_until,
+                             PROCESS_EXIT_TIMEOUT_SECONDS, communicate_until, product_environment,
                              running_processes, wait_for_processes_exit)
 
 sys.dont_write_bytecode = True
@@ -147,7 +147,7 @@ class Fixture(unittest.TestCase):
         for binary in ('curl', 'gh'):
             file = self.bin / binary; file.write_text(SERVICE); file.chmod(0o755)
         self.state = self.root / 'service.json'; self.data = dict(issues=[],prs=[]); self.save()
-        self.env = {**os.environ, 'PATH':str(self.bin)+os.pathsep+os.environ['PATH'], 'BUREAU_CONFIG':str(self.cfg), 'BUREAU_TEST_STATE':str(self.state), 'BUREAU_LINEAR_RETRIES':'0', 'PYTHONDONTWRITEBYTECODE':'1', 'TMPDIR':str(self.root), 'BUREAU_EVIDENCE_DISABLED':'1'}
+        self.env = {**product_environment(), 'PATH':str(self.bin)+os.pathsep+os.environ['PATH'], 'BUREAU_CONFIG':str(self.cfg), 'BUREAU_TEST_STATE':str(self.state), 'BUREAU_LINEAR_RETRIES':'0', 'PYTHONDONTWRITEBYTECODE':'1', 'TMPDIR':str(self.root), 'BUREAU_EVIDENCE_DISABLED':'1'}
         for key in ('BUREAU_RUN_ID','BUREAU_CURRENT_ISSUE','BUREAU_ACTIVE_ENTRY','BUREAU_STAGE_ATTEMPT_ID','BUREAU_DRY_RUN','BUREAU_TICKET_CONTROL_DIR'):
             self.env.pop(key, None)
 

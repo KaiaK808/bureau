@@ -13,11 +13,12 @@ import tempfile
 import time
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import git_maintenance
 from publication_fixture import publish_existing
-from process_helpers import process_group_running, process_running, running_processes
+from process_helpers import (process_group_running, process_running, running_processes,
+                             scaled_seconds, wait_limit_text)
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -327,14 +328,15 @@ class DispatcherFixture(unittest.TestCase):
         rows=[json.loads(v) for v in path.read_text().splitlines()] if path.exists() else []
         return [v for v in rows if kind is None or v['kind']==kind]
 
-    def wait_for(self, predicate, timeout=300):
-        deadline=time.monotonic()+timeout
+    def wait_for(self, predicate, timeout=300, label=None):
+        deadline=time.monotonic()+(scaled_seconds(timeout) if label is not None else timeout)
         while time.monotonic()<deadline:
             if predicate(): return
             time.sleep(.05)
         lanes='\n'.join(f.read_text()[-3500:] for f in (self.common/'dispatch-logs').glob('*.log')) if self.common.exists() else ''
         skips=self.common/'dispatch-skips.json'
-        message='timeout; skips='+(skips.read_text() if skips.exists() else '{}')+'; output='+self.output()[-6500:]+'\n'+lanes[-14000:]
+        prefix='timeout; ' + wait_limit_text(label, timeout) + '; ' if label is not None else 'timeout; '
+        message=prefix+'skips='+(skips.read_text() if skips.exists() else '{}')+'; output='+self.output()[-6500:]+'\n'+lanes[-14000:]
         print(message,file=sys.stderr,flush=True)
         self.fail(message)
 
@@ -428,13 +430,17 @@ class DispatcherFixture(unittest.TestCase):
         self.stop(child)
 
     def test_two_lanes_third_waits_and_refills_without_poll_delay(self):
+        POLL = 900
+        REFILL_BOUND = POLL / 3
         for n in (1,2,3): self.ticket(n,hold=True)
-        child=self.start(poll=120)
+        child=self.start(poll=POLL)
         self.wait_for(lambda:len(self.started())>=2)
         time.sleep(.3); self.assertEqual({v['issue'] for v in self.started()},{'TST-1','TST-2'})
         at=time.monotonic(); self.release('TST-1')
-        self.wait_for(lambda:len(self.started())>=3)
-        self.assertLess(time.monotonic()-at,120,'refill waited for the idle poll')
+        with self.subTest(refill_bound_seconds=REFILL_BOUND, idle_poll_seconds=POLL):
+            self.wait_for(lambda:len(self.started())>=3)
+            self.assertLess(time.monotonic()-at, REFILL_BOUND,
+                            f'refill exceeded {REFILL_BOUND:g}s with a {POLL}s idle poll')
         alive=set(); maximum=0
         for event in self.events():
             if event['kind']=='provider-start' and event['phase']=='implement': alive.add(event['issue']); maximum=max(maximum,len(alive))
@@ -854,7 +860,8 @@ signal.signal(signal.SIGTERM,exited)
                 self.assertFalse(self.events('provider-end'),'supervisor signalled the inherited lane')
             else:
                 self.release('TST-1')
-                self.wait_for(lambda:any(v['issue']=='TST-2' for v in self.started()),timeout=120)
+                self.wait_for(lambda:any(v['issue']=='TST-2' for v in self.started()),timeout=120,
+                              label='TST-2 lane start after TST-1 release')
                 self.assertIsNone(child.poll()); self.stop(child)
         finally:
             self.release('TST-1'); self.release('TST-2')
@@ -1271,6 +1278,7 @@ class DispatcherCleanupTests(unittest.TestCase):
         # handle: recorded descendants are observed, never stopped by cleanup.
         self.fixture=DispatcherFixture()
         self.fixture.root=self.root
+        self.fixture.common=self.root/'absent'
         self.fixture.children=[]; self.fixture.files=[]
 
     def start_process(self, code):
@@ -1289,6 +1297,41 @@ class DispatcherCleanupTests(unittest.TestCase):
         if child.poll() is None: child.kill()
         child.wait(timeout=3)
         child.stdin.close(); child.stdout.close()
+
+    def check_wait(self, calls, prefix, **kwargs):
+        now = [0.]
+        predicate = Mock(return_value=False)
+
+        def sleep(seconds):
+            now[0] += .25
+
+        with patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='2'), \
+                patch.object(time, 'monotonic', side_effect=lambda: now[0]), \
+                patch.object(time, 'sleep', side_effect=sleep), \
+                patch.object(sys, 'stderr', io.StringIO()), self.assertRaises(AssertionError) as caught:
+            self.fixture.wait_for(predicate, timeout=1, **kwargs)
+        self.assertEqual(predicate.call_count, calls)
+        self.assertTrue(str(caught.exception).startswith(prefix), str(caught.exception))
+
+    def test_labelled_wait_scales(self):
+        self.check_wait(8, 'timeout; probe: limit 2s (1s x wait scale 2); skips={}', label='probe')
+
+    def test_unlabelled_wait_keeps_original_limit_and_message(self):
+        self.check_wait(4, 'timeout; skips={}')
+
+    def test_missing_child_marker_times_out_at_scaled_limit(self):
+        child = self.start_process("import time; print('ready',flush=True); time.sleep(60)")
+        marker = self.root/'started'
+        with patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='2'), patch.object(sys, 'stderr', io.StringIO()):
+            start = time.monotonic()
+            with self.assertRaises(AssertionError) as caught:
+                self.fixture.wait_for(marker.exists, timeout=.2, label='probe child start')
+            elapsed = time.monotonic() - start
+        message = str(caught.exception)
+        self.assertTrue(message.startswith('timeout; probe child start: limit 0.4s (0.2s x wait scale 2)'), message)
+        self.assertGreaterEqual(elapsed, .4)
+        self.assertLess(elapsed, 10.4)
+        self.assertIsNone(child.poll())
 
     def test_recorded_pid_exiting_during_cleanup_is_not_a_survivor(self):
         child=self.start_process("import sys,time; print('ready',flush=True); sys.stdin.read(1); time.sleep(.3)")

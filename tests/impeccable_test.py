@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 import git_maintenance
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
@@ -22,7 +23,7 @@ FIXTURES = ROOT / 'tests/fixtures/impeccable'
 spec = importlib.util.spec_from_file_location('impeccable', SCRIPTS / 'bureau-impeccable.py')
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
-GIT_ENV = {**{k: v for k, v in os.environ.items() if not k.startswith('IMPECCABLE_')},
+GIT_ENV = {**{k: v for k, v in product_environment().items() if not k.startswith('IMPECCABLE_')},
            **git_maintenance.OFF_ENV, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1',
            'GIT_AUTHOR_NAME': 'Test', 'GIT_AUTHOR_EMAIL': 'test@example.invalid',
            'GIT_COMMITTER_NAME': 'Test', 'GIT_COMMITTER_EMAIL': 'test@example.invalid',

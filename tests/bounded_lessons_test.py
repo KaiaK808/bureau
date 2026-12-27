@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 import git_maintenance
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = Path(os.environ.get('BUREAU_TEST_LESSONS_SCRIPTS', ROOT / 'templates/scripts'))
@@ -55,7 +56,7 @@ class LessonsTests(unittest.TestCase):
             call += ' "$4"'
             args.append(diff)
         proc = subprocess.run(['bash', '-c', call, *args],
-                              cwd=self.repo, env={**os.environ, 'BUREAU_CONFIG': str(self.config)},
+                              cwd=self.repo, env={**product_environment(), 'BUREAU_CONFIG': str(self.config)},
                               capture_output=True, text=True, timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.file.read_bytes() if self.file.exists() else None, before, 'LESSONS.md was written')
@@ -231,7 +232,7 @@ class LessonsTests(unittest.TestCase):
         variables = ('ISSUE ISSUE_TITLE BRANCH SPEC_CONTEXT PROJECT_CONTEXT DESIGN_CONTEXT REVIEW_CONTEXT '
                      'ISSUE_DESC TASKS_FILE NEGATIVE_CONSTRAINTS TIMEOUT_NOTE TEST_CMD TEST_LOG_TAIL '
                      'QA_PROMPT_INTENT NEGATIVE_CONSTRAINTS_BODY SCRIPT_REPO QA_GATE_CONTEXT').split()
-        env = {**os.environ, **{name: 'fixture-' + name for name in variables}, 'LESSONS_CONTEXT': out, 'IMPLEMENT_ANSWERS': ''}
+        env = {**product_environment(), **{name: 'fixture-' + name for name in variables}, 'LESSONS_CONTEXT': out, 'IMPLEMENT_ANSWERS': ''}
         prompts = {}
         for name, symbol in cases:
             source = (SCRIPTS / name).read_text()
@@ -285,7 +286,7 @@ class LessonsTests(unittest.TestCase):
         self.file.write_text(lesson('OLD', expires='2000-01-01'))
         command = 'source "$1"; build_lessons_context implement "" "" 2>&-; exit 26'
         proc = subprocess.run(['bash', '-c', command, '_', str(SCRIPTS / 'bureau-config.sh')],
-                              cwd=self.repo, env={**os.environ, 'BUREAU_CONFIG': str(self.config)},
+                              cwd=self.repo, env={**product_environment(), 'BUREAU_CONFIG': str(self.config)},
                               capture_output=True, text=True, timeout=15)
         self.assertEqual(proc.returncode, 26)
         self.assertEqual(proc.stdout, '')

@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+unset BUREAU_TEST_WAIT_SCALE
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEMP_DIR"' EXIT

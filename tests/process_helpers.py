@@ -1,5 +1,6 @@
 """Deadline waits and process liveness for fixture assertions."""
 import errno
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +15,38 @@ COMMAND_TIMEOUT_SECONDS = 45
 # checks, not latency checks. A hung pipeline still exhausts this finite budget.
 PIPELINE_TIMEOUT_SECONDS = 3 * COMMAND_TIMEOUT_SECONDS
 PROCESS_EXIT_TIMEOUT_SECONDS = 5
+WAIT_SCALE_VARIABLE = 'BUREAU_TEST_WAIT_SCALE'
+MAX_WAIT_SCALE = 3
+
+
+def product_environment():
+    """Keep the wait scale in the test harness and out of the scripts it runs."""
+    env = os.environ.copy()
+    env.pop(WAIT_SCALE_VARIABLE, None)
+    return env
+
+
+def wait_scale(env=None):
+    raw = (os.environ if env is None else env).get(WAIT_SCALE_VARIABLE)
+    if raw is None:
+        return 1.0
+    message = f'{WAIT_SCALE_VARIABLE} must be a finite number from 1 to {MAX_WAIT_SCALE} inclusive, got {raw!r}'
+    try:
+        scale = float(raw)
+    except ValueError as error:
+        raise ValueError(message) from error
+    if not math.isfinite(scale) or not 1 <= scale <= MAX_WAIT_SCALE:
+        raise ValueError(message)
+    return scale
+
+
+def scaled_seconds(seconds, *, env=None):
+    return seconds * wait_scale(env)
+
+
+def wait_limit_text(label, seconds):
+    scale = wait_scale()
+    return f'{label}: limit {seconds * scale:g}s ({seconds:g}s x wait scale {scale:g})'
 
 
 def process_snapshot(command, *, check=False):
@@ -35,7 +68,9 @@ def communicate_until(child, deadline):
 def run_pipeline(command, *, root, cwd, env):
     """Drain output and join fixture descendants before returning to assertions."""
     from mutation_checks import run
-    return run(command, root=root, cwd=cwd, env=env, timeout=PIPELINE_TIMEOUT_SECONDS)
+    # Filter the parent once, then let explicit overrides win.
+    overlay = {**product_environment(), **(env or {})}
+    return run(command, root=root, cwd=cwd, env=overlay, timeout=PIPELINE_TIMEOUT_SECONDS, inherit_env=False)
 
 
 def wait_for_processes_exit(pids, deadline):

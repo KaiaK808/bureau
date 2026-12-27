@@ -1,6 +1,7 @@
 #!/bin/bash
 # Exercise the legacy dashboard reader without starting its live refresh loop.
 set -euo pipefail
+unset BUREAU_TEST_WAIT_SCALE
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 python3 - "$ROOT/templates/scripts/bureau-status.sh" <<'PY'
 import os

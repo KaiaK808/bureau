@@ -20,7 +20,7 @@ from unittest.mock import patch
 import git_maintenance
 from evidence_capture_test import function
 from selected_cases import selected_cases
-from process_helpers import COMMAND_TIMEOUT_SECONDS, process_running
+from process_helpers import COMMAND_TIMEOUT_SECONDS, process_running, product_environment
 from governance_cases import (FENCED_GOVERNANCE, GOVERNANCE_FIRST,
                               COMMENT_HIDDEN_GOVERNANCE, COLUMN_ZERO_GOVERNANCE,
                               ROUND8_PROVIDER_INVALID, ROUND9_PROVIDER_INVALID, ROUND9_VALID,
@@ -37,7 +37,8 @@ class RuntimeTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='bureau stage ')
         self.addCleanup(self.cleanup_temp)
         self.addCleanup(patch.stopall)
-        patch.dict(os.environ, {'GIT_CEILING_DIRECTORIES': self.temp.name}).start()
+        # Both the in-process runtime and its child scripts use this fixture environment.
+        patch.dict(os.environ, product_environment(), clear=True, GIT_CEILING_DIRECTORIES=self.temp.name).start()
         self.repo = self.make_repo(Path(self.temp.name).resolve() / 'repo')
         self.config = {'linear': {'teams': [{'key':'TEAM','id':'team','states': {
             'triage':'s1','spec_review':'s2','build':'s3','qa':'s4','build_review':'s5','merge':'s6','done':'s7'}}]},

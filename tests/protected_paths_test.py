@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_boundary_test import Fixture, SCRIPTS, boundary
+from process_helpers import product_environment
 
 
 def function(name, file='bureau-config.sh'):
@@ -1427,7 +1428,7 @@ test -s "$sb/stub_data/merge_calls.log"
 test ! -e "$sb/.git/bureau/charter"
 '''
         result = subprocess.run(['/bin/bash', '-c', script], cwd=root,
-                                env={**os.environ, 'ROOT':str(root)}, capture_output=True, text=True, timeout=60)
+                                env={**product_environment(), 'ROOT':str(root)}, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

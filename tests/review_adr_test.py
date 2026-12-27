@@ -11,11 +11,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import git_maintenance
-
+from mutation_checks import output_text
+from process_helpers import product_environment, scaled_seconds, wait_limit_text
 import supervision_pipeline_test as fixture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +79,8 @@ class IndexTests(unittest.TestCase):
                                                repo=dict(adr_dir=directory))))
         completed = subprocess.run([sys.executable, '-I', str(SCRIPTS / 'bureau-adr.py'), '--head', head,
                                     '--base', base or head,
-                                    '--config', str(self.config)], cwd=self.repo, capture_output=True, text=True, timeout=10)
+                                    '--config', str(self.config)], cwd=self.repo, env=product_environment(),
+                                   capture_output=True, text=True, timeout=10)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return json.loads(completed.stdout)
 
@@ -230,7 +233,7 @@ class ConvergenceTests(unittest.TestCase):
         helpers = '\n'.join(re.search(r'^' + name + r'\(\) \{\n.*?^\}', text, re.M | re.S)[0]
                             for name in ('parse_claude_json', 'review_convergence'))
         completed = subprocess.run(['/bin/bash', '-euo', 'pipefail', '-c', helpers + '\nraw=$(cat); review_convergence "$raw" BUG'],
-                                   input=json.dumps(value), env={**os.environ, 'BUREAU_REVIEW_ADR_REFS':json.dumps(index)},
+                                   input=json.dumps(value), env={**product_environment(), 'BUREAU_REVIEW_ADR_REFS':json.dumps(index)},
                                    capture_output=True, text=True, timeout=10)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return completed.stdout.strip()
@@ -294,11 +297,15 @@ pathlib.Path(sys.argv[sys.argv.index('-o')+1]).write_text(json.dumps(result))"""
         (self.repo / '.bureau.json').write_text(json.dumps(self.config))
         capture = self.root / ('capture-' + str(self.workers)); capture.mkdir()
         self.capture = capture
-        completed = subprocess.run(['bash', 'scripts/bureau-worker.sh', 'T-1', 'code-review-pipeline.sh',
-                                    str(self.root / ('worker-' + str(self.workers))), '001-task'],
-                                   cwd=self.repo, env={**self.fixture.env, 'BUREAU_NO_MERGE':'1', 'BUREAU_STOP_REQUESTED':'1',
-                                                      'ADR_CAPTURE':str(capture), 'ADR_RESULT':json.dumps(value or verdict()), **overrides},
-                                   capture_output=True, text=True, timeout=60)
+        try:
+            completed = subprocess.run(['bash', 'scripts/bureau-worker.sh', 'T-1', 'code-review-pipeline.sh',
+                                        str(self.root / ('worker-' + str(self.workers))), '001-task'],
+                                       cwd=self.repo, env={**self.fixture.env, 'BUREAU_NO_MERGE':'1', 'BUREAU_STOP_REQUESTED':'1',
+                                                          'ADR_CAPTURE':str(capture), 'ADR_RESULT':json.dumps(value or verdict()), **overrides},
+                                       capture_output=True, text=True, timeout=scaled_seconds(60))
+        except subprocess.TimeoutExpired as error:
+            self.fail('timeout; ' + wait_limit_text('ADR review worker T-1 code-review-pipeline.sh', 60) + '\n'
+                      + output_text(error.stdout) + output_text(error.stderr))
         # Failed reviews intentionally preserve their diagnostic temp directory.
         # Test cleanup owns only direct children of the resolved platform root.
         for name in re.findall(r'Specialist outputs preserved at ([^\n]+)', completed.stderr):
@@ -429,6 +436,25 @@ os.execv(''' + repr(real_git) + ', [' + repr(real_git) + ', *sys.argv[1:]])\n')
         metadata = list((self.repo / 'logs/provider-runs').glob('*/result.json'))
         self.assertTrue(metadata)
         self.assertTrue(any(json.loads(path.read_text()).get('error') == 'unexpected result fields' for path in metadata))
+
+
+class AdrWaitTests(unittest.TestCase):
+    def test_adr_timeout_reports_scaled_limit_and_partial_output(self):
+        case = PipelineTests()
+        with tempfile.TemporaryDirectory() as directory:
+            case.root = case.repo = Path(directory)
+            case.workers = 0
+            case.config = {}
+            case.fixture = SimpleNamespace(env={})
+            error = subprocess.TimeoutExpired('bash', 180, output=b'partial out\n', stderr=b'partial err')
+            with patch.dict(os.environ, BUREAU_TEST_WAIT_SCALE='3'), \
+                    patch.object(subprocess, 'run', side_effect=error) as run, \
+                    self.assertRaises(AssertionError) as caught:
+                case.review()
+        self.assertEqual(run.call_args.kwargs['timeout'], 180)
+        self.assertEqual(str(caught.exception),
+                         'timeout; ADR review worker T-1 code-review-pipeline.sh: limit 180s (60s x wait scale 3)\n'
+                         'partial out\npartial err')
 
 
 if __name__ == '__main__':
