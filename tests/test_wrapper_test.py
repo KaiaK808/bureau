@@ -16,9 +16,9 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+sys.dont_write_bytecode = True
 from publication_fixture import private_git_homes
 
-sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
 

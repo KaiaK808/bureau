@@ -45,6 +45,13 @@ def function(name, file='bureau-config.sh'):
     return re.search(r'^' + name + r'\(\) \{\n.*?^\}', (SCRIPTS / file).read_text(), re.M | re.S).group(0)
 
 
+def archive_contacted_remote(trace):
+    events = [json.loads(line) for line in trace.splitlines()]
+    if not any(e['event'] == 'start' for e in events):
+        raise ValueError('Missing Git start event')
+    return any(e['event'] == 'child_start' and 'git-upload-archive' in e['argv'][0] for e in events)
+
+
 class ProtectedPathsTests(unittest.TestCase):
     def fixture(self, callback):
         with tempfile.TemporaryDirectory(prefix='protected-paths-') as scratch:
@@ -738,6 +745,15 @@ bureau_publication_prepare || exit $?
             self.assertEqual(events.read_text(), '')
         self.fixture(check)
 
+    def run_archive(self, f, args):
+        # Run the wrapper's exact command and environment against real Git. Keep the agent shim
+        # off the bare server's PATH because it separately denies upload-archive--writer.
+        with patch.dict(os.environ, GITHUB_PROBES), patch.object(boundary.os, 'execve') as execute:
+            boundary.git_wrapper(f.real, f.attempts, {}, ['-C', str(f.repo), 'archive', *args])
+        execute.assert_called_once()
+        _, command, env = execute.call_args.args
+        return subprocess.run(command, cwd=f.repo, env=env, capture_output=True, timeout=10), env
+
     def test_wrapper_denies_archive_exec(self):
         def check(f):
             remote = '--remote=' + str(f.origin)
@@ -753,6 +769,7 @@ bureau_publication_prepare || exit $?
             for index, args in enumerate(([remote, '--exec=git-upload-archive', 'main'],
                                           ['--exec=git-upload-archive', remote, 'main'],
                                           ['--remote', str(f.origin), '--exec', 'git-upload-archive', 'main'],
+                                          ['--exec', '--end-of-options', '--remote=origin', 'main'],
                                           ['--exec=x', '--no-exec', 'HEAD'],
                                           ['--exe=x', remote, 'main'], ['HEAD', '--exec=x'],
                                           ['--mtime=2024-01-02T03:04:05Z', '--exec=x', 'HEAD'], override)):
@@ -763,6 +780,13 @@ bureau_publication_prepare || exit $?
                     self.assertEqual(event['type'], 'agent_publication_denied')
                     self.assertEqual(event['operation'], 'archive')
             self.assertFalse(marker.exists())
+            # Even a missed remote and override must fail before Git starts the helper.
+            with patch.object(boundary, 'archive_options', return_value=(False, False)):
+                blocked, _ = self.run_archive(f, override)
+                remote_read, _ = self.run_archive(f, ['--remote=origin', 'main'])
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertFalse(marker.exists())
+            self.assertNotEqual(remote_read.returncode, 0)
             allowed, events = f.wrapped(['archive', '--format=tar', 'HEAD'], 'local')
             self.assertEqual(allowed.returncode, 0, allowed.stderr)
             self.assertEqual(events.read_text(), '')
@@ -854,18 +878,54 @@ bureau_publication_prepare || exit $?
                 env = boundary.process_env(['git', *args.split()], source)
                 self.assertEqual(env, source if args in remote else {'KEEP': 'ordinary'})
 
+    def require_archive_transport(self, f):
+        version = re.search(r'(\d+)\.(\d+)', f.git('--version'))
+        if tuple(map(int, version.groups())) < (2, 50):
+            self.skipTest('Archive transport comparison requires Git 2.50 or newer')
+        f.git('--git-dir=' + str(f.origin), 'symbolic-ref', 'HEAD', 'refs/heads/main')
+
+    def test_archive_option_separators(self):
+        def check(f):
+            self.require_archive_transport(f)
+            paths = ['--prefix', '--remote=origin', '--exec=notes', '--no-remote']
+            for name in paths:
+                (f.repo / name).write_text(name)
+            f.git('add', '--', *paths)
+            f.git('commit', '-qm', 'test: archive paths after option separators')
+            f.git('push', '-q', 'origin', 'HEAD:main')
+            for separator in ('--', '--end-of-options'):
+                for options, names, expected in (([], ['--prefix', '--remote=origin'], {}),
+                                                 (['--remote=origin'], ['--no-remote'], GITHUB_PROBES),
+                                                 ([], ['--prefix', '--exec=notes'], {})):
+                    args = [*options, 'HEAD', separator, *names]
+                    with self.subTest(args=args):
+                        result, env = self.run_archive(f, args)
+                        self.assertEqual({k: env[k] for k in GITHUB_PROBES if k in env}, expected)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+                            self.assertCountEqual(archive.getnames(), names)
+        self.fixture(check)
+
+    def test_archive_transport_requires_start(self):
+        for trace in ('', '{"event":"version"}'):
+            with self.subTest(trace=trace), self.assertRaisesRegex(ValueError, 'Missing Git start event'):
+                archive_contacted_remote(trace)
+
     def test_archive_transport_matches_git(self):
         def check(f):
-            version = re.search(r'(\d+)\.(\d+)', f.git('--version'))
-            if tuple(map(int, version.groups())) < (2, 50):
-                self.skipTest('Archive transport comparison requires Git 2.50 or newer')
-            f.git('--git-dir=' + str(f.origin), 'symbolic-ref', 'HEAD', 'refs/heads/main')
+            self.require_archive_transport(f)
             trace = f.root / 'archive.trace'
             for args in ('--prefix --exec=git-upload-archive --remote=origin project/ main',
                          '--prefix --remote=origin project/ main', '--prefix --output --remote=notes project/ HEAD',
                          '--remote=origin --no-remote HEAD', '--no-remote --remote=origin HEAD',
                          'HEAD -- --remote=notes', 'HEAD -- --exec=notes', '--output --remote=x HEAD',
                          '--remote=origin HEAD', '--remote origin HEAD', '-o --remote=x HEAD',
+                         '--remote --end-of-options --no-remote HEAD', '--remote -- --no-remote HEAD',
+                         '--remote --end-of-options --remote=origin main', '--remote -- --remote=origin main',
+                         '--exec --end-of-options --exec=git-upload-archive --remote=origin main',
+                         '--exec -- --exec=git-upload-archive --remote=origin main',
+                         '--output --end-of-options --remote=origin main', '--output -- --remote=origin main',
+                         '-o --end-of-options --remote=origin main', '-o -- --remote=origin main',
                          '-ofile --remote=origin main', '--output=file --remote=origin main',
                          '-vo file --remote=origin main', '-vo --remote=origin main',
                          '--out --remote=origin main', '--rem=origin HEAD', '--exe=git-upload-archive --remote=origin main',
@@ -876,8 +936,7 @@ bureau_publication_prepare || exit $?
                     # The remote can reject forwarded options after Git has already connected.
                     subprocess.run([f.real, 'archive', *args.split()], cwd=f.repo, capture_output=True,
                                    env=dict(f.env, GIT_TRACE2_EVENT=str(trace)), timeout=10)
-                    events = map(json.loads, trace.read_text().splitlines())
-                    contacted = any(e['event'] == 'child_start' and 'git-upload-archive' in e['argv'][0] for e in events)
+                    contacted = archive_contacted_remote(trace.read_text())
                     self.assertEqual(boundary.archive_options(args.split())[0], contacted)
         self.fixture(check)
 

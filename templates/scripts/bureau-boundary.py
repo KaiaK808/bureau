@@ -233,7 +233,8 @@ def archive_options(args):
     remote = has_exec = archive_value = False
     args_iter = iter(args)
     for arg in args_iter:
-        if arg == '--': break
+        # A first-pass option consumes its value below, even when it spells a separator.
+        if arg in ('--', '--end-of-options'): break
         name, attached, value = arg.partition('=')
         if name in ('--remote', '--exec', '--output') or arg == '-o':
             if not attached: value = next(args_iter, None)
@@ -364,8 +365,12 @@ def git_wrapper(real, events, identity, args):
     if operation in ('clone', 'fetch', 'pull', 'ls-remote', 'fetch-pack') and any(
             long_option(arg, '--upload-pack', '--exec') or arg.startswith('-u') for arg in rest):
         return deny()
-    if operation == 'archive' and archive_options(rest)[1]:
-        return deny()
+    if operation == 'archive':
+        remote, has_exec = archive_options(rest)
+        if has_exec: return deny()
+        if not remote:
+            # No protocol matches '/'. Even if Git sees a remote here, it cannot start a helper.
+            env['GIT_ALLOW_PROTOCOL'] = '/'
     if operation == 'clone' and any(arg.startswith('-c') or long_option(arg, '--config') for arg in rest): return deny()
     if operation == 'upload-pack':
         # This server helper reads a local repository only; no remote service
