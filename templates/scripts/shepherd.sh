@@ -234,14 +234,12 @@ state_to_pipeline() {
 # or as "label absent" (the shepherd walked on past needs-human). A read that
 # fails is never an empty answer: the caller halts on its code.
 
-# _shepherd_fault_class <file> — the fault class a Linear read left in <file>,
-# or "unknown" when there is none or it is not one of the four names. Only such
-# a name gets through, so no answer text reaches an alert or a comment.
+# _shepherd_fault_class <file> returns a known fault class or "unknown" so no answer text reaches an alert or comment.
 _shepherd_fault_class() {
   local file="${1:-}" value=""
   [ -n "$file" ] && [ -f "$file" ] && value=$(head -1 "$file" 2>/dev/null | tr -d '\r\n' || true)
   case "$value" in
-    no-response | not-json | graphql-errors | no-data) printf '%s' "$value" ;;
+    no-response | not-json | graphql-errors | no-data | rate-limited) printf '%s' "$value" ;;
     *) printf 'unknown' ;;
   esac
 }

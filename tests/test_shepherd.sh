@@ -541,7 +541,7 @@ _use_real_linear_reads() {
   sed -n \
     -e '/^_bureau_linear_classify() {/,/^}/p' -e '/^_bureau_linear_number() {/,/^}/p' \
     -e '/^_bureau_linear_setting() {/,/^}/p'  -e '/^_bureau_linear_record() {/,/^}/p' \
-    -e '/^_bureau_linear_fetch() {/,/^}/p'    -e '/^linear_query() {/,/^}/p' \
+    -e '/^_bureau_linear_fetch() (/,/^)/p'    -e '/^linear_query() {/,/^}/p' \
     -e '/^bureau_issue_snapshot() {/,/^}/p'   -e '/^get_issue_state() {/,/^}/p' \
     -e '/^get_issue_detail() {/,/^}/p'        -e '/^get_issue_branch() {/,/^}/p' \
     -e '/^get_issue_branch_and_comments() {/,/^}/p' -e '/^linear_raw() {/,/^}/p' \
@@ -552,7 +552,7 @@ _use_real_linear_reads() {
   # The stub defines get_issue_state and get_issue_detail itself; the real ones
   # come after it and win.
   for fn in _bureau_linear_fetch:1 get_issue_state:2 get_issue_detail:2 get_issue_branch:2; do
-    [ "$(grep -c "^${fn%:*}() {" "$sb/scripts/bureau-config.sh")" = "${fn#*:}" ] \
+    [ "$(grep -c "^${fn%:*}() [({]" "$sb/scripts/bureau-config.sh")" = "${fn#*:}" ] \
       || { echo "FAIL: the real ${fn%:*} was not appended to the stub config"; return 1; }
   done
   cat >> "$sb/scripts/bureau-config.sh" <<'REC_EOF'
@@ -570,6 +570,7 @@ REC_EOF
   printf '{"data":{"issues":{"nodes":[{%s,"state":{"id":"s5","name":"Build"},"labels":{"nodes":[{"name":"lane-2"},{"name":"needs-human"}]}}]}}}' "$node" | jq '.data.issue = .data.issues.nodes[0]' > "$sb/forms/held"
   printf '{"data":{"issues":{"nodes":[{%s,"state":{"id":"s8","name":"Done"},"labels":{"nodes":[]}}]}}}' "$node" | jq '.data.issue = .data.issues.nodes[0]' > "$sb/forms/done"
   printf '%s' '<html>CANARY-ANSWER 502 Bad Gateway</html>' > "$sb/forms/html"
+  printf '%s' '{"errors":[{"message":"CANARY-ANSWER","extensions":{"code":"RATELIMITED"}}]}' > "$sb/forms/ratelimit"
   cat > "$sb/bin/curl" <<CURL_EOF
 #!/bin/bash
 q="$sb/queue"
@@ -631,10 +632,10 @@ _run_reads() {
   set -e
 }
 
-# _no_fault_files <sb> — the shepherd left no fault file behind in its TMPDIR.
+# Check both the shepherd's fault file and the fetch's response headers.
 _no_fault_files() {
-  if grep -q '^bureau-linear-fault\.' <<< "$(ls "$1/tmp" 2>/dev/null)"; then
-    echo "FAIL: a fault file was left behind in TMPDIR"; ls "$1/tmp"; return 1
+  if grep -Eq '^bureau-linear-(fault|headers)\.' <<< "$(ls "$1/tmp" 2>/dev/null)"; then
+    echo "FAIL a fault or header file was left behind in TMPDIR"; ls "$1/tmp"; return 1
   fi
 }
 
@@ -709,6 +710,34 @@ test_human_label_when_linear_answers() {
   assert_eq "$(tr '\n' ' ' < "$sb2/invocations.log")" "implement-pipeline.sh " "a free ticket runs its stage once" || return 1
   assert_eq "$(tr '\n' ' ' < "$sb2/curl.log")" "build build build build build done " "route and hold checks, then state, label and branch reads" || return 1
   return 0
+}
+
+test_rate_limited_state_read() {
+  local sb issue
+  sb=$(make_sandbox rate_recovered)
+  _use_real_linear_reads "$sb" || return 1
+  issue=$(jq -r '.data.issue.identifier' "$sb/forms/build")
+  : > "$sb/labels.log.alerts"
+  _run_reads "$sb" build ratelimit build build build done -- "$issue"
+  assert_eq "$READS_RC" 0 "the rate-limited state read recovered" || return 1
+  assert_eq "$(cat "$sb/invocations.log")" "implement-pipeline.sh" "the stage ran once" || return 1
+  assert_eq "$(cat "$sb/sleeps.log")" 10 "the free ticket waited only for the rate limit" || return 1
+  assert_eq "$(wc -l < "$sb/labels.log.alerts" | tr -d ' ')" 0 "a recovered rate limit sent an alert" || return 1
+  if grep -q needs-human "$sb/labels.log"; then
+    echo "FAIL a recovered rate limit triggered a human hold"; return 1
+  fi
+  _no_answer_text "$sb" || return 1
+
+  sb=$(make_sandbox rate_exhausted)
+  _use_real_linear_reads "$sb" || return 1
+  BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=15 _run_reads "$sb" build ratelimit -- "$issue"
+  assert_eq "$READS_RC" 27 "the next rate limit wait would exceed the bound" || return 1
+  assert_eq "$(cat "$sb/sleeps.log")" 10 "only the first rate limit wait fits" || return 1
+  [ ! -s "$sb/invocations.log" ] || { echo "FAIL a stage ran without a state"; return 1; }
+  assert_eq "$(grep needs-human "$sb/labels.log")" "+$issue"$'\tneeds-human\tsingle=1' "one needs-human attempt on the halt path" || return 1
+  grep -q 'shepherd halt.*rate-limited' "$sb/labels.log.alerts" || { echo "FAIL halt alert lost the rate limit"; return 1; }
+  grep -q 'reading the state.*rate-limited.*single=1$' "$sb/labels.log.comments" || { echo "FAIL halt comment lost the rate limit"; return 1; }
+  _no_answer_text "$sb"
 }
 
 # Scenario 10: --dry-run with an unusable Linear exits 27, prints no route, writes nothing.
@@ -883,11 +912,16 @@ _nothing_written() {
 
 test_interrupted_read_is_cancelled() {
   local case_ sig queue what sb
-  for case_ in 'INT|build slow|state' 'INT|build build slow|labels' 'INT|build build build slow|branch' 'TERM|build slow|state'; do
+  for case_ in 'INT|build slow|state' 'INT|build build slow|labels' 'INT|build build build slow|branch' 'TERM|build slow|state' \
+               'INT|build ratelimit|rate-limited' 'TERM|build ratelimit|rate-limited'; do
     sig=${case_%%|*}; what=${case_##*|}; queue=${case_#*|}; queue=${queue%|*}
     sb=$(make_sandbox "sig_${sig}_$what")
     _use_real_linear_reads "$sb" || return 1
-    rm -f "$sb/bin/sleep"
+    if [ "$what" = rate-limited ]; then
+      printf '#!/bin/bash\n: > "%s/in-read"\nexec /bin/sleep "$@"\n' "$sb" > "$sb/bin/sleep"
+    else
+      rm -f "$sb/bin/sleep"
+    fi
     printf '%s\n' $queue > "$sb/queue"
     _run_signal "$sb" "$sig" EXP-7
     assert_eq "$READS_RC" 130 "$sig during the $what read: exit" || { cat "$sb/shepherd.err"; return 1; }
@@ -1881,7 +1915,7 @@ OVERLAP
 FAILS=0
 for scenario in test_happy_path test_no_merge test_dry_run test_stuck test_linear_unusable_halts test_block_halts \
                 test_state_read_unusable_halts test_label_read_unusable_halts test_human_label_when_linear_answers \
-                test_dry_run_read_unusable test_read_failure_other_code test_branch_read_unusable_halts \
+                test_rate_limited_state_read test_dry_run_read_unusable test_read_failure_other_code test_branch_read_unusable_halts \
                 test_interrupted_read_is_cancelled test_merge_mode_manual test_review_stop_quiet \
                 test_start_check_failure test_move_failure_halts test_signal_during_wait_and_stage \
                 test_move_confirmed_before_next_stage test_no_state_is_bounded test_relative_worktree test_merge_gate test_spec_capacity_wait test_file_overlap_wait; do
