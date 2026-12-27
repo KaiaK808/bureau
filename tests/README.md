@@ -4,7 +4,7 @@ Shell-based smoke tests for the pipeline scripts under `templates/scripts/`.
 
 ## Prompt goldens
 
-Run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally from the repository root after changing template wording. Optional arguments select exact repository-relative paths. Offline captures inherit only `PATH`, `HOME` and `LANG` from the caller. The guard and updater give each capture a private `TMPDIR` outside the checkout. If a capture changes a frozen field, the updater names the field and stops before writing any file. Review that change by hand. Paths below are relative to `tests/fixtures/`.
+Run `BUREAU_UPDATE_GOLDENS=1 python3 -B tests/update_goldens.py` locally from the repository root after changing template wording. Optional arguments select exact repository-relative paths. Offline captures inherit only `PATH`, `HOME`, `LANG` and `BUREAU_TEST_WAIT_SCALE` from the caller. The capture harness uses the scale for the ADR review. Each generator has a fixed 240-second capture limit to stop hangs. The guard and updater give each capture a private `TMPDIR` outside the checkout. If a capture changes a frozen field, the updater names the field and stops before writing any file. Review that change by hand. Paths below are relative to `tests/fixtures/`.
 
 | Fixture | Regenerated text | Frozen comparisons |
 |---|---|---|
@@ -131,6 +131,8 @@ and the same fallback estimates as sharding. `BUREAU_TEST_FILE_TIMEOUT` override
 all file deadlines with a positive integer in seconds. Expiry prints `TIMEOUT`,
 sends TERM then KILL after one second, counts a failure and continues. Background
 group members are stopped even after a successful test.
+
+The runner exports `BUREAU_TEST_WAIT_SCALE` for each file as its deadline divided by its estimated runtime, clamped to 1 through 3. It scales the labelled dispatcher lane start, QA worker, convergence negative control and ADR review waits. It also scales the 90-second ADR negative control limit and the 180-second limit for golden commands that can reach the ADR review. Product scripts never read the variable. `test_wait_scale_boundary.sh` rejects any mention under `templates/` or `scripts/`. The harness strips the variable in `tests/process_helpers.py` (`product_environment()`), `tests/lib/harness.sh` (`run_pipeline`) and `tests/lib/pr5-interrupt.sh` (`_pr5_env` and `pr5_shepherd_start`). Other launches can inherit it. Direct runs keep the original limits when the variable is unset and reject values outside the finite range 1 through 3.
 
 Test files start with default SIGINT, SIGQUIT and SIGHUP dispositions, so starting
 the suite in the background or under `nohup` no longer changes results. The

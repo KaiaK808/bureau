@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from process_helpers import product_environment
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT/'templates/scripts'
 CANARY = 'A narrow runner cap required dividing the private canary pass.'
@@ -41,7 +43,7 @@ linear_raw() { printf '%s' "$1" > "$PAYLOAD"; echo '{"data":{"commentCreate":{"s
 
     def run_shell(self, source, value):
         result = subprocess.run(['bash', '-euo', 'pipefail', '-c', self.helpers + '\n' + source],
-                                env={**os.environ, 'RAW':value, 'PAYLOAD':str(self.root/'payload.json'),
+                                env={**product_environment(), 'RAW':value, 'PAYLOAD':str(self.root/'payload.json'),
                                      '_BUREAU_SCRIPTS_DIR':str(SCRIPTS), 'ISSUE':'TEAM-712', 'BRANCH':'001-test', 'SPEC_DIR':'specs/001-test',
                                      'UPSTREAM_LINK':'https://example.invalid/commit/1', 'LLM_NOTE':'', 'BUREAU_DRY_RUN':'0',
                                      'GOVERNANCE_ERROR':'', 'PROJECTION_INPUT':str(self.root/'projection-input')},

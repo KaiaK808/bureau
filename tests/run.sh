@@ -3,7 +3,7 @@
 # BUREAU_TEST_SHARD=i/n (1-based) selects a balanced share of the selected tests.
 # BUREAU_TEST_MANIFEST=path restricts discovery before sharding (names with # comments).
 # Sharding uses Python 3 and shard-weights.tsv; --list prints files without running.
-# BUREAU_TEST_FILE_TIMEOUT overrides weighted deadlines; BUREAU_TEST_TIMINGS saves TSV.
+# BUREAU_TEST_FILE_TIMEOUT overrides weighted deadlines; BUREAU_TEST_TIMINGS saves TSV. The runner exports BUREAU_TEST_WAIT_SCALE for labelled waits.
 # Runs locally and in CI (.github/workflows/test.yml).
 # Spec admission/number allocation coverage is registered by discovery below:
 # test_in_flight_count.sh, test_shepherd.sh, test_spec_number_alloc.sh,

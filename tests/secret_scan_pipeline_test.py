@@ -11,6 +11,7 @@ from unittest.mock import patch
 import review_merge_test as review
 import semgrep_pipeline_test as shared
 from secret_rules_test import fake_keys
+from process_helpers import product_environment
 
 
 class SecretReviewTests(unittest.TestCase):
@@ -196,7 +197,7 @@ jq() {
 }
 '''
         script += self.block + '\nprintf \'%s\\n\' "$SECRETS_BLOCKED" "$SECRETS_REVIEW_NOTE"\n'
-        environment = {**os.environ, 'SECRET_OUTPUT': output, 'REVIEW_BASE': self.base, 'REVIEW_HEAD': self.head,
+        environment = {**product_environment(), 'SECRET_OUTPUT': output, 'REVIEW_BASE': self.base, 'REVIEW_HEAD': self.head,
                        'REVIEW_TMP': str(self.root), 'SCRIPT_REPO': str(self.root)}
         environment.pop('SECRET_FLAG_OVERRIDE', None)
         if flag is not None:
@@ -291,7 +292,7 @@ jq() {
         for value in ('c' * 40, 'c' * 64, 'c' * 41, 'c' * 40 + '\n', 'c' * 64 + '\n'):
             with self.subTest(length=len(value)):
                 process = subprocess.run(['/bin/bash', '-c', line],
-                    env={**os.environ, 'PR_REFS': json.dumps(dict(headRefOid=value))},
+                    env={**product_environment(), 'PR_REFS': json.dumps(dict(headRefOid=value))},
                     capture_output=True, text=True, timeout=10)
                 self.assertEqual(process.returncode, 0 if len(value) in (40, 64) else 18)
 

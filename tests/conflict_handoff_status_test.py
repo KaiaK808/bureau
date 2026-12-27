@@ -6,6 +6,7 @@ import importlib.util, json, os, subprocess, sys, tempfile, uuid
 from pathlib import Path
 
 import git_maintenance
+from process_helpers import product_environment
 
 scripts = (Path(__file__).resolve().parent.parent / "templates/scripts") if len(sys.argv) < 2 else Path(sys.argv[1]).resolve()
 spec = importlib.util.spec_from_file_location('handoff_evidence', scripts/'bureau-evidence.py')
@@ -63,7 +64,7 @@ merge_origin_main_or_abort T-1 'Code Review' || rc=$?
 printf 'enclosing-exit=%s\n' "$rc" >> "$TRACE"
 exit "$rc"
 """
-    env={**os.environ,'PATH':str(boundary_bin)+os.pathsep+os.environ['PATH'],'SOURCE_CONFIG':str(scripts/'bureau-config.sh'),'BUREAU_CONFIG':str(repo/'.bureau.json'),'BRANCH':'feature',
+    env={**product_environment(),'PATH':str(boundary_bin)+os.pathsep+os.environ['PATH'],'SOURCE_CONFIG':str(scripts/'bureau-config.sh'),'BUREAU_CONFIG':str(repo/'.bureau.json'),'BRANCH':'feature',
          'BUREAU_RUN_ID':run,'BUREAU_STAGE_ATTEMPT_ID':attempt,'BUREAU_DRY_RUN':'0','TRACE':str(trace)}
     result=subprocess.run(['/bin/bash','-c',shell],cwd=repo,env=env,capture_output=True,text=True,timeout=30)
     store.end_attempt(run,attempt,result.returncode,head)

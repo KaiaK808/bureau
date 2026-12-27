@@ -114,7 +114,8 @@ class HoldAnswersTests(unittest.TestCase):
             path = binary / name
             path.write_text('#!/bin/bash\necho unexpected-external-command >> "$BUREAU_HOLD_FIXTURE.forbidden"\nexit 88\n')
             path.chmod(0o755)
-        self.env = {**os.environ, 'BUREAU_CONFIG': str(self.repo / '.bureau.json'),
+        from process_helpers import product_environment
+        self.env = {**product_environment(), 'BUREAU_CONFIG': str(self.repo / '.bureau.json'),
                     'BUREAU_ENV_FILE': str(self.repo / '.env'), 'BUREAU_HOLD_FIXTURE': str(self.fixture),
                     'BUREAU_HOLD_TEST_DRIVER': str(Path(__file__).resolve()),
                     'GIT_CEILING_DIRECTORIES': str(self.base), 'TMPDIR': str(self.base),

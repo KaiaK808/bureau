@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 
 import git_maintenance
-from process_helpers import process_running, running_processes
+from process_helpers import process_running, running_processes, product_environment
 from publication_fixture import private_git_homes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +35,7 @@ class ConflictTests(unittest.TestCase):
         boundary_bin = self.root / 'boundary-bin'
         install_boundary_gh(boundary_bin)
         self.comments = self.root / 'linear-comments'
-        self.env = {**os.environ, 'PATH': str(boundary_bin) + os.pathsep + os.environ['PATH'], 'BUREAU_CONFIG': str(self.config), 'BUREAU_ENV_FILE': str(self.root / 'no-env'),
+        self.env = {**product_environment(), 'PATH': str(boundary_bin) + os.pathsep + os.environ['PATH'], 'BUREAU_CONFIG': str(self.config), 'BUREAU_ENV_FILE': str(self.root / 'no-env'),
                     **private_git_homes(self.root), 'PYTHONDONTWRITEBYTECODE': '1', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
         for key in ('BUREAU_DRY_RUN', 'BUREAU_RUN_ID', 'BUREAU_STAGE_ATTEMPT_ID', 'BUREAU_ACTIVE_ENTRY', 'BUREAU_CALLER_STOP'):
             self.env.pop(key, None)

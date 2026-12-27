@@ -100,10 +100,8 @@ export -n _BUREAU_ENV_PYTHON
 # in tests/unit/test_pipeline_env_read.py fails when a script starts reading a
 # name that is on neither side.
 #
-# Allow the four BUREAU_LINEAR_RETRY* keys (retry count and the three
-# waits of a Linear fetch). They are NOT on the numeric list: their values stay
-# digits with a possible leading zero, and _bureau_linear_number in
-# bureau-config.sh checks each one before it can reach an arithmetic context.
+# Allow BUREAU_LINEAR_RETRIES, the three retry waits and BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT (total rate limit sleep per fetch).
+# Keep these off the numeric list so _bureau_linear_number can validate digits with leading zeros before arithmetic.
 # Allow BUREAU_LINEAR_MAX_TIME and BUREAU_LINEAR_CONNECT_TIMEOUT (the
 # time limit of one Linear request) on the same terms.
 # BUREAU_POST_IMPLEMENT_TIMEOUT (the limit of repo.post_implement_command) sits
@@ -125,6 +123,7 @@ bureau_env_key_allowed() {
     BUREAU_NO_MERGE | BUREAU_STOP_REQUESTED | \
     BUREAU_LINEAR_RETRIES | BUREAU_LINEAR_RETRY_WAIT_1 | \
     BUREAU_LINEAR_RETRY_WAIT_2 | BUREAU_LINEAR_RETRY_WAIT_3 | \
+    BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT | \
     BUREAU_LINEAR_MAX_TIME | BUREAU_LINEAR_CONNECT_TIMEOUT | \
     BUREAU_MODEL_[A-Z]* | BUREAU_RUNNER_[A-Z]* | BUREAU_CODEX_MODEL_[A-Z]*)
       return 0

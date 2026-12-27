@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from process_helpers import process_group_running
+from process_helpers import WAIT_SCALE_VARIABLE, process_group_running
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,21 +130,22 @@ def prompt_update(name, captured):
     return serialize(name, updated).encode('utf-8')
 
 
-def destination(name):
-    path = ROOT / name
+def destination(name, *, root=None):
+    path = (ROOT if root is None else root) / name
     if name not in GENERATORS or path.resolve() != path or path.is_symlink():
         raise ValueError(f'not an allowlisted golden: {name}')
     return path
 
 
-def targets(args):
-    if 'CI' in os.environ or 'GITHUB_ACTIONS' in os.environ:
+def targets(args, env=None, *, root=None):
+    env = os.environ if env is None else env
+    if 'CI' in env or 'GITHUB_ACTIONS' in env:
         raise ValueError('refusing to update goldens under CI or GITHUB_ACTIONS')
-    if os.environ.get('BUREAU_UPDATE_GOLDENS') != '1':
+    if env.get('BUREAU_UPDATE_GOLDENS') != '1':
         raise ValueError('set BUREAU_UPDATE_GOLDENS=1 to update goldens')
     names = list(dict.fromkeys(args or GENERATORS))
     for name in names:
-        destination(name)
+        destination(name, root=root)
     return names
 
 
@@ -188,7 +189,7 @@ def capture_directory(checkout, parent=None):
 
 
 def capture_environment(scratch):
-    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG') if k in os.environ}
+    env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', WAIT_SCALE_VARIABLE) if k in os.environ}
     return dict(env, TMPDIR=scratch, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
                 GIT_ALLOW_PROTOCOL='file', PYTHONDONTWRITEBYTECODE='1')
 
@@ -239,6 +240,7 @@ def capture_one(directory, name, parent=None):
         with subprocess.Popen([sys.executable, '-B', '-c', command, name], cwd=directory,
                               env=capture_environment(scratch), stdout=output, start_new_session=True) as process:
             try:
+                # The ADR review takes at most 180 seconds at the maximum scale.
                 process.communicate(timeout=240)
             finally:
                 # End the whole group after a clean exit too, before the scratch root is removed.

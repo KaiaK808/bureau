@@ -18,6 +18,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from process_helpers import product_environment
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
 spec = importlib.util.spec_from_file_location('boundary', SCRIPTS / 'bureau-boundary.py')
@@ -31,7 +33,7 @@ class Fixture:
         self.repo, self.origin = self.root / 'work tree', self.root / 'origin.git'
         self.repo.mkdir()
         self.real = shutil.which('git')
-        self.env = {k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
+        self.env = {k:v for k,v in product_environment().items() if not k.startswith('GIT_')}
         (self.root / 'xdg').mkdir()
         self.env.update(HOME=str(self.root), GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                         XDG_CONFIG_HOME=str(self.root / 'xdg'),
@@ -2529,7 +2531,7 @@ bureau_without_secrets() {
                 with self.subTest(provider=provider, after=after, attempt=attempt):
                     marker.unlink(missing_ok=True)
                     result = subprocess.run(['/bin/bash', '-c', script], capture_output=True, text=True, timeout=10,
-                                            env={**os.environ, 'FIXTURE_PROVIDER':str(provider), 'FIXTURE_AFTER':str(after),
+                                            env={**product_environment(), 'FIXTURE_PROVIDER':str(provider), 'FIXTURE_AFTER':str(after),
                                                  'FIXTURE_ATTEMPT':str(attempt), 'FIXTURE_PROTECTED':str(protected),
                                                  'FIXTURE_HOLD':str(marker)})
                     self.assertEqual(result.returncode, expected, result.stderr)
@@ -2567,7 +2569,7 @@ _implement_process_checkpoint() { :; }
 push_if_ahead() { test -f validated && : > published; }
 ''' + install + '\nresult=$(run_stage_for implement fixture)\n'
             proc = subprocess.Popen(['/bin/bash', '-c', script],
-                env={**os.environ, 'FIXTURE_ROOT':str(root), 'FIXTURE_PYTHON':sys.executable},
+                env={**product_environment(), 'FIXTURE_ROOT':str(root), 'FIXTURE_PYTHON':sys.executable},
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
             try:
                 deadline = time.monotonic() + 10
@@ -2609,7 +2611,7 @@ mark_needs_human() { printf human > "$FIXTURE_HUMAN"; }
                 with self.subTest(code=code):
                     marker.unlink(missing_ok=True); output.unlink(missing_ok=True)
                     result = subprocess.run(['/bin/bash', '-c', script], capture_output=True, text=True, timeout=10,
-                                            env={**os.environ, 'FIXTURE_REFRESH':str(code), 'FIXTURE_HUMAN':str(marker),
+                                            env={**product_environment(), 'FIXTURE_REFRESH':str(code), 'FIXTURE_HUMAN':str(marker),
                                                  'BUREAU_MERGE_GATE_REPORT':str(output)})
                     self.assertEqual(result.returncode, code, result.stderr)
                     self.assertEqual(marker.exists(), code == 17)

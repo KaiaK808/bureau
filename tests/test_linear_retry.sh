@@ -49,11 +49,14 @@ EOF
 write_config
 
 # --- stubs ------------------------------------------------------------------------
-mkdir -p "$SB/bin" "$SB/forms"
+mkdir -p "$SB/bin" "$SB/forms" "$SB/header files"
 HEALTHY='{"data":{"viewer":{"id":"V1"},"issue":{"branchName":"feat/x","comments":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}},"issues":{"nodes":[{"id":"UUID-1","identifier":"EXP-1","title":"T","description":"D","branchName":"feat/x","state":{"id":"s5","name":"Build"},"labels":{"nodes":[]},"comments":{"nodes":[]},"inverseRelations":{"nodes":[]},"priority":1,"createdAt":"2026-09-01T00:00:00Z"}]},"issueLabels":{"nodes":[{"id":"L1","team":{"key":"EXP"}}]},"commentCreate":{"success":true},"issueUpdate":{"success":true},"issueAddLabel":{"success":true},"issueRemoveLabel":{"success":true}}}'
 printf '%s' "$HEALTHY"                                                  > "$SB/forms/healthy"
 printf '%s' '{"data":{"issues":{"nodes":[]}}}'                          > "$SB/forms/nothing"
 printf '%s' '{"errors":[{"message":"CANARY-ANSWER boom"}],"data":null}' > "$SB/forms/errors"
+printf '%s' '{"errors":[{"message":"first"},{"message":"CANARY-ANSWER","extensions":{"code":"RATELIMITED"}}],"data":null}' > "$SB/forms/ratelimit"
+printf '%s' '{"errors":{"extensions":{"code":"RATELIMITED"}}}' > "$SB/forms/nonarray"
+cat "$SB/forms/ratelimit" "$SB/forms/healthy" > "$SB/forms/multiple"
 printf '%s' '<html>CANARY-ANSWER 502 Bad Gateway</html>'               > "$SB/forms/html"
 printf '%s' ''                                                          > "$SB/forms/empty"
 printf '%s' '   '                                                       > "$SB/forms/blank"
@@ -76,6 +79,7 @@ printf '{"data":{"issues":{"nodes":[{"id":"UUID-1","identifier":"EXP-1","labels"
 
 # curl: plays $SB/queue, one entry per call; the last line repeats. An entry is a form name,
 # optionally with the HTTP status after '@' (default 200; '@none' prints no status line).
+# A suffix like :7 supplies Retry-After in the final header block. Use :2|7 for two fields.
 # 'connfail' fails the connection (7), 'hang' is a request cut off by --max-time (28),
 # 'partial' prints a healthy body and then fails (18). Logs
 # each payload and the time limits curl was given. The status line comes from
@@ -85,19 +89,34 @@ cat > "$SB/bin/curl" <<EOF
 q="$SB/queue"
 entry=\$(head -1 "\$q")
 if [ "\$(wc -l < "\$q")" -gt 1 ]; then tail -n +2 "\$q" > "\$q.tmp" && mv "\$q.tmp" "\$q"; fi
+delay=""
+case "\$entry" in *:*) delay="\${entry#*:}"; entry="\${entry%%:*}" ;; esac
 form="\${entry%@*}"; status=200
 case "\$entry" in *@*) status="\${entry##*@}" ;; esac
-prev=""; payload=""; mt="-"; ct="-"
+prev=""; payload=""; mt="-"; ct="-"; headers=""
 for a in "\$@"; do
-  case "\$prev" in -d) payload="\$a" ;; --max-time) mt="\$a" ;; --connect-timeout) ct="\$a" ;; esac
+  case "\$prev" in -d) payload="\$a" ;; -D) headers="\$a" ;; --max-time) mt="\$a" ;; --connect-timeout) ct="\$a" ;; esac
   prev="\$a"
 done
+if [ -n "\$headers" ]; then
+  printf '%s\n' "\$headers" >> "$SB/headers.log"
+  {
+    printf 'HTTP/1.1 100 Continue\r\nRetry-After: 17\r\nRetry-After: 19\r\n\r\nHTTP/2 %s\r\n' "\$status"
+    case "\$delay" in
+      *'|'*) printf 'Retry-After: %s\r\n' "\${delay%%|*}"; delay="\${delay#*|}" ;;
+    esac
+    [ -z "\$delay" ] || printf 'rEtRy-AfTeR:\t%s \r\n' "\$delay"
+    printf '\r\n'
+  } > "\$headers"
+fi
 printf '%s\n' "\$payload" | tr '\n' ' ' >> "$SB/curl.log"; echo >> "$SB/curl.log"
 printf '%s %s\n' "\$mt" "\$ct" >> "$SB/limits.log"
 [ "\$form" = connfail ] && exit 7
 if [ "\$form" = hang ]; then "$REPO_ROOT/tests/lib/curl-writeout.sh" 000 "\$@"; exit 28; fi
 # 'partial': a healthy-looking body, then curl fails (18: transfer cut short).
 if [ "\$form" = partial ]; then cat "$SB/forms/healthy"; "$REPO_ROOT/tests/lib/curl-writeout.sh" 200 "\$@"; exit 18; fi
+if [ "\$form" = partialrate ]; then cat "$SB/forms/ratelimit"; exit 18; fi
+if [ "\$form" = failed ]; then "$REPO_ROOT/tests/lib/curl-writeout.sh" "\$status" "\$@"; exit 18; fi
 cat "$SB/forms/\$form"
 [ "\$status" = none ] || "$REPO_ROOT/tests/lib/curl-writeout.sh" "\$status" "\$@"
 EOF
@@ -109,12 +128,13 @@ queue() { printf '%s\n' "$@" > "$SB/queue"; }
 # helper <snippet>: runs the snippet with the real config sourced, under /bin/bash and
 # `set -uo pipefail`; sets OUT, ERR, RC, CALLS (curl calls) and SLEEPS (waits, space-separated).
 helper() {
-  rm -f "$SB/curl.log" "$SB/sleeps.log" "$SB/fault" "$SB/limits.log"
+  rm -f "$SB/curl.log" "$SB/sleeps.log" "$SB/fault" "$SB/limits.log" "$SB/headers.log"
   set +e
   OUT=$(cd "$SB" && PATH="$SB/bin:$PATH" LINEAR_API_KEY="lin_api_KEYCANARY" \
     _BUREAU_LINEAR_FAULT_FILE="$SB/fault" /bin/bash -c "
       set -uo pipefail
       source '$SCRIPTS/bureau-config.sh'
+      export TMPDIR='$SB/header files'
       $1" 2>"$SB/err")
   RC=$?
   set -e
@@ -122,6 +142,9 @@ helper() {
   CALLS=0; [ -f "$SB/curl.log" ] && CALLS=$(wc -l < "$SB/curl.log" | tr -d ' ')
   SLEEPS=""; [ -f "$SB/sleeps.log" ] && SLEEPS=$(tr '\n' ' ' < "$SB/sleeps.log" | sed 's/ $//')
   case "$OUT$ERR" in *CANARY-ANSWER*|*KEYCANARY*) fail "answer text or the key reached a message" ;; esac
+  # On macOS the system Python launcher caches its lookup in xcrun_db.
+  rm -f "$SB/header files/xcrun_db"
+  [ -z "$(ls -A "$SB/header files")" ] || fail "a fetch left a header file in TMPDIR"
 }
 expect() {  # rc calls sleeps label
   [ "$RC" = "$1" ] || fail "$4: exit $RC, wanted $1"
@@ -132,6 +155,7 @@ FETCH='linear_query "{ viewer { id } }"'
 
 # --- classification: every broken form gets its own name ------------------------------
 for pair in connfail:no-response empty:no-response blank:no-response html:not-json twojson:not-json \
+            multiple:not-json nonarray:graphql-errors \
             errors:graphql-errors datanull:no-data array:no-data; do
   queue "${pair%%:*}"
   BUREAU_LINEAR_RETRIES=0 helper "$FETCH"
@@ -198,6 +222,187 @@ echo "PASS retries and waits are set from env or .bureau.json, 0 is valid, 010 i
 _BUREAU_LINEAR_SINGLE_ATTEMPT=1 helper "$FETCH"
 expect 27 1 "" "halt path"
 echo "PASS a halt path makes one attempt and waits for nothing"
+
+# Rate limits have their own sleep budget and their own position on the ladder.
+queue ratelimit@429:7 healthy
+BUREAU_LINEAR_RETRIES=0 helper "$FETCH"
+expect 0 2 "7" "Retry-After with retries disabled"
+[ "$OUT" = "$HEALTHY" ] && [ ! -e "$SB/fault" ] || fail "a recovered rate limit changed the answer or recorded a fault"
+case "$ERR" in *rate-limited*7s*893s*) ;; *) fail "rate limit did not report the wait and remaining budget" ;; esac
+header_path=$(head -1 "$SB/headers.log")
+case "$header_path" in "$SB/header files/"*) ;; *) fail "curl did not dump headers in TMPDIR" ;; esac
+[ "$(cat "$SB/headers.log")" = "$(printf '%s\n%s' "$header_path" "$header_path")" ] || fail "the attempts did not share one header file"
+
+for form in ratelimit@200 ratelimit@400 ratelimit@none partialrate failed@429 empty@429 html@429 healthy@429; do
+  queue "$form" healthy
+  BUREAU_LINEAR_RETRIES=0 helper "$FETCH"
+  expect 0 2 "10" "rate limit from $form without Retry-After"
+done
+queue 'ratelimit@429:2|9999' 'ratelimit@429:2, 9999' healthy
+helper "$FETCH"
+expect 0 3 "10 30" "conflicting Retry-After fields and comma-separated values use the ladder"
+queue 'ratelimit@429:2|2' healthy
+helper "$FETCH"
+expect 0 2 "2" "identical Retry-After fields agree despite conflicts in the interim response"
+queue ratelimit@429 ratelimit@429:7 healthy
+helper "$FETCH"
+expect 0 3 "10 7" "interim headers supply neither a delay nor a conflict in the final response"
+queue 'ratelimit@429:Thu, 01 Jan 1970 00:00:00 GMT' 'ratelimit@429:CANARY-ANSWER' ratelimit@429 ratelimit@429 healthy
+helper "$FETCH"
+expect 0 5 "10 30 60 60" "invalid or absent Retry-After uses the rate limit ladder"
+queue ratelimit@429:7 ratelimit@429 healthy
+BUREAU_LINEAR_RETRY_WAIT_2=4 helper "$FETCH"
+expect 0 3 "7 4" "after Retry-After the next rate limit uses wait_2"
+queue ratelimit@429:7 healthy
+helper "mktemp() { return 1; }; $FETCH"
+expect 0 2 "10" "header file unavailable"
+[ ! -e "$SB/headers.log" ] || fail "curl received -D after mktemp failed"
+echo "PASS HTTP 429 or a RATELIMITED error waits quietly using only the final response headers"
+
+{
+  for ((i=0; i<40; i++)); do echo ratelimit@429; done
+  echo healthy
+} > "$SB/queue"
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=45 helper "$FETCH"
+expect 27 3 "10 30" "rate limit would exceed the remaining budget"
+[ -z "$OUT" ] && [ "$(cat "$SB/fault")" = rate-limited ] || fail "exhausted rate limit did not record its fault"
+case "$ERR" in *rate-limited*45s*) ;; *) fail "give-up message did not name the bound" ;; esac
+queue ratelimit@429:120 healthy
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=60 helper "$FETCH"
+expect 27 1 "" "Retry-After exceeds the bound"
+queue ratelimit@429:86400 healthy
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=3600 helper "$FETCH"
+expect 27 1 "" "a long delta exceeds even the largest bound"
+queue ratelimit@429:0 ratelimit@429:0 ratelimit@429:0 ratelimit@429:0 healthy
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=3 BUREAU_LINEAR_RETRY_WAIT_1=0 BUREAU_LINEAR_RETRY_WAIT_2=0 BUREAU_LINEAR_RETRY_WAIT_3=0 helper "$FETCH"
+expect 27 4 "1 1 1" "zero waits still spend at least one second"
+queue ratelimit@429 ratelimit@429 healthy
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=2 BUREAU_LINEAR_RETRY_WAIT_1=0 BUREAU_LINEAR_RETRY_WAIT_2=0 helper "$FETCH"
+expect 0 3 "1 1" "zero ladder delays without Retry-After still cost one second each"
+queue ratelimit@429:7 html healthy
+BUREAU_LINEAR_RETRIES=0 helper "$FETCH"
+expect 27 2 "7" "ordinary retries disabled after a rate limit"
+[ "$(cat "$SB/fault")" = not-json ] || fail "the final ordinary fault was lost"
+queue html ratelimit@429:7 healthy
+helper "$FETCH"
+expect 0 3 "10 7" "rate limit after an ordinary fault"
+queue ratelimit@429:7 html ratelimit@429 html healthy
+BUREAU_LINEAR_RETRIES=2 BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=37 helper "$FETCH"
+expect 0 5 "7 10 30 30" "interleaved retries keep both counters independent"
+queue ratelimit@429:7 healthy
+_BUREAU_LINEAR_SINGLE_ATTEMPT=1 helper "$FETCH"
+expect 27 1 "" "rate limit on the halt path"
+queue ratelimit@429:7 healthy
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=0 helper "$FETCH"
+expect 27 1 "" "zero rate limit budget"
+echo "PASS rate limit waits are bounded, independent of ordinary retries and disabled on halt paths"
+
+write_config '.linear.retry.rate_limit_max_wait = 5'
+queue ratelimit@429:7 healthy
+helper "$FETCH"
+expect 27 1 "" "rate limit bound from .bureau.json"
+queue ratelimit@429:7 healthy
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=7 helper "$FETCH"
+expect 0 2 "7" "environment overrides the configured bound"
+queue ratelimit@429:7 healthy
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT="x[\$(touch $SB/pwned)]" helper "$FETCH"
+expect 27 1 "" "hostile bound falls back to .bureau.json"
+[ ! -e "$SB/pwned" ] || fail "rate limit setting was executed"
+case "$ERR" in *"warning: BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT ignored"*) ;; *) fail "invalid bound did not warn by key" ;; esac
+case "$ERR" in *touch*|*pwned*) fail "the warning repeated the hostile bound" ;; esac
+write_config '.linear.retry.rate_limit_max_wait = 3601'
+queue ratelimit@429:7 healthy
+helper "$FETCH"
+expect 0 2 "7" "out-of-range configured bound falls back to default"
+case "$ERR" in *3601*) fail "the warning exposed the configured value" ;; *"warning: .linear.retry.rate_limit_max_wait ignored"*893s*) ;; *) fail "bad configured bound did not warn by path and use the default" ;; esac
+write_config
+printf 'BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=006\n' > "$SB/.env"
+queue ratelimit@429:7 healthy
+helper "bureau_load_env '$SB/.env'; $FETCH"
+expect 27 1 "" "rate limit bound from .env"
+rm -f "$SB/.env"
+queue healthy
+BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=junk helper "$FETCH"
+expect 0 1 "" "healthy fetch skips the rate limit setting"
+[ -z "$ERR" ] || fail "a healthy answer produced a diagnostic"
+echo "PASS the rate limit bound loads lazily from the environment, .env and .bureau.json and warns only by key"
+
+traced_fetch() {
+  BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT=CANARY-BOUND helper "
+    trap ': caller' EXIT INT TERM HUP
+    before=\$(trap -p EXIT INT TERM HUP)
+    set -x
+    $FETCH
+    rc=\$?
+    case \$- in *x*) ;; *) exit 91 ;; esac
+    set +x
+    [ \"\$before\" = \"\$(trap -p EXIT INT TERM HUP)\" ] || exit 92
+    exit \"\$rc\""
+  case "$ERR" in *CANARY-BOUND*|*CANARY-HEADER*) fail "the trace exposed a rejected setting or header" ;; esac
+  case "$ERR" in *"warning: BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT ignored"*rate-limited*) ;; *) fail "tracing lost the ordinary diagnostics" ;; esac
+}
+queue ratelimit@429:CANARY-HEADER healthy
+traced_fetch
+expect 0 2 "10" "recovery preserves caller traps and tracing"
+queue ratelimit@429:9999
+traced_fetch
+expect 27 1 "" "exhaustion preserves caller traps and tracing"
+echo "PASS traced fetches keep answers, headers and rejected settings private and preserve caller traps and tracing"
+
+# A conditional caller can consume a numeric exit status even under set -e.
+queue ratelimit@429:60
+python3 - "$SB" "$SCRIPTS/bureau-config.sh" <<'PY'
+import os, signal, subprocess, sys, time
+from pathlib import Path
+
+sb = Path(sys.argv[1])
+script = '''
+source "$1"
+set -e
+if linear_query dummy; then
+  echo success
+else
+  echo "rc=$?"
+fi
+echo continued
+'''
+def default_int():
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+def test_conditional_fetch_sigint(phase, command):
+    directory = sb / phase
+    directory.mkdir()
+    marker = directory / 'in-flight'
+    stub = directory / command
+    stub.write_text('#!/bin/bash\n: > "$MARKER"\nexec /bin/sleep 120\n')
+    stub.chmod(0o755)
+    env = dict(os.environ, PATH=f"{directory}:{sb}/bin:" + os.environ['PATH'],
+               TMPDIR=str(sb / 'header files'), MARKER=str(marker), LINEAR_API_KEY='dummy',
+               BUREAU_LINEAR_RATE_LIMIT_MAX_WAIT='60')
+    proc = subprocess.Popen(['/bin/bash', '-c', script, 'caller', sys.argv[2]], cwd=sb, env=env,
+                            start_new_session=True, preexec_fn=default_int, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not marker.exists():
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                sys.exit(f'FAIL conditional fetch never reached the {phase}')
+            time.sleep(.05)
+        os.killpg(proc.pid, signal.SIGINT)
+        out, err = proc.communicate(timeout=60)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+    if command == 'sleep' and 'linear rate-limited, retrying in 60s' not in err:
+        sys.exit('FAIL conditional fetch did not reach the rate-limit wait')
+    if 'continued' in out or proc.returncode != -signal.SIGINT:
+        sys.exit(f'FAIL conditional fetch during {phase} did not terminate by SIGINT (status {proc.returncode})')
+    print(f'PASS SIGINT ends a conditional fetch during a {phase}')
+
+test_conditional_fetch_sigint('request', 'curl')
+test_conditional_fetch_sigint('rate-limit wait', 'sleep')
+PY
 
 # --- every caller hands 27 on ----------------------------------------------------------
 queue errors
@@ -436,13 +641,20 @@ class H(http.server.BaseHTTPRequestHandler):
         if mode == "hang":
             time.sleep(5)
         body = BODY + b"\x00" if mode == "nul" else BODY
-        self.send_response(500 if mode == "status500" else 200)
+        if mode == "ratelimit-once" and not self.server.limited:
+            self.server.limited = True
+            body = b'{"errors":[{"message":"CANARY-ANSWER","extensions":{"code":"RATELIMITED"}}]}'
+            self.send_response(429)
+            self.send_header("Retry-After", "7")
+        else:
+            self.send_response(500 if mode == "status500" else 200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
+    limited = False
     def server_bind(self):
         # HTTPServer.server_bind resolves the host name (socket.getfqdn), which can hang
         # for a long time on macOS CI runners; the name is never used here.
@@ -454,7 +666,7 @@ s.serve_forever()
 PY
 echo $! > "$SB/server.pid" )
 SERVER=$(cat "$SB/server.pid")
-trap 'kill "$SERVER" 2>/dev/null; rm -rf "$SB"' EXIT
+trap 'kill "$SERVER" 2>/dev/null || true; rm -rf "$SB"' EXIT
 # A cold CI runner can take several seconds to start Python; wait up to 30 s.
 waited=0
 while [ ! -s "$PORTFILE" ] && [ "$waited" -lt 100 ] && kill -0 "$SERVER" 2>/dev/null; do
@@ -470,6 +682,7 @@ for a in "\$@"; do
   [ "\$a" = https://api.linear.app/graphql ] && a="http://127.0.0.1:$(cat "$PORTFILE")/\$(cat "$SB/mode")"
   args+=("\$a")
 done
+echo request >> "$SB/curl.log"
 exec "$REAL_CURL" "\${args[@]}"
 EOF
 chmod +x "$SB/realbin/curl"
@@ -488,6 +701,11 @@ real() {  # $1 = server mode, $2 = snippet; sets OUT ERR RC ELAPSED
 }
 real ok "$FETCH"
 [ "$RC" = 0 ] && [ "$OUT" = '{"data":{"viewer":{"id":"V1"}}}' ] || fail "real curl: a healthy answer came back as '$OUT' (exit $RC)"
+echo ratelimit-once > "$SB/mode"
+BUREAU_LINEAR_RETRIES=0 helper "PATH='$SB/realbin':\$PATH; $FETCH"
+expect 0 2 "7" "real curl honours Retry-After"
+[ "$OUT" = '{"data":{"viewer":{"id":"V1"}}}' ] || fail "real curl did not return the healthy body after a rate limit"
+echo "PASS real curl reads Retry-After on HTTP 429 and leaves TMPDIR empty"
 real status500 "$FETCH"
 [ "$RC" = 27 ] && case "$ERR" in *"(no-response)"*) true ;; *) false ;; esac || fail "real curl: HTTP 500 was not unusable (exit $RC)"
 real nul "$FETCH"

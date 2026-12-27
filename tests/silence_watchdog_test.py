@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import git_maintenance
-from process_helpers import running_processes
+from process_helpers import running_processes, product_environment
 from ticket_kill_switch_test import WithdrawalFixture, STATES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,7 +97,7 @@ class Watchdog(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='bureau-1723-provider-'); self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name); self.bin=self.root/'bin'; self.bin.mkdir()
-        self.env={**os.environ, **git_maintenance.OFF_ENV, 'PATH':str(self.bin)+':'+os.environ['PATH'],
+        self.env={**product_environment(), **git_maintenance.OFF_ENV, 'PATH':str(self.bin)+':'+os.environ['PATH'],
                   'SILENCE_ROOT':str(self.root),'BUREAU_PROVIDER_LOG_DIR':str(self.root/'logs'),
                   'CLAUDE_CONFIG_DIR':str(self.root/'claude'), 'CODEX_HOME':str(self.root/'codex'),
                   'XDG_CONFIG_HOME':str(self.root/'xdg'),

@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import git_maintenance
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = Path(os.environ.get('BUREAU_TEST_SCRIPTS_DIR', ROOT / 'templates/scripts')).resolve()
@@ -57,7 +58,7 @@ class PackageManagerTests(unittest.TestCase):
         (self.root / 'xdg').mkdir()
         self.calls = self.root / 'calls.jsonl'
         self.child = self.root / 'child.pid'
-        self.env = dict(os.environ, **git_maintenance.OFF_ENV,
+        self.env = dict(product_environment(), **git_maintenance.OFF_ENV,
                         HOME=str(self.home), XDG_CONFIG_HOME=str(self.root / 'xdg'),
                         PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         MANAGER_CALLS=str(self.calls), MANAGER_CHILD=str(self.child))

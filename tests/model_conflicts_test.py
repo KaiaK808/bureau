@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from process_helpers import running_processes
+from process_helpers import running_processes, product_environment
 from publication_fixture import private_git_homes
 from unittest.mock import patch
 
@@ -93,7 +93,7 @@ class ModelConflictTests(unittest.TestCase):
                       'add_issue_label() { "$FAKE_SERVICE" label "$@"; }\n'
                       'post_comment() { "$FAKE_SERVICE" comment "$@"; }\n'
                       '_throttle_should_suppress() { return 1; }\n_throttle_record() { :; }\n')
-        self.env={**os.environ,'PATH':str(self.bin)+os.pathsep+os.environ['PATH'],
+        self.env={**product_environment(),'PATH':str(self.bin)+os.pathsep+os.environ['PATH'],
                   'BUREAU_CONFIG':str(self.root/'config.json'),'FAKE_SERVICE':str(self.bin/'service'),
                   'BUREAU_TICKET_CONTROL_DIR':str(self.root/'latch'),'BUREAU_ENV_FILE':'/dev/null',
                   **private_git_homes(self.root),'PYTHONDONTWRITEBYTECODE':'1','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null'}

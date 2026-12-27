@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import uuid
 from hold_answers_test import A, comment, hold, problem_bodies
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
@@ -163,7 +164,7 @@ class ImplementReviewContextTests(unittest.TestCase):
             path = self.bin / name
             path.write_text(CLI)
             path.chmod(0o755)
-        self.env = {**os.environ, 'SANDBOX': str(self.repo), 'BUREAU_CONFIG': str(self.config),
+        self.env = {**product_environment(), 'SANDBOX': str(self.repo), 'BUREAU_CONFIG': str(self.config),
                     'BUREAU_ENV_FILE': str(self.repo / '.env'), 'BUREAU_STUB_PICKED_ISSUE': 'T-1',
                     'BUREAU_STUB_BRANCH': 'test-branch', 'BUREAU_IMPL_MAX_ITER': '2',
                     'PATH': str(self.bin) + os.pathsep + str(ROOT / 'tests/lib/bin') + os.pathsep + os.environ['PATH']}

@@ -22,6 +22,7 @@ import unittest
 from unittest.mock import patch
 
 from runtime_fixture import copy_provider_support, without_boundary
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'templates/scripts/bureau-provider.py'
@@ -79,7 +80,7 @@ class UntrustedEnvProviderTests(unittest.TestCase):
             path = self.bin / name; path.write_text(FAKE); path.chmod(0o755)
         self.config = self.root / 'config.json'
         self.prompt = self.root / 'prompt.txt'; self.prompt.write_text('fixture prompt')
-        base = {k: v for k, v in os.environ.items() if not k.startswith(('BUREAU_RUNNER_', 'BUREAU_MODEL_', 'BUREAU_CODEX_MODEL_', 'BUREAU_STAGE_TIMEOUT'))}
+        base = {k: v for k, v in product_environment().items() if not k.startswith(('BUREAU_RUNNER_', 'BUREAU_MODEL_', 'BUREAU_CODEX_MODEL_', 'BUREAU_STAGE_TIMEOUT'))}
         for name in list(base):
             if name in SECRETS or name in AGENT or name.endswith('_PROXY') or name.endswith('_proxy'): base.pop(name)
         self.env = {**base, **SECRETS, **ALIASES, **OPERATOR, **AGENT, **PATHS, **HOST, 'BASH_ENV': '/dev/null', 'ENV': '/dev/null',

@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
 import git_maintenance
+from process_helpers import product_environment
 
 sys.dont_write_bytecode = True
 SCRIPTS = Path(os.environ.get('BUREAU_TEST_GROUP_SCRIPTS', Path(__file__).resolve().parents[1] / 'templates/scripts'))
@@ -637,7 +638,7 @@ provider() { echo pass >> events; return "$3"; }
         script = script.replace('return "$3"', 'return ' + str(code))
         script += '\n' + body
         return subprocess.run(['/bin/bash', '-c', script, 'fixture', str(self.root), str(SCRIPTS)],
-                              capture_output=True, text=True, env={**os.environ, 'BUREAU_RUN_ID': run})
+                              capture_output=True, text=True, env={**product_environment(), 'BUREAU_RUN_ID': run})
 
     def assert_held_ownership(self, store, run, resources, leases):
         store.finish_execution(run, resources, False, self.root)

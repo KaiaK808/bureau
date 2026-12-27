@@ -8,6 +8,7 @@ import unittest
 import uuid
 
 import review_merge_test as fixture
+from process_helpers import product_environment
 
 
 class DispositionTests(unittest.TestCase):
@@ -34,7 +35,7 @@ class DispositionTests(unittest.TestCase):
     def merge(self, directory):
         completed = subprocess.run([sys.executable, str(fixture.SCRIPTS / 'bureau-review.py'), 'merge',
                                     '--directory', str(directory), '--base', self.f.base, '--head', self.f.head],
-                                   cwd=self.f.repo, capture_output=True, text=True, timeout=10)
+                                   cwd=self.f.repo, env=product_environment(), capture_output=True, text=True, timeout=10)
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def supplemented_pair(self, questions=(), late_questions=()):
@@ -73,7 +74,7 @@ class DispositionTests(unittest.TestCase):
                                     '--provider-verdict', verdict, '--final-verdict', verdict,
                                     '--merge-metadata', str(directory / 'merge-metadata.json'),
                                     '--merge-result', str(directory / 'merged.json')],
-                                   env={**os.environ, 'BUREAU_RUN_ID': self.run, 'BUREAU_STAGE_ATTEMPT_ID': self.attempt},
+                                   env={**product_environment(), 'BUREAU_RUN_ID': self.run, 'BUREAU_STAGE_ATTEMPT_ID': self.attempt},
                                    capture_output=True, text=True, timeout=10)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         return completed

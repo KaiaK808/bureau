@@ -15,6 +15,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -838,19 +839,22 @@ shift
     helper = ['bash', '-e', '-c', script, 'bureau', str(SCRIPTS), function, *args]
     if timeout is None:
         return subprocess.check_output(helper, cwd=repo, text=True, env=environ).strip()
-    child = subprocess.Popen(helper, cwd=repo, text=True, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, start_new_session=True, env=environ)
-    try:
-        output, _ = child.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    # SIGKILL skips the helper's EXIT trap, so the runtime owns its temporary files.
+    with tempfile.TemporaryDirectory(prefix='bureau-helper-') as tmpdir:
+        env = dict(os.environ if environ is None else environ, TMPDIR=tmpdir)
+        child = subprocess.Popen(helper, cwd=repo, text=True, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, start_new_session=True, env=env)
         try:
-            signal_group(child, signal.SIGKILL)
-            child.communicate(timeout=1)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            note('bureau: timed-out helper termination uncertain: ' + str(exc))
-        finally:
-            if child.stdout is not None: child.stdout.close()
-        raise
+            output, _ = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                signal_group(child, signal.SIGKILL)
+                child.communicate(timeout=1)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                note('bureau: timed-out helper termination uncertain: ' + str(exc))
+            finally:
+                if child.stdout is not None: child.stdout.close()
+            raise
     if child.returncode: raise subprocess.CalledProcessError(child.returncode, helper)
     return output.strip()
 

@@ -12,6 +12,7 @@
 #   3. The QA routing block cut out of qa-pipeline.sh: a marker turns GREEN into NEEDS_HUMAN.
 #      Negative control: the routing without the check sends the same branch to Build Review.
 set -euo pipefail
+unset BUREAU_TEST_WAIT_SCALE
 
 source "$(dirname "$0")/lib/harness.sh"
 SCRIPTS="$REPO_ROOT/templates/scripts"

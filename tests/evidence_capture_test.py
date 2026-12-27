@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 import git_maintenance
+from process_helpers import product_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
@@ -35,7 +36,7 @@ class CaptureTests(unittest.TestCase):
             os.close(reader)
         try:
             return subprocess.run(['/bin/bash', '-c', 'set -euo pipefail\n' + source],
-                                  env={**os.environ, 'SCRATCH': str(self.root), **env},
+                                  env={**product_environment(), 'SCRATCH': str(self.root), **env},
                                   stdout=subprocess.PIPE, stderr=writer if closed_stderr else subprocess.PIPE,
                                   text=True, timeout=5)
         finally:

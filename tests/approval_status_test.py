@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import git_maintenance
+from process_helpers import product_environment
 from publication_fixture import private_git_homes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,7 +103,7 @@ class Fixture(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         self.bin = self.root / 'bin'; self.bin.mkdir()
         shutil.copyfile(FIXTURES / 'gh', self.bin / 'gh'); (self.bin / 'gh').chmod(0o755)
-        self.env = {**os.environ, **git_maintenance.OFF_ENV, **private_git_homes(self.root),
+        self.env = {**product_environment(), **git_maintenance.OFF_ENV, **private_git_homes(self.root),
                     'PATH': str(self.bin) + os.pathsep + os.environ['PATH'],
                     'APPROVAL_FIXTURE': str(self.root), 'PYTHONDONTWRITEBYTECODE': '1',
                     'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1', 'GH_TOKEN': 'approval-test-secret',

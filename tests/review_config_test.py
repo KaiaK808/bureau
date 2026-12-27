@@ -9,8 +9,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
+from mutation_checks import output_text
+from process_helpers import scaled_seconds, wait_limit_text
 import provider_adapter_test as adapter_fixture
 import review_convergence_test as convergence_fixture
 import review_merge_test as review_fixture
@@ -288,8 +292,12 @@ class ReviewConfigTests(unittest.TestCase):
         capture = self.root / 'qa-capture'; capture.mkdir()
         worker = self.root / 'qa-worker'
         env = {**self.f.f.env, 'REVIEW_CAPTURE': str(capture), **extra}
-        result = subprocess.run(['bash', 'scripts/bureau-worker.sh', 'T-3', 'qa-pipeline.sh', str(worker), '003-task'],
-                                cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
+        try:
+            result = subprocess.run(['bash', 'scripts/bureau-worker.sh', 'T-3', 'qa-pipeline.sh', str(worker), '003-task'],
+                                    cwd=self.repo, env=env, capture_output=True, text=True, timeout=scaled_seconds(60))
+        except subprocess.TimeoutExpired as error:
+            self.fail('timeout; ' + wait_limit_text('QA worker T-3 qa-pipeline.sh', 60) + '\n'
+                      + output_text(error.stdout) + output_text(error.stderr))
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         probe = capture / 'qa.json'
         return worker, json.loads(probe.read_text()) if probe.exists() else None
@@ -358,6 +366,27 @@ class ReviewConfigTests(unittest.TestCase):
         worker, _ = self.qa('codex')
         self.assert_base(json.loads((self.root / 'qa-capture/conflict_resolver.json').read_text()))
         self.assertEqual(self.git('-C', str(worker), 'diff', '--name-only', '--diff-filter=U'), '')
+
+
+class QaWaitTests(unittest.TestCase):
+    def test_qa_timeout_reports_scaled_limit_and_partial_output(self):
+        for scale, limit in ((None, 60), ('1.5', 90), ('3', 180)):
+            with self.subTest(scale=scale), tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+                os.environ.pop('BUREAU_TEST_WAIT_SCALE', None)
+                if scale is not None:
+                    os.environ['BUREAU_TEST_WAIT_SCALE'] = scale
+                fixture = ReviewConfigTests()
+                fixture.repo = fixture.root = Path(directory)
+                fixture.git = Mock()
+                fixture.config = {'agents': {}}
+                fixture.f = SimpleNamespace(f=SimpleNamespace(env={}))
+                error = subprocess.TimeoutExpired('bash', limit, output=b'partial out')
+                with patch.object(subprocess, 'run', side_effect=error) as run, self.assertRaises(AssertionError) as caught:
+                    fixture.qa('claude')
+                self.assertEqual(run.call_args.kwargs['timeout'], limit)
+                issue = run.call_args.args[0][2]
+                self.assertEqual(str(caught.exception),
+                                 f'timeout; QA worker {issue} qa-pipeline.sh: limit {limit}s (60s x wait scale {scale or 1})\npartial out')
 
 
 class ProviderIsolationTests(unittest.TestCase):

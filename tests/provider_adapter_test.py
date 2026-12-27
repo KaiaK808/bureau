@@ -20,6 +20,7 @@ from unittest.mock import Mock, patch
 import git_maintenance
 from runtime_fixture import copy_provider_support, without_boundary
 from selected_cases import selected_cases
+from process_helpers import product_environment
 
 ROOT=Path(__file__).resolve().parents[1]
 SCRIPT=Path(os.environ.get('BUREAU_TEST_PROVIDER_SCRIPT',ROOT/'templates/scripts/bureau-provider.py'))
@@ -277,7 +278,7 @@ else:
         for name in ('claude','codex'):
             path=self.bin/name; path.write_text(fake); path.chmod(0o755)
         self.fake=fake
-        self.env={**os.environ,'PATH':str(self.bin)+os.pathsep+os.environ['PATH'],'FAKE_ROOT':str(self.root),
+        self.env={**product_environment(),'PATH':str(self.bin)+os.pathsep+os.environ['PATH'],'FAKE_ROOT':str(self.root),
                   'BUREAU_PROVIDER_LOG_DIR':str(self.root/'evidence')}
         for key in list(self.env):
             if key.startswith(('BUREAU_RUNNER_','BUREAU_MODEL_','BUREAU_CODEX_MODEL_','BUREAU_STAGE_TIMEOUT')): self.env.pop(key)

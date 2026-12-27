@@ -12,6 +12,7 @@ import unittest
 
 import semgrep_pipeline_test as shared
 import trivy_test as fixture
+from process_helpers import product_environment
 
 ROOT=Path(__file__).resolve().parents[1]
 MERGE_RUNNER=shared.MERGE_RUNNER.replace('BUREAU_SEMGREP_VENV="$SEMGREP_TEST_VENV"',
@@ -117,7 +118,7 @@ class MergeTests(unittest.TestCase):
             prepare=root/'prepare.py';prepare.write_text(PREPARE);collect=root/'collect.py';collect.write_text(COLLECT)
             compile(PREPARE,str(prepare),'exec')
             hook=root/'hook.py';hook.write_text(HOOK);result=root/'result.json'
-            env={**os.environ,'PYTHONDONTWRITEBYTECODE':'1','TEST_SOURCE':str(ROOT),'TRIVY_PREPARE':str(prepare),
+            env={**product_environment(),'PYTHONDONTWRITEBYTECODE':'1','TEST_SOURCE':str(ROOT),'TRIVY_PREPARE':str(prepare),
                  'TRIVY_COLLECT':str(collect),'TRIVY_TEST_BINARY':str(installed['binary']),'TRIVY_RESULT':str(result),
                  'TRIVY_INSTALLED':json.dumps({k:str(v) if isinstance(v,Path) else v for k,v in installed.items()}),
                  'TRIVY_HOOK_SOURCE':str(hook),'BUREAU_CALLER_STOP':'0'}
@@ -291,7 +292,7 @@ class QATests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='bureau-trivy-qa-') as temporary:
             root=Path(temporary).resolve();pins=root/'pins';pins.mkdir();installed=fixture.fake_install(root,pins)
             prepare=root/'prepare.py';prepare.write_text(QA_PREPARE);collect=root/'collect.py';collect.write_text(QA_COLLECT);result=root/'result.json'
-            env={**os.environ,'PYTHONDONTWRITEBYTECODE':'1','TEST_SOURCE':str(ROOT),'TRIVY_PREPARE':str(prepare),
+            env={**product_environment(),'PYTHONDONTWRITEBYTECODE':'1','TEST_SOURCE':str(ROOT),'TRIVY_PREPARE':str(prepare),
                  'TRIVY_COLLECT':str(collect),'TRIVY_TEST_BINARY':str(installed['binary']),'TRIVY_RESULT':str(result),'TRIVY_CASE':case,
                  'TRIVY_INSTALLED':json.dumps({k:str(v) if isinstance(v,Path) else v for k,v in installed.items()})}
             if legacy_source:
