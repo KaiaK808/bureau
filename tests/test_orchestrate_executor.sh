@@ -7,11 +7,13 @@
 set -uo pipefail
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-export GIT_CEILING_DIRECTORIES="$(cd "$TMP" && pwd -P)"
+GIT_CEILING_DIRECTORIES="$(cd "$TMP" && pwd -P)" || exit 1
+export GIT_CEILING_DIRECTORIES
 unset BUREAU_BATCH_LOCKED BUREAU_CONFIG
 git init -q "$TMP/repo" || exit 1
 cp -R "$TESTS_DIR/../templates/scripts" "$TMP/repo/scripts" || exit 1
 ORCH="$TMP/repo/scripts/orchestrate.sh"
+cd "$TMP/repo" || exit 1
 
 LOG="$TMP/calls.log"; MARK="$TMP/markers"; mkdir -p "$MARK"; COUNTS="$TMP/counts.log"
 

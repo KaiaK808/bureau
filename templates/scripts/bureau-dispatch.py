@@ -510,8 +510,12 @@ def main():
                 os.environ.pop(key, None)
         if args.action == 'run' and args.poll_seconds is not None and not .05 <= args.poll_seconds <= 604800:
             raise ValueError('poll seconds must be between .05 and 604800')
+        common = r.common_for(repo)
+        # Shepherd starts in the caller's checkout. Linked worktrees share a lock.
+        if args.action == 'batch' and Path.cwd() != repo and r.common_for(Path.cwd()) != common:
+            raise ValueError(f'batch repository {repo} differs from working repository {r.root_for(Path.cwd())}')
         # Only legacy stage pollers may share the lock. Lanes inherit the descriptor.
-        with locked(r.common_for(repo) / 'bureau' / 'dispatch.lock', shared=args.action == 'poller',
+        with locked(common / 'bureau' / 'dispatch.lock', shared=args.action == 'poller',
                     nonblocking=args.action != 'wait', cancelled=lambda: stopped) as lock:
             if stopped: return 130
             if args.action == 'wait': return 0
@@ -528,7 +532,9 @@ def main():
                 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
                 if hasattr(signal, 'SIGXFSZ'):
                     signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
-                os.execvpe(command[0], command, {**os.environ, 'BUREAU_BATCH_LOCKED': '1'})
+                os.execvpe(command[0], command, {**os.environ, 'BUREAU_BATCH_LOCKED': '1',
+                                               'BUREAU_BATCH_LOCK_FD': str(lock.fileno()),
+                                               'BUREAU_BATCH_LOCK_PATH': lock.name})
             return Dispatcher(repo, args, lock.fileno()).run(cancelled=lambda: stopped)
     except Stop as exc:
         if exc.output: r.note('dispatch: ' + exc.output)

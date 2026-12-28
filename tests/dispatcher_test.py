@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 
 import git_maintenance
 from publication_fixture import private_git_homes, publish_existing
-from process_helpers import (process_group_running, process_running, running_processes,
+from process_helpers import (process_group_running, process_running, process_snapshot, running_processes,
                              scaled_seconds, wait_limit_text)
 
 sys.dont_write_bytecode = True
@@ -794,6 +794,16 @@ exit 0
             self.wait_for(lambda: self.live_lanes() == 2, timeout=15)
             batch.kill()
             self.assertEqual(batch.wait(timeout=5), -signal.SIGKILL)
+            # Only the lane shells and their held workers should be able to
+            # exclude the dispatcher. Drain any orphaned stagger or throttle sleep.
+            workers = set(self.batch_pids().values())
+            snapshot = process_snapshot(['ps', '-axo', 'pid=,ppid=,pgid='], check=True)
+            parents = {pid: parent for pid, parent, group in
+                       (map(int, row.split()) for row in snapshot.stdout.splitlines()) if group == batch.pid}
+            lanes = {parents[pid] for pid in workers}
+            self.assertEqual(len(lanes), 2)
+            transient = parents.keys() - workers - lanes
+            self.wait_for(lambda: not running_processes(transient), timeout=10, label='batch launcher children')
             self.assertEqual(self.live_lanes(), 2)
             self.assert_dispatcher_refused()
             self.release('batch')

@@ -19,8 +19,9 @@ from process_helpers import process_group_running, running_processes
 scripts = Path(sys.argv[1]) / 'templates/scripts'
 
 
-def invoke(command, env):
-    child = subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE,
+def invoke(command, env, *, cwd=None, pass_fds=()):
+    child = subprocess.Popen(command, env=env, cwd=cwd or env['ORCHESTRATE_TEST_RUN'], pass_fds=pass_fds,
+                             text=True, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, start_new_session=True)
     try:
         output, _ = child.communicate(timeout=10)
@@ -32,6 +33,43 @@ def invoke(command, env):
             child.wait(timeout=5)
 
 
+def check_startup(run, env, command):
+    for option in ('--chain', '--schedule', '--max-concurrent'):
+        rc, output = invoke(command + [option], env)
+        assert rc == 2 and option in output, ('missing operand', option, rc, output)
+
+    other = run.parent / 'other repo'
+    subprocess.run(['git', 'init', '-q', str(other)], env=env, check=True, timeout=10)
+    rc, output = invoke(command, env, cwd=other)
+    assert rc == 24 and str(run) in output and str(other) in output, ('repository mismatch', rc, output)
+    for repo in (run, other):
+        assert not (repo / '.git/bureau/dispatch.lock').exists(), ('opened lock before root check', repo)
+        assert not list(repo.glob('*.pid')), ('worker started in mismatched repository', repo)
+
+    for name in ('bureau-env.sh', 'bureau-config.sh', 'bureau-dispatch.py', 'bureau-runtime.py'):
+        helper = run / 'scripts' / name
+        saved = helper.rename(helper.with_suffix('.hidden'))
+        try:
+            rc, output = invoke(command, env)
+            expected = 2 if name == 'bureau-dispatch.py' else 24
+            assert rc == expected and name in output, ('missing helper', name, rc, output)
+            assert not list(run.glob('*.pid')), ('worker started without', name)
+        finally:
+            saved.rename(helper)
+
+    library = run / 'scripts/bureau-env.sh'
+    original = library.read_text()
+    try:
+        for status in (17, 0):
+            library.write_text(original + f'\nbureau_exec_runtime() {{ return {status}; }}\n')
+            rc, output = invoke(command, env)
+            assert rc == 24 and f'hand-off returned unexpectedly (status {status})' in output, ('hand-off', rc, output)
+            assert not list(run.glob('*.pid')), 'worker started after failed hand-off'
+    finally:
+        library.write_text(original)
+    print('PASS missing operands, mismatched repositories, missing helpers and returning hand-offs refused')
+
+
 def check_contention(run, env, orchestrate):
     other = run / 'other schedule.json'
     other.write_text(json.dumps(dict(serialChains=[], parallelSafe=['TST-' + str(n) for n in (5, 6)])))
@@ -39,9 +77,24 @@ def check_contention(run, env, orchestrate):
     blocked.write_text(json.dumps(dict(serialChains=[], parallelSafe=[], blocked=['missing prediction'])))
     command = orchestrate + ['--execute', '--schedule', str(other)]
     held = set(run.glob('*.pid'))
-    rc, output = invoke(command, env)
-    assert rc == 21 and 'dispatch: another dispatcher, batch run or stage poller owns this common Git directory' in output, ('second batch', rc, output)
-    assert set(run.glob('*.pid')) == held, 'second batch started a worker'
+    link = run / 'bin with spaces/orchestrate.sh'
+    link.parent.mkdir()
+    link.symlink_to('../scripts/orchestrate.sh')
+    marker = dict(env, BUREAU_BATCH_LOCKED='1')
+    lock = run / '.git/bureau/dispatch.lock'
+    with other.open() as unrelated, lock.open('a') as separate:
+        for label, script, environ, fds in (
+            ('second batch', command[1], env, ()),
+            ('file symlink', str(link), env, ()),
+            ('preset marker', command[1], marker, ()),
+            ('unrelated descriptor', command[1], marker, (unrelated.fileno(),)),
+            ('separate lock descriptor', command[1], marker, (separate.fileno(),)),
+        ):
+            if fds:
+                environ = dict(environ, BUREAU_BATCH_LOCK_FD=str(fds[0]), BUREAU_BATCH_LOCK_PATH=str(lock))
+            rc, output = invoke([command[0], script, *command[2:]], environ, pass_fds=fds)
+            assert rc == 21 and 'dispatch: another dispatcher, batch run or stage poller owns this common Git directory' in output, (label, rc, output)
+            assert set(run.glob('*.pid')) == held, (label, 'started a worker')
     rc, output = invoke(command + ['--dry-run'], env)
     assert rc == 0 and 'cap 2' in output and 'DRY-RUN' in output, ('dry run while locked', rc, output)
     invalid = invoke(orchestrate + ['--execute', '--schedule', str(blocked)], env)
@@ -62,8 +115,8 @@ with tempfile.TemporaryDirectory(prefix='bureau-1749-orchestrate-') as directory
     stub.write_text(r'''#!/bin/bash
 set -o pipefail
 file="$ORCHESTRATE_TEST_RUN/${!#}"
-yes | head -n 1 >/dev/null
-printf '%s %s\n' "${BUREAU_BATCH_LOCKED+set}" "$?" > "$file.env"
+bash -c 'kill -s PIPE "$$"; exit 0'
+printf '%s %s\n' "${BUREAU_BATCH_LOCKED+set}${BUREAU_BATCH_LOCK_FD+set}${BUREAU_BATCH_LOCK_PATH+set}" "$?" > "$file.env"
 echo "$$" > "$file.pid"
 while [ "$ORCHESTRATE_TEST_HOLD" = 1 ] && [ ! -f "$ORCHESTRATE_TEST_RUN/release" ]; do
     [ "$SECONDS" -lt 90 ] || exit 124
@@ -91,8 +144,10 @@ done
             print('PASS outside Git refused execution and allowed preview')
             continue
         subprocess.run(['git', 'init', '-q', str(run)], env=env, check=True, timeout=10)
+        if label == 'configured':
+            check_startup(run, env, command)
         with (run / 'output.log').open('w') as output:
-            child = subprocess.Popen(command, env=dict(env, ORCHESTRATE_TEST_HOLD='1'), stdout=output,
+            child = subprocess.Popen(command, cwd=run, env=dict(env, ORCHESTRATE_TEST_HOLD='1'), stdout=output,
                                      stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 deadline = time.monotonic() + 15

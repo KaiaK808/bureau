@@ -366,7 +366,13 @@ If `orchestrate.sh --execute` reports that another process owns the common Git d
 
 Stop the dispatcher pool or stage pollers and wait for any active lanes to finish before retrying. If another batch is running, let it finish. A supervised pool started during a batch waits for the batch and its lanes to release the lock. Never delete the lock file. A running process can still hold the old file while another locks its replacement.
 
-Use `--dry-run` to preview a schedule without the lock. Batch execution outside a Git repository exits 24.
+The lock coordinates cooperating drivers and assumes callers do not deliberately forge both the hand-off environment and an open file descriptor.
+
+If only the batch parent dies, the lane shells and outer runtimes keep the lock. The runtime starts the inner shepherd in a separate session without the lock descriptor. Killing the whole batch process group can therefore free the lock while an inner shepherd is still working. Check `python3 scripts/bureau-runtime.py status` and inspect surviving writers before restarting.
+
+A background process started before the runtime launches the inner shepherd can inherit the descriptor and keep the lock after its lane finishes. Run `lsof "$(git rev-parse --git-common-dir)/bureau/dispatch.lock"` from the repository. Inspect each holder with `ps -p PID -o pid,ppid,command`. Once you confirm a process is safe to stop, run `kill -TERM PID` with its process ID and repeat `lsof` to verify release.
+
+Use `--dry-run` to preview a schedule without the lock. Batch execution outside Git or from a different repository exits 24. Run from a checkout that shares the installed scripts' Git common directory.
 
 ### `upstream-port.sh` exit 15 · test gate false-negative
 

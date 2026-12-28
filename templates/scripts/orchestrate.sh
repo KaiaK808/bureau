@@ -27,7 +27,8 @@
 #   * serialChains: each chain runs strictly in order; a ticket must reach a
 #     terminal Linear state (Done) before the next starts. A non-zero shepherd
 #     exit STOPS that chain/lane and is reported loudly — never silently skipped.
-#   * A batch outside Git exits 24. If a dispatcher, batch or stage poller holds the lock, the batch exits 21 immediately without starting a lane.
+#   * Missing option values or a missing dispatcher exit 2. Other missing runtime helpers, execution outside Git or a different working repository stop a batch with 24.
+#   * If a dispatcher, batch or stage poller holds the lock, the batch exits 21 immediately without starting a lane.
 #   * Each lane keeps the exclusive lock until it finishes, even if the batch parent dies.
 #   * Up to MAX_CONCURRENT lanes run in separate `.worktrees/shepherd-lane-<i>` worktrees via `shepherd.sh --worktree`.
 #   * The schedule must keep conflicting tickets out of parallelSafe. Shepherds inherit BUREAU_RUNNER_* and BUREAU_CODEX_MODEL_* settings.
@@ -37,11 +38,28 @@
 
 set -uo pipefail
 
-REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+environment_error() {
+  echo "orchestrate: $*" >&2
+  exit 24
+}
+
+# Resolve relative file links against the directory containing each link.
+SCRIPT=${BASH_SOURCE[0]}
+while [ -L "$SCRIPT" ]; do
+  parent=$(dirname "$SCRIPT")
+  SCRIPT=$(readlink "$SCRIPT") || environment_error "cannot resolve $0"
+  case "$SCRIPT" in /*) ;; *) SCRIPT="$parent/$SCRIPT" ;; esac
+done
+SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname "$SCRIPT")" && pwd -P) || environment_error "cannot locate $0"
+REPO_DIR=$(dirname "$SCRIPT_DIR")
 # The dependency-free environment library also guards inherited numeric knobs.
-source "$(dirname "$0")/bureau-env.sh"
+# shellcheck source=templates/scripts/bureau-env.sh
+source "$SCRIPT_DIR/bureau-env.sh" || environment_error "cannot load bureau-env.sh"
+declare -F bureau_number >/dev/null || environment_error "bureau-env.sh lacks bureau_number"
 if [ -f "${BUREAU_CONFIG:-$REPO_DIR/.bureau.json}" ]; then
-  source "$(dirname "$0")/bureau-config.sh"
+  # shellcheck source=templates/scripts/bureau-config.sh
+  source "$SCRIPT_DIR/bureau-config.sh" || environment_error "cannot load bureau-config.sh"
+  declare -F bureau_get >/dev/null || environment_error "bureau-config.sh lacks bureau_get"
 fi
 # Test seam: tests inject a stub shepherd via $SHEPHERD_BIN to exercise the
 # executor's concurrency / ordering / honest-exit without a real pipeline.
@@ -62,6 +80,13 @@ MAX_CONCURRENT=$(bureau_number BUREAU_MAX_CONCURRENT "${BUREAU_MAX_CONCURRENT-$M
 
 ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
+  case "$1" in
+    --chain|--schedule|--max-concurrent)
+      if [ "$#" -lt 2 ]; then
+        echo "orchestrate: $1 requires a value" >&2
+        exit 2
+      fi ;;
+  esac
   case "$1" in
     --chain)          CHAIN_CSV="$2"; shift 2 ;;
     --schedule)       SCHEDULE_FILE="$2"; shift 2 ;;
@@ -125,11 +150,35 @@ else
   echo "orchestrate: need --chain CSV or --schedule FILE" >&2; exit 2
 fi
 
-if [ "$EXECUTE" = 1 ] && [ "$DRY_RUN" != 1 ] && [ "${BUREAU_BATCH_LOCKED:-0}" != 1 ]; then
-  export BUREAU_MAX_CONCURRENT="$MAX_CONCURRENT"
-  bureau_exec_runtime python3 -I -B "$(dirname "$0")/bureau-dispatch.py" --repo "$REPO_DIR" batch -- bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+# The dispatcher passes the path it actually locked, including for linked worktrees.
+inherited_batch_lock() {
+  [ "${BUREAU_BATCH_LOCKED:-0}" = 1 ] || return 1
+  python3 -I -B - "${BUREAU_BATCH_LOCK_FD:-}" "${BUREAU_BATCH_LOCK_PATH:-}" <<'PY'
+import fcntl, os, sys
+try:
+    fd = int(sys.argv[1])
+    if fd < 3 or not os.path.samefile(fd, sys.argv[2]):
+        sys.exit(1)
+    # A separately opened descriptor for this inode still conflicts with a live owner.
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except (ValueError, OverflowError, OSError):
+    sys.exit(1)
+PY
+}
+
+if [ "$EXECUTE" = 1 ] && [ "$DRY_RUN" != 1 ]; then
+  for helper in "$SCRIPT_DIR/bureau-runtime.py" "$SHEPHERD"; do
+    [ -f "$helper" ] && [ -r "$helper" ] || environment_error "missing or unreadable $helper"
+  done
+  command -v python3 >/dev/null || environment_error "batch execution requires python3"
+  declare -F bureau_exec_runtime >/dev/null || environment_error "bureau-env.sh lacks bureau_exec_runtime"
+  if ! inherited_batch_lock; then
+    export BUREAU_MAX_CONCURRENT="$MAX_CONCURRENT"
+    bureau_exec_runtime python3 -I -B "$SCRIPT_DIR/bureau-dispatch.py" --repo "$REPO_DIR" batch -- bash "$SCRIPT" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+    environment_error "batch hand-off returned unexpectedly (status $?)"
+  fi
 fi
-unset BUREAU_BATCH_LOCKED
+unset BUREAU_BATCH_LOCKED BUREAU_BATCH_LOCK_FD BUREAU_BATCH_LOCK_PATH
 
 echo "═══════════════════════════════════════"
 echo "  orchestrate — bureau-workflow executor"

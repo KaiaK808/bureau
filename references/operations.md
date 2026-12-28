@@ -6,7 +6,7 @@ Read this reference when choosing or updating background operation. Setup instal
 
 | Mode | Command | Behavior |
 |---|---|---|
-| Continuous queue | `bash scripts/start-bureau-v2.sh` | Supervised per-stage loops in tmux; configured polling and optional gated merging |
+| Continuous queue | `bash scripts/start-bureau-v2.sh` | Start one supervised dispatcher pool in tmux with configured polling and optional gated merging |
 | Bounded tick | `bash scripts/bureau-tick.sh --no-merge` | Select and run at most one eligible stage; preserve a review boundary |
 | Single ticket | `bash scripts/shepherd.sh --no-tmux --no-merge TEAM-123` | Drive the named ticket in its claimed worker until completion or a stop; `--worktree DIR` selects a different worker path |
 | Batch | `bash scripts/orchestrate.sh --execute --schedule schedule.json --no-merge` | Stop the dispatcher pool first. Independent lanes run concurrently and each chain runs in order. A nonzero result, including a review stop, halts that lane |
