@@ -53,7 +53,9 @@ Set `SUITE_OUTPUT` to an output directory outside the worktree and use a fresh t
 
 Start with a clean checkout. The runner rejects an incomplete checkout (sparse checkout or missing tracked test files). A partial clone with all current files present is allowed. The runner records the commit and its root tree before launching tests. It checks HEAD and checkout integrity at the start, after shards, around each rerun and before publishing a green receipt. An invalid receipt includes a `reason`.
 
-At each checkpoint the runner compares file types, owner execute bits, raw file contents and symlink targets directly with the commit tree in the main checkout and every initialized submodule, up to 32 levels deep. If `.gitattributes`, `info/attributes`, a configured filter or line ending conversion changes the checked-out bytes at any level, the run is invalid (exit 2) and its receipt cannot be inherited.
+At each checkpoint the runner compares the exact spelling of each tracked path component, file types, owner execute bits, raw file contents and symlink targets directly with the commit tree in the main checkout and every initialized submodule, up to 32 levels deep. If `.gitattributes`, `info/attributes`, a configured filter or line ending conversion changes the checked-out bytes at any level, the run is invalid (exit 2) and its receipt cannot be inherited.
+
+The check does not cover ignored files that tests read, so test outcomes must not depend on ignored inputs.
 
 The runner rejects deeper nesting, populated submodule directories without usable Git metadata, `core.worktree` redirects to a different directory and index entries marked assume-unchanged or skip-worktree. It runs Git status with untracked files and submodule changes visible even when local configuration hides them. Symlinks to the same checkout and linked worktrees are allowed, but a directory inside the checkout cannot be replaced by a symlink.
 

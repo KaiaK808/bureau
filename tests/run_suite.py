@@ -28,6 +28,7 @@ RECOVERY = 'failed_in_parallel_passed_serially'
 MAX_RERUNS = 5
 MAX_SUBMODULE_DEPTH = 32
 DIRTY = 'HEAD changed or worktree is dirty'
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 CANCEL_SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 
 
@@ -165,26 +166,47 @@ class Submodules:
     def __init__(self):
         self.initialized = set()
         self.uninitialized = set()
+        self.listings = {}
 
 
-def check_entry(root, name, mode, oid, algorithm):
+def directory_names(directory, listings):
+    """Cache exact names by the identity of the pinned directory for this checkpoint."""
+    info = os.fstat(directory)
+    key = info.st_dev, info.st_ino
+    if key not in listings:
+        listings[key] = {os.fsencode(name) for name in os.listdir(directory)}
+    return listings[key]
+
+
+def check_entry(root, name, mode, oid, algorithm, listings=None):
     """Compare raw Git blobs and return the on-disk mode for gitlinks."""
+    if listings is None:
+        listings = {}
     *parents, leaf = name.split('/')
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    directory = os.open(root, flags)
+    directory = os.open(root, DIRECTORY_FLAGS)
     try:
         # Pin every ancestor so a symlink cannot redirect a later read.
         for part in parents:
-            child = os.open(part, flags, dir_fd=directory)
+            names = directory_names(directory, listings)
+            child = os.open(part, DIRECTORY_FLAGS, dir_fd=directory)
             os.close(directory)
             directory = child
+            if os.fsencode(part) not in names:
+                raise ValueError(DIRTY)
+        # A missing gitlink can be absent, but a differently spelled lookup must fail.
+        names = directory_names(directory, listings)
         info = os.lstat(leaf, dir_fd=directory)
+        if os.fsencode(leaf) not in names:
+            raise ValueError(DIRTY)
         if mode == '160000':
             return info.st_mode
         if stat.S_ISLNK(info.st_mode):
             if mode != '120000':
                 raise ValueError(DIRTY)
             target = os.readlink(os.fsencode(leaf), dir_fd=directory)
+            after = os.lstat(leaf, dir_fd=directory)
+            if not stat.S_ISLNK(after.st_mode) or not os.path.samestat(info, after):
+                raise ValueError(DIRTY)
             digest = hashlib.new(algorithm, f'blob {len(target)}\0'.encode())
             digest.update(target)
         else:
@@ -192,11 +214,25 @@ def check_entry(root, name, mode, oid, algorithm):
                 raise ValueError(DIRTY)
             if bool(info.st_mode & stat.S_IXUSR) != (mode == '100755'):
                 raise ValueError(DIRTY)
-            digest = hashlib.new(algorithm, f'blob {info.st_size}\0'.encode())
             fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-            with os.fdopen(fd, 'rb') as stream:
-                while chunk := stream.read(1024 * 1024):
+            try:
+                opened = os.fstat(fd)
+                if (not stat.S_ISREG(opened.st_mode) or not os.path.samestat(info, opened)
+                        or opened.st_size != info.st_size
+                        or (opened.st_mode ^ info.st_mode) & stat.S_IXUSR):
+                    raise ValueError(DIRTY)
+                remaining = opened.st_size
+                digest = hashlib.new(algorithm, f'blob {remaining}\0'.encode())
+                while remaining:
+                    chunk = os.read(fd, min(remaining, 1024 * 1024))
+                    if not chunk:
+                        raise ValueError(DIRTY)
                     digest.update(chunk)
+                    remaining -= len(chunk)
+                if os.read(fd, 1):
+                    raise ValueError(DIRTY)
+            finally:
+                os.close(fd)
         if digest.hexdigest() != oid:
             raise ValueError(DIRTY)
     except OSError as error:
@@ -215,7 +251,7 @@ def check_tree(root, head, algorithm, relative, depth, submodules):
             continue
         metadata, name = entry.split('\t', 1)
         mode, _, oid = metadata.split()
-        actual = check_entry(root, name, mode, oid, algorithm)
+        actual = check_entry(root, name, mode, oid, algorithm, submodules.listings)
         if mode != '160000':
             continue
         module = root / name
@@ -228,7 +264,12 @@ def check_tree(root, head, algorithm, relative, depth, submodules):
                 continue
             if not stat.S_ISDIR(actual):
                 raise ValueError(f'submodule {str(path)!r}: not a directory')
-            if not any(module.iterdir()):
+            directory = os.open(module, DIRECTORY_FLAGS)
+            try:
+                names = directory_names(directory, submodules.listings)
+            finally:
+                os.close(directory)
+            if not names:
                 submodules.uninitialized.add(str(path))
                 continue
             if not (module / '.git').exists():

@@ -188,14 +188,14 @@ class SuiteTests(SuiteFixture):
         self.assertEqual(result['attempts'], {})
         self.assert_no_rerun(result)
 
-    def fixture_suite(self):
-        self.out.mkdir()
+    def fixture_suite(self, tag='sample'):
+        self.out.mkdir(exist_ok=True)
         # Load the fixture copy so Git and the shard runners use the same checkout.
         spec = importlib.util.spec_from_file_location('fixture_suite', self.tests / 'run_suite.py')
         fixture = importlib.util.module_from_spec(spec)
         with patch.object(sys, 'path', sys.path.copy()):
             spec.loader.exec_module(fixture)
-        run = fixture.Suite(suite.argparse.Namespace(out=self.out, tag='sample', project='sample',
+        run = fixture.Suite(suite.argparse.Namespace(out=self.out, tag=tag, project='sample',
                                                     shards=2, state_dir=self.state))
         self.addCleanup(run.stop)
         return fixture, run
@@ -283,6 +283,13 @@ class SuiteTests(SuiteFixture):
         self.assert_state(child, result, 'failed', 1)
         self.assertEqual([row['outcome'] for row in result['attempts']['test_a.sh']], ['FAIL', 'FAIL'])
 
+    def pin_submodules(self, root):
+        while root != self.repo:
+            self.git('-C', str(root), 'add', '.')
+            self.git('-C', str(root), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                     'commit', '-qm', 'pin failing check')
+            root = root.parent
+
     def assert_tree_changes_refused(self, path):
         root = self.repo / path
         folder = root / 'guard'
@@ -291,11 +298,7 @@ class SuiteTests(SuiteFixture):
         check.write_text('exit 1\n')
         check.chmod(0o755)
         link.symlink_to(check.name)
-        while root != self.repo:
-            self.git('-C', str(root), 'add', '.')
-            self.git('-C', str(root), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
-                     'commit', '-qm', 'pin failing check')
-            root = root.parent
+        self.pin_submodules(root)
         self.plant('test_a.sh', f'd="../{path}/guard"\n'
                    'if [ ! -L "$d" ] && [ -L "$d/link" ] && [ -x "$d/check.sh" ]; then bash "$d/link"; fi\n')
         self.commit()
@@ -350,6 +353,140 @@ class SuiteTests(SuiteFixture):
 
     def test_nested_submodule_tree_changes(self):
         self.assert_tree_changes_refused(self.add_submodule(nested=True))
+
+    def guarded_checkouts(self):
+        nested = self.repo / self.add_submodule(nested=True)
+        roots = (self.repo, nested.parent, nested)
+        for root in roots:
+            folder = root / 'guard'
+            folder.mkdir()
+            for name, mode in (('Guard.sh', 0o755), ('plain.sh', 0o644)):
+                (folder / name).write_bytes(b'exit 1\n')
+                (folder / name).chmod(mode)
+            (folder / 'link').symlink_to('Guard.sh')
+        self.pin_submodules(nested)
+        self.commit()
+        return roots
+
+    def assert_comparison_rejected(self, root, tag):
+        fixture, run = self.fixture_suite(tag)
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.object(fixture, 'git_result', wraps=fixture.git_result) as git:
+            self.assertEqual(run.run(), 2, run.result)
+        receipt = json.loads((self.out / f'suite-{tag}-result.json').read_text())
+        self.assertEqual((receipt['state'], receipt['reason'], receipt['shards']), ('invalid', suite.DIRTY, []))
+        self.assertFalse(suite.is_green(receipt, ['test_a.sh', 'test_b.sh']))
+        # A later Git status rejection would mask a missed change during the comparison.
+        self.assertFalse(any('status' in call.args and call.kwargs['root'] == root for call in git.call_args_list))
+
+    def test_file_and_symlink_swaps_during_lookup(self):
+        for depth, root in enumerate(self.guarded_checkouts()):
+            self.git('-C', str(root), 'config', 'core.fileMode', 'false')
+            folder = root / 'guard'
+            # An identical mode or link target leaves only the inode to distinguish the swap.
+            for name, mode in (('Guard.sh', 0o644), ('plain.sh', 0o755), ('Guard.sh', 0o755), ('link', None)):
+                with self.subTest(depth=depth, name=name, mode=mode):
+                    target = folder / name
+                    replacement = self.base / 'replacement'
+                    original = target.lstat()
+                    if mode is None:
+                        replacement.symlink_to('Guard.sh')
+                        operation = 'readlink'
+                    else:
+                        replacement.write_bytes(target.read_bytes())
+                        replacement.chmod(mode)
+                        operation = 'open'
+                    real = getattr(os, operation)
+
+                    def swap(leaf, *args, dir_fd=None, **kwargs):
+                        if (dir_fd is not None and os.fsdecode(leaf) == name
+                                and os.path.samestat(folder.stat(), os.fstat(dir_fd))
+                                and os.path.samestat(original, target.lstat())):
+                            replacement.replace(target)
+                        return real(leaf, *args, dir_fd=dir_fd, **kwargs)
+
+                    try:
+                        with patch.object(os, operation, swap):
+                            self.assert_comparison_rejected(root, f'swap-{depth}-{name}-{mode}')
+                        self.assertFalse(os.path.samestat(original, target.lstat()))
+                    finally:
+                        if mode is not None:
+                            target.chmod(original.st_mode)
+
+    def test_file_size_changes_during_read(self):
+        real_read = os.read
+        for depth, root in enumerate(self.guarded_checkouts()):
+            target = root / 'guard/Guard.sh'
+            data = target.read_bytes()
+            for delta in (1, -1):
+                with self.subTest(depth=depth, delta=delta):
+                    original = target.stat()
+                    changed = False
+
+                    def resize(fd, count):
+                        nonlocal changed
+                        if not changed and os.path.samestat(original, os.fstat(fd)):
+                            changed = True
+                            with target.open('r+b') as writer:
+                                writer.truncate(original.st_size + delta)
+                        return real_read(fd, count)
+
+                    try:
+                        with patch.object(os, 'read', resize):
+                            self.assert_comparison_rejected(root, f'resize-{depth}-{delta}')
+                        self.assertTrue(changed)
+                    finally:
+                        target.write_bytes(data)
+
+    def test_case_only_renames(self):
+        for depth, root in enumerate(self.guarded_checkouts()):
+            self.git('-C', str(root), 'config', 'core.ignorecase', 'true')
+            paths = [(root / 'guard/Guard.sh', 'guard.sh'), (root / 'guard', 'Guard')]
+            if depth:
+                paths.append((root, root.name.upper()))
+            for index, (path, spelling) in enumerate(paths):
+                with self.subTest(depth=depth, path=path.name):
+                    renamed = path.with_name(spelling)
+                    if path == root and not renamed.exists():
+                        self.skipTest('case-sensitive filesystem treats the renamed gitlink as absent')
+                    path.rename(renamed)
+                    try:
+                        # On a case-sensitive filesystem the original path is simply missing.
+                        self.assert_comparison_rejected(root.parent if path == root else root, f'case-{depth}-{index}')
+                    finally:
+                        renamed.rename(path)
+
+    def test_case_only_rename_after_shards(self):
+        self.guarded_checkouts()
+        if not (self.repo / 'guard/guard.sh').exists():
+            self.skipTest('case-sensitive filesystem rejects the original path after a case-only rename')
+        self.git('config', 'core.ignorecase', 'true')
+        self.plant('test_a.sh', 'mv ../guard/Guard.sh ../guard/guard.sh\n')
+        self.commit()
+        child, result = self.run_suite()
+        self.assertIn('guard.sh', os.listdir(self.repo / 'guard'))
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assert_state(child, result, 'invalid', 2)
+        self.assertEqual((result['reason'], result['attempts']), (suite.DIRTY, {}))
+        self.assertFalse(suite.is_green(result, ['test_a.sh', 'test_b.sh']))
+
+    def test_one_listing_per_directory_per_checkpoint(self):
+        roots = self.guarded_checkouts()
+        directories = [*roots, self.tests, *(root / 'guard' for root in roots)]
+        expected = [(path.stat().st_dev, path.stat().st_ino) for path in directories]
+        real_listdir = os.listdir
+        listed = []
+
+        def listdir(fd):
+            info = os.fstat(fd)
+            listed.append((info.st_dev, info.st_ino))
+            return real_listdir(fd)
+
+        with patch.dict(os.environ, self.env, clear=True), patch.object(os, 'listdir', listdir):
+            for _ in range(2):
+                listed.clear()
+                suite.check_checkout(self.repo)
+                self.assertCountEqual(listed, expected)
 
     def warm_fsmonitor(self, path):
         hook = self.base / 'monitor'
@@ -406,7 +543,28 @@ class SuiteTests(SuiteFixture):
         self.commit()
         trace = self.base / 'trace'
         fixture, run = self.fixture_suite()
+
+        # Interleave the runner's actual calls and returns with Git's trace in this fixture only.
+        def observe(owner, method, *, after=False):
+            original = getattr(owner, method)
+
+            def mark():
+                with trace.open('a') as output:
+                    output.write(json.dumps(dict(event='suite', method=method)) + '\n')
+
+            def observed(*args, **kwargs):
+                if not after:
+                    mark()
+                result = original(*args, **kwargs)
+                if after:
+                    mark()
+                return result
+            return patch.object(owner, method, observed)
+
         with patch.dict(os.environ, self.env, GIT_TRACE2_EVENT=str(trace), clear=True), \
+                observe(run, 'launch'), observe(run, 'wait', after=True), \
+                observe(fixture, 'read_records'), observe(run, 'execute', after=True), \
+                observe(fixture, 'ledger'), observe(fixture, 'atomic_json'), \
                 patch.object(fixture, 'check_entry', wraps=fixture.check_entry) as compare:
             self.assertEqual(run.run(), 0, run.result)
         self.assertEqual(run.result['state'], 'passed_after_serial_rerun')
@@ -415,7 +573,13 @@ class SuiteTests(SuiteFixture):
         overrides = ['--no-replace-objects', '--no-optional-locks', '-c', 'core.fsmonitor=false',
                      '-c', 'core.untrackedCache=false']
         queries = []
-        for args in git_maintenance.commands(trace):
+        for line in trace.read_text().splitlines():
+            event = json.loads(line)
+            if event['event'] == 'suite':
+                queries.append((None, event['method']))
+            if event['event'] != 'start':
+                continue
+            args = event['argv']
             if '-C' not in args:
                 continue  # Exclude Git's internal recursive status processes.
             self.assertEqual(args[3:3 + len(overrides)], overrides)
@@ -430,7 +594,15 @@ class SuiteTests(SuiteFixture):
                         ['-c', 'status.showUntrackedFiles=all', 'status', '--porcelain', '-z',
                          '--untracked-files=all', '--ignore-submodules=none'],
                         ['rev-parse', 'HEAD']]
-            self.assertEqual([cmd for cwd, cmd in queries if cwd == root], expected * checkpoints)
+            self.assertEqual([cmd for cwd, cmd in queries if cwd in (None, root)], [
+                *expected, 'launch', 'launch', 'wait',
+                *expected, 'read_records', 'read_records',
+                *expected, 'launch', 'wait',
+                *expected, 'read_records',
+                *expected, 'execute',
+                *expected, 'ledger',
+                *expected, 'atomic_json',
+            ])
             names = self.git('-C', str(root), 'ls-tree', '-r', '--name-only', 'HEAD').splitlines()
             self.assertEqual([call.args[1] for call in compare.call_args_list if call.args[0] == root],
                              names * checkpoints)
