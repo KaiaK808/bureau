@@ -545,12 +545,12 @@ class SuiteTests(SuiteFixture):
         fixture, run = self.fixture_suite()
 
         # Interleave the runner's actual calls and returns with Git's trace in this fixture only.
-        def observe(owner, method, *, after=False):
+        def observe(owner, method, *, after=False, label=None):
             original = getattr(owner, method)
 
             def mark():
                 with trace.open('a') as output:
-                    output.write(json.dumps(dict(event='suite', method=method)) + '\n')
+                    output.write(json.dumps(dict(event='suite', method=label or method)) + '\n')
 
             def observed(*args, **kwargs):
                 if not after:
@@ -562,6 +562,7 @@ class SuiteTests(SuiteFixture):
             return patch.object(owner, method, observed)
 
         with patch.dict(os.environ, self.env, GIT_TRACE2_EVENT=str(trace), clear=True), \
+                observe(fixture.subprocess, 'check_output', label='--list'), observe(fixture, 'tracked_tests'), \
                 observe(run, 'launch'), observe(run, 'wait', after=True), \
                 observe(fixture, 'read_records'), observe(run, 'execute', after=True), \
                 observe(fixture, 'ledger'), observe(fixture, 'atomic_json'), \
@@ -595,7 +596,8 @@ class SuiteTests(SuiteFixture):
                          '--untracked-files=all', '--ignore-submodules=none'],
                         ['rev-parse', 'HEAD']]
             self.assertEqual([cmd for cwd, cmd in queries if cwd in (None, root)], [
-                *expected, 'launch', 'launch', 'wait',
+                *expected, '--list', 'tracked_tests', '--list', '--list',
+                'launch', 'launch', 'wait',
                 *expected, 'read_records', 'read_records',
                 *expected, 'launch', 'wait',
                 *expected, 'read_records',
@@ -723,6 +725,30 @@ class SuiteTests(SuiteFixture):
         child, result = self.run_suite()
         self.assert_state(child, result, 'passed', 0)
         self.assertEqual(result['submodules'], {'complete': False, 'uninitialized': ['a module']})
+
+    def test_submodule_moved_and_populated_between_gitlinks(self):
+        self.commit()
+        head = self.git('rev-parse', 'HEAD')
+        first, second = self.repo / 'first', self.repo / 'second'
+        for module in (first, second):
+            self.git('update-index', '--add', '--cacheinfo', '160000', head, module.name)
+            module.mkdir()
+        self.git('commit', '-qm', 'pin two gitlinks')
+        current = suite.Submodules()
+        check_entry = suite.check_entry
+
+        def move_before_second(root, name, *args):
+            if name == second.name:
+                self.assertEqual(current.uninitialized, {first.name})
+                first.rename(second)
+                first.mkdir()
+                (second / 'check.sh').write_text('exit 1\n')
+            return check_entry(root, name, *args)
+
+        with patch.dict(os.environ, self.env, clear=True), patch.object(suite, 'check_entry', move_before_second):
+            with self.assertRaises(ValueError) as caught:
+                suite.check_checkout(self.repo, submodules=current)
+        self.assertEqual(str(caught.exception), "submodule 'second': populated directory without usable Git metadata")
 
     def test_absent_uninitialized_submodule_is_allowed(self):
         module = self.deinit_submodule()

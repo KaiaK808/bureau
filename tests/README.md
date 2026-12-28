@@ -55,6 +55,8 @@ Start with a clean checkout. The runner rejects an incomplete checkout (sparse c
 
 At each checkpoint the runner compares the exact spelling of each tracked path component, file types, owner execute bits, raw file contents and symlink targets directly with the commit tree in the main checkout and every initialized submodule, up to 32 levels deep. If `.gitattributes`, `info/attributes`, a configured filter or line ending conversion changes the checked-out bytes at any level, the run is invalid (exit 2) and its receipt cannot be inherited.
 
+The checkpoints detect changes that tests make to the checkout between checkpoints, but they do not defend against code that swaps files or renames entries while the runner is reading them. Only inherit receipts between commits on a trusted branch.
+
 The check does not cover ignored files that tests read, so test outcomes must not depend on ignored inputs.
 
 The runner rejects deeper nesting, populated submodule directories without usable Git metadata, `core.worktree` redirects to a different directory and index entries marked assume-unchanged or skip-worktree. It runs Git status with untracked files and submodule changes visible even when local configuration hides them. Symlinks to the same checkout and linked worktrees are allowed, but a directory inside the checkout cannot be replaced by a symlink.

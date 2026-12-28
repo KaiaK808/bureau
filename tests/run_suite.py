@@ -169,11 +169,11 @@ class Submodules:
         self.listings = {}
 
 
-def directory_names(directory, listings):
+def directory_names(directory, listings, *, refresh=False):
     """Cache exact names by the identity of the pinned directory for this checkpoint."""
     info = os.fstat(directory)
     key = info.st_dev, info.st_ino
-    if key not in listings:
+    if refresh or key not in listings:
         listings[key] = {os.fsencode(name) for name in os.listdir(directory)}
     return listings[key]
 
@@ -266,7 +266,8 @@ def check_tree(root, head, algorithm, relative, depth, submodules):
                 raise ValueError(f'submodule {str(path)!r}: not a directory')
             directory = os.open(module, DIRECTORY_FLAGS)
             try:
-                names = directory_names(directory, submodules.listings)
+                # A directory moved from another gitlink can keep its inode but gain files.
+                names = directory_names(directory, submodules.listings, refresh=True)
             finally:
                 os.close(directory)
             if not names:
