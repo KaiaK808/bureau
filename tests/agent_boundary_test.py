@@ -34,7 +34,9 @@ class Fixture:
         self.repo.mkdir()
         self.real = shutil.which('git')
         self.env = {k:v for k,v in product_environment().items() if not k.startswith('GIT_')}
+        (self.root / 'xdg').mkdir()
         self.env.update(HOME=str(self.root), GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                        XDG_CONFIG_HOME=str(self.root / 'xdg'),
                         GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0', PYTHONDONTWRITEBYTECODE='1')
         self.git('init', '-q', '-b', 'main')
         self.git('config', 'user.email', 'fixture@example.com')
@@ -69,9 +71,9 @@ class Fixture:
 
     def end(self): return self.b.end(self.snapshot, self.attempts)
 
-    def wrapped(self, args, label='wrapper', input=None):
+    def wrapped(self, args, label='wrapper', input=None, text=True):
         env, events = boundary.child_environment(self.env, self.root / label, 'implement', 'repository')
-        p = subprocess.run(['git', *args], env=env, cwd=self.repo, input=input, capture_output=True, text=True, timeout=10)
+        p = subprocess.run(['git', *args], env=env, cwd=self.repo, input=input, capture_output=True, text=text, timeout=10)
         if events.stat().st_size:
             boundary.atomic(self.attempts, {'attempts':[json.loads(line) for line in events.read_text().splitlines()]})
         return p, events

@@ -34,11 +34,12 @@ class SuiteTests(unittest.TestCase):
         self.tests.mkdir(parents=True)
         for name in ('run.sh', 'run_test_files.py', 'process_helpers.py', 'run_suite.py'):
             shutil.copy2(ROOT / 'tests' / name, self.tests / name)
-        for name in ('home', 'tmp'):
+        for name in ('home', 'xdg', 'tmp'):
             (self.base / name).mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(('BUREAU_', 'GIT_'))
                     and k not in ('CI', 'GITHUB_ACTIONS', 'XDG_STATE_HOME', 'PYTHONPATH')}
         self.env.update(PYTHONDONTWRITEBYTECODE='1', HOME=str(self.base / 'home'),
+                        XDG_CONFIG_HOME=str(self.base / 'xdg'),
                         XDG_STATE_HOME=str(self.base / 'state-home'), TMPDIR=str(self.base / 'tmp'),
                         GIT_CEILING_DIRECTORIES=str(self.base), GIT_CONFIG_NOSYSTEM='1',
                         GIT_CONFIG_GLOBAL=os.devnull, RUNNER_OS='Linux',

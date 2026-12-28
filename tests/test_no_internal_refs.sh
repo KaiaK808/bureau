@@ -42,6 +42,7 @@ class PreflightTests(unittest.TestCase):
         # Disable maintenance and legacy auto-gc for every fixture Git child,
         # including scanner children, without changing the source Git config.
         self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                        HOME=str(self.scratch), XDG_CONFIG_HOME=str(self.scratch/'xdg'),
                         GIT_CONFIG_COUNT='3', GIT_CONFIG_KEY_0='maintenance.auto', GIT_CONFIG_VALUE_0='false',
                         GIT_CONFIG_KEY_1='gc.auto', GIT_CONFIG_VALUE_1='0',
                         GIT_CONFIG_KEY_2='receive.autogc', GIT_CONFIG_VALUE_2='false',

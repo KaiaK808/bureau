@@ -16,6 +16,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 import git_maintenance
 from process_helpers import product_environment
+from publication_fixture import private_git_homes
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'templates/scripts'
@@ -62,6 +63,8 @@ class ImpeccableTests(unittest.TestCase):
         self.config = {'design': {'impeccable': {'enabled': True, 'skill_version': '4.9.0', 'engine_version': '0.1.23',
                                                'skill_path': str(self.skill)}}}
         self.calls = self.root / 'detector-calls.jsonl'
+        homes = patch.dict(GIT_ENV, private_git_homes(self.root))
+        homes.start(); self.addCleanup(homes.stop)
         self.env_patch = patch.dict(os.environ, {**GIT_ENV, 'TMPDIR': str(self.root), 'FAKE_DETECTOR_CALLS': str(self.calls)}, clear=True)
         self.env_patch.start(); self.addCleanup(self.env_patch.stop)
         self.git('init', '-q', '-b', 'main')
@@ -356,6 +359,7 @@ class StageTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='.bureau-impeccable-stages-'); self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.scratch = self.root / 'scratch'; self.scratch.mkdir()
+        self.homes = private_git_homes(self.root)
         self.provider = self.root / 'provider'
         self.provider.write_text('#!' + sys.executable + '\n' + STAGE_PROVIDER); self.provider.chmod(0o755)
         self.prepare = self.root / 'prepare.py'; self.collect = self.root / 'collect.py'
@@ -402,7 +406,7 @@ subprocess.run(['git','-C',str(repo),'commit','-qm','test: UI fixture'],check=Tr
 subprocess.run(['git','-C',str(repo),'push','-q','origin','001-task'],check=True)
 ''')
         result = self.root / 'result.json'
-        env = {**GIT_ENV, 'TMPDIR': str(self.scratch), 'TEST_SOURCE': str(ROOT), 'PYTHONPATH': str(ROOT / 'tests'),
+        env = {**GIT_ENV, **self.homes, 'TMPDIR': str(self.scratch), 'TEST_SOURCE': str(ROOT), 'PYTHONPATH': str(ROOT / 'tests'),
                'STAGE_PREPARE': str(self.prepare), 'STAGE_COLLECT': str(self.collect), 'STAGE_PROVIDER': str(self.provider),
                'STAGE_STATE': state, 'STAGE_SCRIPT': script, 'STAGE_ENABLED': '1' if enabled else '0',
                'STAGE_FIX': '1' if fix else '0', 'STAGE_UNAVAILABLE': '1' if unavailable else '0',

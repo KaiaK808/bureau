@@ -285,7 +285,9 @@ def untrusted_env(environ, mode, runner=None, git_credentials='off'):
     # agent, its own login and network variables, again without any value that
     # carries a secret. Both modes drop host pane variables, even if an agent
     # keep prefix overlaps. Both modes drop GIT_CONFIG_PARAMETERS and reset Git
-    # credential helpers unless explicitly kept. The caller's environment is never changed.
+    # credential helpers unless explicitly kept. If filtering removes any member
+    # of a counted Git configuration, drop the whole set so Git can still start.
+    # The caller's environment is never changed.
     carries = _carries(environ, UNTRUSTED_REMOVE)
     if mode == 'clean':
         prefixes = AGENT_KEEP_PREFIXES.get(runner, ())
@@ -298,6 +300,9 @@ def untrusted_env(environ, mode, runner=None, git_credentials='off'):
         raise UntrustedEnvError('unknown untrusted environment mode')
     result = {name: value for name, value in environ.items()
               if not name.startswith(UNTRUSTED_HOST_PREFIXES) and keep(name) and not carries(value)}
+    counted = re.compile(r'GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_[0-9]+)')
+    if any(counted.fullmatch(name) for name in environ.keys() - result.keys()):
+        result = {name: value for name, value in result.items() if not counted.fullmatch(name)}
     if git_credentials == 'off':
         result.pop('GIT_CONFIG_PARAMETERS', None)
         result = untrusted_git_env(result)

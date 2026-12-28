@@ -18,6 +18,7 @@ from unittest.mock import patch
 import git_maintenance
 import qa_changed_tests_test as changed
 from process_helpers import product_environment
+from publication_fixture import private_git_homes
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / 'templates/scripts/bureau-test-integrity.py'
@@ -31,7 +32,7 @@ class IntegrityTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='.qa-integrity-fixture-', dir=os.environ.get('TMPDIR', ROOT))
         self.addCleanup(temp.cleanup); self.root = Path(temp.name)
         self.repo = self.root / 'repo'; self.repo.mkdir()
-        self.env = {**product_environment(), **git_maintenance.OFF_ENV, 'TMPDIR':str(self.root),
+        self.env = {**product_environment(), **git_maintenance.OFF_ENV, **private_git_homes(self.root), 'TMPDIR':str(self.root),
                     'GIT_CONFIG_GLOBAL':os.devnull, 'GIT_CONFIG_NOSYSTEM':'1', 'PYTHONDONTWRITEBYTECODE':'1'}
         for key in (*c.GIT_CONTEXT, 'BUREAU_CONFIG', 'BUREAU_RUN_ID', 'BUREAU_STAGE_ATTEMPT_ID'):
             self.env.pop(key, None)

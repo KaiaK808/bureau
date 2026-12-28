@@ -55,10 +55,11 @@ class PackageManagerTests(unittest.TestCase):
         self.repo = self.root / 'worker with spaces'
         self.bin = self.root / 'bin'; self.bin.mkdir()
         self.home = self.root / 'home'; self.home.mkdir()
+        (self.root / 'xdg').mkdir()
         self.calls = self.root / 'calls.jsonl'
         self.child = self.root / 'child.pid'
         self.env = dict(product_environment(), **git_maintenance.OFF_ENV,
-                        HOME=str(self.home),
+                        HOME=str(self.home), XDG_CONFIG_HOME=str(self.root / 'xdg'),
                         PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         MANAGER_CALLS=str(self.calls), MANAGER_CHILD=str(self.child))
         for name in ('npm', 'pnpm', 'yarn'):

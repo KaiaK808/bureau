@@ -6,10 +6,12 @@ python3 -B - "$ROOT" "$@" <<'PY'
 import ast, contextlib, importlib.util, io, os, pathlib, re, shutil, subprocess, sys, tempfile
 from functools import lru_cache
 from html.parser import HTMLParser
+from unittest.mock import patch
 from urllib.parse import parse_qsl, unquote, urlsplit
 root=pathlib.Path(sys.argv[1]).resolve()
 sys.path.insert(0,str(root/'tests'))
 import git_maintenance
+from publication_fixture import private_git_homes
 
 
 def in_ci(env):
@@ -341,13 +343,14 @@ with tempfile.TemporaryDirectory(prefix='bureau-docs-') as temporary:
 
 # A small real repository keeps the branch and clone tests independent of the
 # last published pages, which may refer to sources removed since the release.
-with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary:
+with tempfile.TemporaryDirectory(prefix='bureau-docs-index-') as temporary, \
+        patch.dict(os.environ,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',
+                   **git_maintenance.OFF_ENV,**private_git_homes(temporary)):
     seed=pathlib.Path(temporary).resolve()/'manual'
     seed.mkdir()
-    fixture_env=dict(os.environ,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',**git_maintenance.OFF_ENV)
     def fixture_git(*args):
         subprocess.run(['git','-C',str(seed),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid',*args],
-                       env=fixture_env,check=True,capture_output=True,timeout=10)
+                       check=True,capture_output=True,timeout=10)
     fixture_git('init','--template=','-q','-b','main')
     git_maintenance.disable(seed)
     (seed/'scripts').mkdir()

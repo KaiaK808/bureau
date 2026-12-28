@@ -16,6 +16,7 @@ import unittest.mock
 from unittest.mock import patch
 
 import git_maintenance
+from publication_fixture import private_git_homes
 import golden_diff
 import update_goldens as goldens
 from process_helpers import WAIT_SCALE_VARIABLE, scaled_seconds, wait_for_processes_exit
@@ -70,7 +71,7 @@ class Repository(unittest.TestCase):
         self.repo = Path(temp.name).resolve()
         env = {k: v for k, v in os.environ.items()
                if k == WAIT_SCALE_VARIABLE or (k != 'CI' and not k.startswith(('GITHUB_', 'GIT_', 'BUREAU_')))}
-        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_ALLOW_PROTOCOL='file',
+        env.update(**private_git_homes(self.repo), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', GIT_ALLOW_PROTOCOL='file',
                    GIT_AUTHOR_NAME='Fixture', GIT_AUTHOR_EMAIL='fixture@example.invalid',
                    GIT_COMMITTER_NAME='Fixture', GIT_COMMITTER_EMAIL='fixture@example.invalid',
                    PYTHONDONTWRITEBYTECODE='1')
@@ -483,7 +484,8 @@ class ProvenanceTests(Repository):
     def populate(self):
         tests = self.repo / 'tests'
         tests.mkdir()
-        for name in ('git_maintenance.py', 'golden_diff.py', 'goldens_test.py', 'process_helpers.py', 'update_goldens.py'):
+        for name in ('git_maintenance.py', 'golden_diff.py', 'goldens_test.py', 'process_helpers.py',
+                     'publication_fixture.py', 'update_goldens.py'):
             shutil.copy(ROOT / 'tests' / name, tests)
         marker = "if __name__ == '__main__':"
         self.replace('tests/update_goldens.py', marker, SYNTHETIC_GENERATORS + marker)

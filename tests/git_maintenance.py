@@ -9,6 +9,7 @@ Older git starts `git gc --auto --quiet` from receive-pack under `receive.autogc
 `maintenance.auto`.
 """
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -23,12 +24,14 @@ CLONE_CONFIG = tuple(arg for config in OFF_CONFIGS for arg in ("-c", "=".join(co
 
 def disable(repo):
     """Persist both switches for Git children that do not inherit OFF_ENV."""
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
     for config in OFF_CONFIGS:
-        subprocess.run(['git', '-C', str(repo), *config], check=True, timeout=5)
+        subprocess.run(['git', '-C', str(repo), *config], check=True, timeout=5, env=env)
 
 
 def require_disabled(root):
     """Audit working, separate and bare fixture repositories, including nested origins."""
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
     configs = [path for path in Path(root).rglob('config')
                if (path.parent/'HEAD').is_file() and (path.parent/'objects').is_dir()]
     if not configs:
@@ -36,7 +39,7 @@ def require_disabled(root):
     for config in configs:
         for _, key, value in OFF_CONFIGS:
             result = subprocess.run(['git', '--git-dir', str(config.parent), 'config', '--local',
-                                     '--get', key], text=True, capture_output=True, timeout=5)
+                                     '--get', key], text=True, capture_output=True, timeout=5, env=env)
             if result.returncode or result.stdout.strip() != value:
                 raise AssertionError(f'automatic maintenance enabled in fixture {config.parent}: {key} must be {value}')
 

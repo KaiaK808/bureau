@@ -9,8 +9,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import git_maintenance
+from publication_fixture import private_git_homes
 from selected_cases import selected_cases
 from governance_cases import (FENCED_GOVERNANCE, GOVERNANCE_FIRST,
                               COMMENT_HIDDEN_GOVERNANCE, COLUMN_ZERO_GOVERNANCE,
@@ -199,7 +201,7 @@ class CheckpointTests(unittest.TestCase):
             self.assertFalse((store.root/'spec-checkpoints').exists())
 
     def test_files_and_foreign_directory_are_not_completion_evidence(self):
-        with tempfile.TemporaryDirectory(prefix='bureau checkpoint ') as scratch:
+        with tempfile.TemporaryDirectory(prefix='bureau checkpoint ') as scratch, patch.dict(os.environ, private_git_homes(scratch)):
             repo = Path(scratch).resolve()
             subprocess.run(['git','init','-q','-b','main',str(repo)],check=True)
             for args in (git_maintenance.OFF_CONFIG, ('config','user.name','Test'), ('config','user.email','test@invalid'),
@@ -215,8 +217,7 @@ class CheckpointTests(unittest.TestCase):
 
 
     def test_checkpoint_replacements_reserve_global_capacity(self):
-        from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as scratch:
+        with tempfile.TemporaryDirectory() as scratch, patch.dict(os.environ, private_git_homes(scratch)):
             repo=Path(scratch)
             subprocess.run(['git','init','-q','-b','main',str(repo)],check=True)
             for args in (git_maintenance.OFF_CONFIG, ('config','user.name','Test'), ('config','user.email','test@invalid'),
@@ -239,7 +240,7 @@ class CheckpointTests(unittest.TestCase):
                              r.s.e.text_digest('PRIVATE_INVALIDATION_SENTINEL'))
 
     def test_checkpoint_io_with_closed_stderr_keeps_optional_status(self):
-        with tempfile.TemporaryDirectory() as scratch:
+        with tempfile.TemporaryDirectory() as scratch, patch.dict(os.environ, private_git_homes(scratch)):
             repo=Path(scratch)
             subprocess.run(['git','init','-q','-b','main',str(repo)],check=True)
             git_maintenance.disable(repo)
@@ -267,11 +268,11 @@ sys.exit(spec.main())
 
     def test_optional_spec_evidence_startup_disables_reuse_and_keeps_exit(self):
         import argparse
-        from unittest.mock import patch
         for method in ('begin_run','begin_attempt'):
             for error in (OSError,ValueError):
                 for code in (0,14,25,124):
-                    with self.subTest(method=method,error=error,code=code), tempfile.TemporaryDirectory() as scratch:
+                    with self.subTest(method=method,error=error,code=code), tempfile.TemporaryDirectory() as scratch, \
+                            patch.dict(os.environ, private_git_homes(scratch)):
                         repo=Path(scratch)
                         subprocess.run(['git','init','-q','-b','main',str(repo)],check=True)
                         git_maintenance.disable(repo)
@@ -290,6 +291,8 @@ class SpecWorkerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='bureau spec resume ')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
+        environment = patch.dict(os.environ, private_git_homes(self.root))
+        environment.start(); self.addCleanup(environment.stop)
         self.repo = self.root / 'repo'; self.repo.mkdir()
         self.wt = self.root / 'worker'; self.review_wt = self.root / 'review-worker'
         self.git('init', '-q', '-b', 'main')

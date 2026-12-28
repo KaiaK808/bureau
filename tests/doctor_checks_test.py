@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import git_maintenance
 from process_helpers import product_environment
+from publication_fixture import private_git_homes
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('doctor', ROOT / 'templates/scripts/bureau-doctor.py')
@@ -47,6 +48,9 @@ class Repo(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='bureau doctor checks '); self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
         self.repo = self.base / 'main checkout'
+        homes = patch.dict(GIT_ENV, private_git_homes(self.base))
+        homes.start(); self.addCleanup(homes.stop)
+        env = patch.dict(os.environ, GIT_ENV); env.start(); self.addCleanup(env.stop)
         git(self.base, 'init', '-q', str(self.repo))
         git_maintenance.disable(self.repo)
         self.write_config(BASE)
@@ -56,7 +60,6 @@ class Repo(unittest.TestCase):
         with (self.repo / '.git/info/exclude').open('a') as out: out.write('.bureau.json\n')
         git(self.repo, 'add', '-A'); git(self.repo, 'commit', '-qm', 'install')
         # Doctor finds .bureau.json itself; an operator's BUREAU_CONFIG or timeout must not leak in.
-        env = patch.dict(os.environ, {}); env.start(); self.addCleanup(env.stop)
         for name in ('BUREAU_CONFIG', 'BUREAU_STAGE_TIMEOUT'): os.environ.pop(name, None)
         os.environ['CLAUDE_CONFIG_DIR'] = str(self.base / 'operator profile')
         os.environ.pop('BUREAU_CLAUDE_CONFIG_DIR', None)

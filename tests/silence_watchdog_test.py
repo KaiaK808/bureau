@@ -100,7 +100,9 @@ class Watchdog(unittest.TestCase):
         self.env={**product_environment(), **git_maintenance.OFF_ENV, 'PATH':str(self.bin)+':'+os.environ['PATH'],
                   'SILENCE_ROOT':str(self.root),'BUREAU_PROVIDER_LOG_DIR':str(self.root/'logs'),
                   'CLAUDE_CONFIG_DIR':str(self.root/'claude'), 'CODEX_HOME':str(self.root/'codex'),
+                  'XDG_CONFIG_HOME':str(self.root/'xdg'),
                   'HOME':str(self.root/'home')}
+        (self.root/'xdg').mkdir()
         (self.root/'home').mkdir()
         self.env.pop('BUREAU_CLAUDE_CONFIG_DIR', None)
         for key in list(self.env):

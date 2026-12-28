@@ -229,7 +229,9 @@ class WithdrawalFixture(unittest.TestCase):
                         PR9_REAL_GIT=REAL_GIT, BUREAU_IMPL_MAX_ITER='3', BUREAU_LINEAR_RETRIES='0',
                         BUREAU_ALERT_THROTTLE_FILE=str(self.root/'alerts'), TMUX='', PYTHONDONTWRITEBYTECODE='1',
                         GIT_CEILING_DIRECTORIES=str(self.root), HOME=str(self.root/'home'),
+                        XDG_CONFIG_HOME=str(self.root/'xdg'),
                         CLAUDE_CONFIG_DIR=str(self.root/'claude-profile'))
+        (self.root/'xdg').mkdir()
         (self.root/'home').mkdir(); (self.root/'claude-profile').mkdir()
         for name, body in [('curl',CURL),('claude',PROVIDER),('gh',GH),('git',GIT)]:
             body=body.replace('# review transport helpers',(ROOT/'tests/lib/review-transport.py').read_text())
@@ -243,7 +245,7 @@ class WithdrawalFixture(unittest.TestCase):
         (self.repo/'.gitignore').write_text('.env\n.bureau.json\n/scripts/\n.worktrees/\nlogs/\n')
         (self.repo/'source.txt').write_text('base\n')
         self.git('add','.gitignore','source.txt'); self.git('commit','-qm','foundation')
-        origin=self.root/'origin.git'; subprocess.run([REAL_GIT,'init','-q','--bare',str(origin)],check=True)
+        origin=self.root/'origin.git'; subprocess.run([REAL_GIT,'init','-q','--bare',str(origin)],check=True,env=self.env)
         git_maintenance.disable(origin)
         self.git('remote','add','origin',str(origin)); self.git('push','-q','origin','main')
         self.branch='009-ticket-switch'; self.git('checkout','-qb',self.branch)
@@ -276,7 +278,7 @@ class WithdrawalFixture(unittest.TestCase):
         self.addCleanup(self.assert_no_providers)
 
     def git(self,*args):
-        return subprocess.check_output([REAL_GIT,'-C',str(self.repo),*args],text=True,stderr=subprocess.DEVNULL).strip()
+        return subprocess.check_output([REAL_GIT,'-C',str(self.repo),*args],text=True,stderr=subprocess.DEVNULL,env=self.env).strip()
 
     def save_config(self): (self.repo/'.bureau.json').write_text(json.dumps(self.config))
     def control(self,**kw): (self.root/'control').write_text(json.dumps(kw))

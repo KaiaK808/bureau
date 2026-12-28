@@ -76,8 +76,6 @@ class UntrustedEnvProviderTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='bureau untrusted env '); self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name); self.bin = self.root / 'bin'; self.bin.mkdir()
-        subprocess.run(['git', '-C', str(self.root), 'init', '-q'], check=True)
-        subprocess.run(['git', '-C', str(self.root), 'config', 'maintenance.auto', 'false'], check=True)
         for name in ('claude', 'codex'):
             path = self.bin / name; path.write_text(FAKE); path.chmod(0o755)
         self.config = self.root / 'config.json'
@@ -89,9 +87,13 @@ class UntrustedEnvProviderTests(unittest.TestCase):
                     'LANG': 'C',
                     'PATH': str(self.bin) + os.pathsep + os.environ['PATH'],
                     'BUREAU_PROVIDER_LOG_DIR': str(self.root / 'evidence'),
+                    'XDG_CONFIG_HOME': str(self.root / 'xdg'),
                     'TMPDIR': str(self.root), 'HOME': str(self.root / 'home'), 'CLAUDE_CONFIG_DIR': str(self.root / 'claude-profile')}
+        (self.root / 'xdg').mkdir()
         (self.root / 'home').mkdir(); (self.root / 'claude-profile').mkdir()
         self.env.pop('BUREAU_CLAUDE_CONFIG_DIR', None)
+        subprocess.run(['git', '-C', str(self.root), 'init', '-q'], check=True, env=self.env)
+        subprocess.run(['git', '-C', str(self.root), 'config', 'maintenance.auto', 'false'], check=True, env=self.env)
 
     def provider(self, runner, untrusted=None, *extra, code=0, env=None, credentials=None):
         config = {'agents': {'runner': runner}}
@@ -133,6 +135,23 @@ class UntrustedEnvProviderTests(unittest.TestCase):
                             seen = self.seen(runner, phase)
                             self.assertEqual({k:v for k,v in seen.items() if k.startswith(('GIT_CONFIG_KEY_', 'GIT_CONFIG_VALUE_'))
                                               or k in ('GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_TERMINAL_PROMPT')}, {**expected, 'GIT_TERMINAL_PROMPT': '0'} if phase == 'run' else expected)
+
+    def test_partial_counted_configuration_drops_the_whole_set(self):
+        inherited = dict(GH_TOKEN='dummy-counted-token', GIT_CONFIG_COUNT='2',
+                         GIT_CONFIG_KEY_0='http.extraHeader', GIT_CONFIG_VALUE_0='Authorization: Bearer dummy-counted-token',
+                         GIT_CONFIG_KEY_1='core.quotepath', GIT_CONFIG_VALUE_1='false')
+        safe = dict(inherited, GIT_CONFIG_VALUE_0='X-Example: ordinary')
+        pairs = {key: value for key, value in safe.items() if key != 'GH_TOKEN'}
+        appended = dict(pairs, GIT_CONFIG_COUNT='3', GIT_CONFIG_KEY_2='credential.helper',
+                        GIT_CONFIG_VALUE_2='', GIT_TERMINAL_PROMPT='0')
+        for mode, source, off, keep in (('default', inherited, GIT_OFF, {}),
+                                        ('default', safe, appended, pairs),
+                                        ('clean', inherited, GIT_OFF, {}),
+                                        ('clean', safe, GIT_OFF, {})):
+            for credentials, expected in (('off', off), ('keep', keep)):
+                with self.subTest(mode=mode, partial=source is inherited, credentials=credentials):
+                    result = p.untrusted_env(source, mode, git_credentials=credentials)
+                    self.assertEqual(result, dict(expected, PYTHONDONTWRITEBYTECODE='1'))
 
     def test_invalid_git_credentials_refuse_before_the_login_check(self):
         for bad in ('', 'OFF', True, 1, ['off'], {'mode': 'off'}):
