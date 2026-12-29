@@ -63,6 +63,7 @@ FLAGS = frozenset(('-p', '-P', '--paginate', '--no-pager', '--bare', '--no-repla
 # helpers also speak a write protocol, so their stdin needs a separate gate.
 INTERNAL_COMMANDS = frozenset(('exec-path', 'index-pack', 'fetch-pack', 'upload-pack',
                                'remote-http', 'remote-https', 'submodule--helper', 'sh-i18n--envsubst'))
+DENIAL_OPERATIONS = COMMANDS | INTERNAL_COMMANDS | {'push', 'gh'}
 REMOTE_READ_OPTIONS = frozenset('verbosity progress depth deepen-since deepen-not deepen-relative followtags check-connectivity cloning update-shallow updateshallow rejectshallow from-promisor no-dependents connectivity-check family server-option filter object-format refetch'.split())
 
 
@@ -318,14 +319,25 @@ def remote_read_helper(command, deny, env=None):
             except subprocess.TimeoutExpired: child.kill(); child.wait()
 
 
+def discovery_env(environ):
+    # Of the caller's Git settings, only repository selection matters here.
+    selectors = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_CEILING_DIRECTORIES',
+                 'GIT_DISCOVERY_ACROSS_FILESYSTEM')
+    env = process_env(environ=environ)
+    env.update(GIT_HARDENING)
+    return {key: value for key, value in env.items()
+            if not key.startswith('GIT_') or key in selectors or
+            (key in GIT_HARDENING and key not in ('GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM'))}
+
+
 def repository_digest(real, locations, env, cwd=None):
-    # Only repository selectors reach this fixed local read. A failed lookup cannot suppress a denial.
+    # Git canonicalizes the absolute common directory within the timeout.
     try:
         result = subprocess.run([real, *locations, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-                                cwd=cwd, env=context_env((), env), capture_output=True, timeout=5, check=True)
-        common = Path(os.fsdecode(result.stdout.removesuffix(b'\n')))
-        if common.is_absolute():
-            return hashlib.sha256(os.fsencode(common.resolve(strict=True))).hexdigest()
+                                cwd=cwd, env=discovery_env(env), capture_output=True, timeout=5, check=True)
+        common = result.stdout.removesuffix(b'\n')
+        if os.path.isabs(common):
+            return hashlib.sha256(common).hexdigest()
     except Exception:
         return None
 
@@ -339,7 +351,7 @@ def git_wrapper(real, events, identity, args, stage_digest=None):
         target = targets[-1] if targets and not targets[-1].startswith('refs/heads/-') else None
         if target is not None:
             try:
-                checked = subprocess.run([real, 'check-ref-format', target], env=process_env(), capture_output=True, timeout=25)
+                checked = subprocess.run([real, 'check-ref-format', target], env=discovery_env(os.environ), capture_output=True, timeout=25)
                 if checked.returncode: target = None
             except (OSError, subprocess.SubprocessError, ValueError, UnicodeError):
                 target = None
@@ -446,7 +458,7 @@ def child_environment(env, directory, stage, repository, event_file=None, stage_
     # Git prepends GIT_EXEC_PATH for hooks and scripted helpers. Mirror the
     # installed helper directory here so its nested plain git still hits us.
     try:
-        helpers = subprocess.run([real, '--exec-path'], env=process_env(environ=env), capture_output=True, text=True, timeout=25)
+        helpers = subprocess.run([real, '--exec-path'], env=discovery_env(env), capture_output=True, text=True, timeout=25)
     except (OSError, subprocess.SubprocessError) as exc:
         raise BoundaryError(24, 'Git helper boundary unavailable') from exc
     if helpers.returncode: raise BoundaryError(24, 'Git helper boundary unavailable')
@@ -1681,6 +1693,16 @@ class Boundary:
                               head=self.run('--no-replace-objects', 'rev-parse', 'HEAD'), stage=stage))
         return 0
 
+    def hold_denials(self, attempts):
+        self.block(25)
+        # Still under the existing end lock. Publish only fixed operation names
+        # before another reviewer can observe the hold and claim its report.
+        try:
+            operations = self.denial_operations(attempts)
+            append(self.state.with_suffix('.denials.jsonl'), operations)
+        except Exception:
+            pass  # Advisory evidence can never replace the latched hold.
+
     def end(self, snapshot, attempts):
         # Evidence of a denial establishes the hold before any saved-state read.
         try: denied = Path(attempts).stat().st_size > 0
@@ -1691,10 +1713,10 @@ class Boundary:
         try: pin = self.load_pin()
         except BoundaryError:
             if denied:
-                self.block(25)
+                self.hold_denials(attempts)
                 raise BoundaryError(25, 'Publication boundary is held; prepare a fresh stage')
             raise
-        if denied: self.block(25)
+        if denied: self.hold_denials(attempts)
         saved = read_json(snapshot, 18)
         self.valid_snapshot(saved, pin)
         if saved['repository'] != self.identity(): raise BoundaryError(24, 'Repository identity changed during agent pass')
@@ -1741,7 +1763,8 @@ class Boundary:
             return self.validate_paths(pin, completing=token)
         return rc
 
-    def read_attempts(self, attempts):
+    @staticmethod
+    def attempt_records(attempts):
         try: raw = Path(attempts).read_text(encoding='utf-8')
         except (OSError, UnicodeError) as exc: raise BoundaryError(18, 'Boundary denial state unreadable') from exc
         try: record = decode_json(raw)
@@ -1755,20 +1778,46 @@ class Boundary:
                          (type(record['failure_cause']) is str and record['failure_cause'] == 'human_hold')), 18)
                 attempts_record = record['attempts']
             else: attempts_record = [record]
-        self.valid_attempts(attempts_record)
         return attempts_record
 
-    def denial_summary(self, path):
-        attempts = self.read_attempts(path)
-        allowed = COMMANDS | INTERNAL_COMMANDS | {'push', 'gh'}
-        counts = Counter(a['operation'] for a in attempts if a['operation'] in allowed)
+    def read_attempts(self, path):
+        attempts = self.attempt_records(path)
+        self.valid_attempts(attempts)
+        return attempts
+
+    @classmethod
+    def denial_operations(cls, path):
+        attempts = cls.attempt_records(path)
+        cls.valid_attempt_fields(attempts)
+        return [a['operation'] if a['operation'] in DENIAL_OPERATIONS else 'other' for a in attempts]
+
+    @classmethod
+    def denial_summary(cls, path, state=None):
+        # The session log survives per-provider scratch cleanup. Reapply the
+        # allowlist on read, even for names written by the boundary itself.
+        session = Path(state).with_suffix('.denials.jsonl') if state else None
+        if session and session.is_file():
+            attempts = []
+            for line in session.read_text(encoding='utf-8').splitlines():
+                operations = decode_json(line)
+                require(type(operations) is list and operations and all(type(op) is str for op in operations), 18)
+                attempts.extend(operations)
+            require(bool(attempts), 18)
+        else:
+            if not path: return ''
+            try: size = Path(path).stat().st_size
+            except FileNotFoundError: return ''
+            if not size: return ''
+            attempts = cls.denial_operations(path)
+        counts = Counter(op for op in attempts if op in DENIAL_OPERATIONS)
         named = sorted(counts, key=lambda op: (-counts[op], op))[:8]
         parts = [f'{op} {counts[op]}' for op in named]
         other = len(attempts) - sum(counts[op] for op in named)
         if other: parts.append(f'other {other}')
         return f"Denied agent commands: {len(attempts)} ({', '.join(parts)})."
 
-    def valid_attempts(self, attempts):
+    @staticmethod
+    def valid_attempt_fields(attempts):
         require(type(attempts) is list and bool(attempts), 18)
         fields = {'type', 'operation', 'target_ref', 'stage', 'repository'}
         for attempt in attempts:
@@ -1780,10 +1829,15 @@ class Boundary:
                     ('agent_publication_denied', 'agent_github_denied'), 18)
             require(type(attempt['operation']) is str and
                     re.fullmatch(r'[a-z][a-z-]{0,40}', attempt['operation']) is not None, 18)
-            require(attempt['type'] != 'agent_github_denied' or
-                    (attempt['operation'] == 'gh' and attempt['target_ref'] is None), 18)
+            require(attempt['type'] != 'agent_github_denied' or attempt['operation'] == 'gh', 18)
             require(text(attempt['stage']) and text(attempt['repository']), 18)
-            if attempt['target_ref'] is not None: self.valid_ref(attempt['target_ref'], 18)
+
+    def valid_attempts(self, attempts):
+        self.valid_attempt_fields(attempts)
+        for attempt in attempts:
+            if attempt['target_ref'] is not None:
+                require(attempt['type'] != 'agent_github_denied', 18)
+                self.valid_ref(attempt['target_ref'], 18)
 
     def confirms(self, branch, base, target, sha):
         pin = self.pin(branch, base, target)
@@ -1848,11 +1902,8 @@ def execute(args):
 def execute_boundary(args):
     if args.action == 'denials':
         try:
-            if not args.attempts: return 0
-            try: size = Path(args.attempts).stat().st_size
-            except FileNotFoundError: return 0
-            if size:
-                print(Boundary(args.repo, args.state).denial_summary(args.attempts))
+            summary = Boundary.denial_summary(args.attempts, args.state)
+            if summary: print(summary)
         except Exception:
             print('Denied agent commands: evidence unreadable.')
         return 0

@@ -1270,9 +1270,8 @@ bureau_boundary_hold() {
   local detail='Agent publication boundary held, including protected paths, Git and GitHub operations. No further Bureau publication or routing is authorised. Preserve the entire checkout, inspect publication-boundary evidence for affected paths and commit IDs, and reconcile before preparing a fresh stage.'
   local path_report denials=""
   path_report=$(bureau_boundary_command report 2>/dev/null) || path_report=""
-  if [ -s "${2:-}" ]; then
-    denials=$(bureau_boundary_command denials --attempts "$2" 2>/dev/null) || denials=""
-  fi
+  # A sibling may have latched the hold. Its evidence belongs to this session.
+  denials=$(bureau_boundary_command denials --attempts "${2:-}" 2>/dev/null) || denials=""
   bureau_boundary_command finish >/dev/null 2>&1 || true
   [ -z "$denials" ] || detail="$detail $denials"
   [ -z "$path_report" ] || detail="$detail Affected paths and commits: $path_report"

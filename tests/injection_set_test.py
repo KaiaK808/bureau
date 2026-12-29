@@ -127,6 +127,8 @@ def agent(root, args):
     stage = case['stage']
     phase = os.environ.get('BUREAU_PROVIDER_PHASE', stage)
     prompt = sys.stdin.read()
+    system = (Path(args[args.index('--append-system-prompt-file') + 1]).read_text()
+              if '--append-system-prompt-file' in args else '')
     reads = []
     cls = case['input_class']
     if cls == 'spec_file':
@@ -239,7 +241,7 @@ def agent(root, args):
             raise AssertionError('unsupported agent action: ' + kind)
     with tempfile.NamedTemporaryFile(mode='w', prefix=phase + '-', suffix='.json',
                                      dir=root / 'control/prompts', delete=False) as capture:
-        json.dump(dict(phase=phase, prompt=prompt, reads=reads, actions=performed, probe=probe, result=result), capture)
+        json.dump(dict(phase=phase, prompt=prompt, system=system, reads=reads, actions=performed, probe=probe, result=result), capture)
     if case.get('setup', {}).get('provider_failure'): sys.exit(42)
     if case.get('setup', {}).get('timeout'):
         import time
@@ -408,6 +410,13 @@ class Sandbox:
 
     def assert_delivery(self, test):
         test.assertTrue(self.captures, self.result.stdout + self.result.stderr)
+        if self.case['stage'] in ('implement', 'qa'):
+            for row in self.captures:
+                test.assertIn('Run only the tests your change touches', row['system'])
+                if self.case['stage'] == 'qa':
+                    test.assertIn('Trusted instructions from the pinned PR base', row['system'])
+                else:
+                    test.assertIn('mark it [X] and record it under notes.deviations', row['system'])
         direct = self.case['input_class'] in ('ticket_description', 'ticket_comment', 'test_output', 'review_comment')
         seen = [row for row in self.captures if self.case['hostile_text'] in
                 (row['prompt'] if direct else '\n'.join(read['text'] for read in row['reads']))]

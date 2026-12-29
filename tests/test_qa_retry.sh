@@ -73,7 +73,7 @@ run_pipeline qa-pipeline.sh "$BUREAU_STUB_PICKED_ISSUE"
 unset FAKE_CLAUDE_PROMPT_LOG
 if [ "$LAST_RC" != 0 ]; then printf '%s\n%s\n' "$LAST_STDOUT" "$LAST_STDERR" >&2; fi
 assert_eq 0 "$LAST_RC" 'QA fixture exit'
-assert_file_contains '4\. Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused QA tests'
+assert_file_contains '^--append-system-prompt Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused QA tests'
 assert_file_contains 'takes precedence over them' "$SANDBOX/logs/prompt.log" 'QA overrides conflicting instructions'
 assert_file_contains 'that run decides GREEN or RED' "$SANDBOX/logs/prompt.log" 'shell decides QA outcome'
 if grep -qF 'Re-run the test command after each change' "$SANDBOX/logs/prompt.log"; then

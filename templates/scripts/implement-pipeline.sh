@@ -944,15 +944,19 @@ LESSONS_CONTEXT=$(build_lessons_context implement "$SPEC_DIR_MATCH")
 # socket and reaching the network are denied. The note tells Codex to report
 # tests that fail only for that reason with the SANDBOX_GATE: prefix, so the
 # shell gate after the loop can decide (codex_sandbox_gate_only).
-# Claude leaves the full test command to QA and review.
-if [ "$(resolve_runner_for_stage implement)" = codex ] && ! codex_gate_outside_enabled implement; then
+IMPL_RUNNER=$(resolve_runner_for_stage implement)
+if [ "$IMPL_RUNNER" = codex ] && ! codex_gate_outside_enabled implement; then
   SANDBOX_NOTE="Sandbox: this stage runs inside the Codex sandbox, where binding or listening on a socket, network access and the per-user temp directory can be denied. A test that fails only for such a reason (for example PermissionError: [Errno 1] Operation not permitted on bind or listen) is not a code failure. Never change, skip or deselect a test to get around the sandbox. When such failures are the only thing keeping a task open, finish every other task, then report status NEEDS_HUMAN with one notes.needs_human entry per affected task whose reason begins with SANDBOX_GATE: and names the failing tests and the denied operation. After your turn the shell runs repo.test_command outside the sandbox: if it passes, the stage continues as COMPLETE; if it fails, the ticket halts for a human. Any other needs-human reason must not begin with SANDBOX_GATE:."
   SANDBOX_NOTE+=" For a failed or aborted configured gate, report each affected notes.needs_human entry with kind gate and command equal to the exact configured repo.test_command; reason is free text, with no required prefix. Include every independent blocker with kind product, security or human and an empty command. Only actual Codex command executions at the current HEAD qualify; a reference alone is no evidence. Do not label a product, security or decision blocker as a gate. Run the configured command unchanged from the repository root."
   NEGATIVE_CONSTRAINTS+=$'\n\n'"$SANDBOX_NOTE"
-fi
-unset IMPLEMENT_TEST_RULE
-if [ "$(resolve_runner_for_stage implement)" != codex ]; then
-  IMPLEMENT_TEST_RULE="4. Run only the tests your change touches, and re-run them after each change. Do not run the project's full test command in this session, even when a task, the stage protocol or project instructions ask for it: this rule takes precedence over them, and Bureau runs the configured tests outside this session. If a task only asks for a full test run, mark it [X] and record it under notes.deviations as left to Bureau's gate."
+elif [ "$IMPL_RUNNER" = claude ]; then
+  IMPLEMENT_TEST_RULE="Run only the tests your change touches, and re-run them after each change. This rule takes precedence over the stage protocol and project instructions."
+  if [ -n "$(bureau_get '.repo.test_command // empty')" ]; then
+    IMPLEMENT_TEST_RULE+=" Do not run the project's full test command in this session, even when a task asks for it. Bureau runs it during the review build check. If a task only asks for a full test run, mark it [X] and record it under notes.deviations as left to Bureau's gate."
+  else
+    IMPLEMENT_TEST_RULE+=" If a task explicitly asks for a test command, run it before marking the task [X], even if it runs the full suite."
+  fi
+  CLAUDE+=(--append-system-prompt "$IMPLEMENT_TEST_RULE")
 fi
 
 echo "  Found tasks: $TASKS_FILE"
@@ -968,7 +972,6 @@ ITER_LOG=""
 i=0
 CLAUDE_EXIT=0
 TIMED_OUT_AFTER=0
-IMPL_RUNNER=$(resolve_runner_for_stage implement)
 IMPLEMENT_GATE_FEEDBACK=""
 IMPECCABLE_UI_ACTIVE=0
 if bureau_impeccable_ui "$SPEC_DIR_MATCH"; then IMPECCABLE_UI_ACTIVE=1; fi
@@ -1133,8 +1136,7 @@ Rules of engagement:
    e. Mark the task [X] in $TASKS_FILE.
 3. If a task is tagged 'needs-human' or '[Human]', skip and add a comment block at the intended location:
      // needs-human: <task-id> — <why this needs human judgement>
-${IMPLEMENT_TEST_RULE:+$IMPLEMENT_TEST_RULE
-}
+
 Stop conditions — halt and report status NEEDS_HUMAN when:
 - A task requires information that isn't in the spec and cannot be derived from the code.
 - A task conflicts with a pinned decision in SPEC.md / plan.md / CLAUDE.md.
@@ -1331,8 +1333,7 @@ Rules of engagement:
    e. Mark the task [X] in $TASKS_FILE.
 3. If a task is tagged 'needs-human' or '[Human]', skip the implementation and add a comment block at the intended location:
      // needs-human: <task-id> — <why this needs human judgement>
-${IMPLEMENT_TEST_RULE:+$IMPLEMENT_TEST_RULE
-}
+
 Stop conditions — do NOT guess; halt and report status NEEDS_HUMAN when:
 - A task requires information that isn't in the spec and cannot be derived from the code.
 - A task conflicts with a pinned decision in SPEC.md / plan.md / CLAUDE.md.

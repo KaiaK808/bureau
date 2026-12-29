@@ -18,8 +18,8 @@ run_implement_pipeline
 unset FAKE_CLAUDE_PROMPT_LOG
 
 assert_eq 0 "$LAST_RC" "exit code"
-assert_file_contains '4\. Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused implementation tests'
-assert_file_contains 'takes precedence over them' "$SANDBOX/logs/prompt.log" 'overrides conflicting instructions'
+assert_file_contains '^--append-system-prompt Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused implementation tests'
+assert_file_contains 'takes precedence over the stage protocol and project instructions' "$SANDBOX/logs/prompt.log" 'overrides conflicting instructions'
 assert_file_contains 'mark it \[X\] and record it under notes\.deviations as left to Bureau' "$SANDBOX/logs/prompt.log" 'full test task handoff'
 if [ -e "$SANDBOX/logs/full-gate" ]; then echo 'FAIL: Claude implementation ran the full gate' >&2; exit 1; fi
 assert_match 'status=COMPLETE' "$LAST_STDOUT" "stdout reports COMPLETE"
@@ -32,5 +32,19 @@ assert_calls_exclude 'add_issue_label.*needs-human' "no needs-human label"
 
 # Comment posted with COMPLETE header.
 assert_calls_include 'post_comment.*Implementation complete' "complete comment posted"
+
+# No review command covers a full-suite task in this checkout.
+teardown
+sandbox_init
+export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
+printf '%s\n' '{"repo":{"test_command":""}}' > "$SANDBOX/.bureau.json"
+printf '%s\n' '- [ ] Run bash ci/all-tests.sh' >> "$SANDBOX/specs/001-test-branch/tasks.md"
+run_implement_pipeline
+assert_eq 0 "$LAST_RC" "unconfigured command exit"
+assert_file_contains '^--append-system-prompt Run only the tests your change touches' "$FAKE_CLAUDE_PROMPT_LOG" 'focused iterations without a gate'
+assert_file_contains 'explicitly asks for a test command, run it before marking' "$FAKE_CLAUDE_PROMPT_LOG" 'explicit test task still runs'
+if grep -qF 'notes.deviations' "$FAKE_CLAUDE_PROMPT_LOG"; then
+  echo 'FAIL: full test task delegated without a review command' >&2; exit 1
+fi
 
 echo "OK test_implement_loop_complete"

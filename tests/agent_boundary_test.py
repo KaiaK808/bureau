@@ -106,8 +106,12 @@ class BoundaryTests(unittest.TestCase):
             def expect(raw, expected):
                 if raw is not None: f.attempts.write_text(raw)
                 out, err = io.StringIO(), io.StringIO()
-                with patch.object(sys, 'argv', argv), patch.object(sys, 'stdout', out), patch.object(sys, 'stderr', err):
+                with patch.object(sys, 'argv', argv), patch.object(sys, 'stdout', out), patch.object(sys, 'stderr', err), \
+                        patch.object(boundary.fcntl, 'flock', side_effect=AssertionError('summary took a lock')) as lock, \
+                        patch.object(subprocess, 'run', side_effect=AssertionError('summary ran a process')) as run:
                     self.assertEqual(boundary.main(), 0)
+                lock.assert_not_called()
+                run.assert_not_called()
                 self.assertEqual(f.state.read_bytes(), before)
                 self.assertNotIn('frobnicate', out.getvalue() + err.getvalue())
                 self.assertNotIn(target, out.getvalue() + err.getvalue())
@@ -119,6 +123,16 @@ class BoundaryTests(unittest.TestCase):
             expect(json.dumps(dict(attempts=attempts)), summary)
             expect(json.dumps(dict(attempts=attempts, failure_cause='human_hold')), summary)
             expect(json.dumps(push), 'Denied agent commands: 1 (push 1).\n')
+            expect(json.dumps(dict(attempts=[push] * 30)), 'Denied agent commands: 30 (push 30).\n')
+            invalid_ref = dict(push, target_ref='refs/heads/bad..ref')
+            expect(json.dumps(invalid_ref), 'Denied agent commands: 1 (push 1).\n')
+            with self.assertRaises(boundary.BoundaryError):
+                f.b.valid_attempts([invalid_ref])
+            f.b.valid_attempts([gh])
+            scoped_gh = dict(gh, repository_scope='stage')
+            with self.assertRaises(boundary.BoundaryError):
+                f.b.valid_attempts([scoped_gh])
+            expect(json.dumps(scoped_gh), unreadable)
             operations = 'status tag push log fetch diff add clone index-pack tag frobnicate'.split()
             expect(json.dumps(dict(attempts=[dict(push, operation=op) for op in operations])),
                    'Denied agent commands: 11 (tag 2, add 1, clone 1, diff 1, fetch 1, index-pack 1, log 1, push 1, other 2).\n')
@@ -126,6 +140,61 @@ class BoundaryTests(unittest.TestCase):
             expect(json.dumps(dict(push, operation=False)), unreadable)
             expect(json.dumps(dict(push, repository_scope='invalid')), unreadable)
             expect(json.dumps(dict(attempts=attempts, failure_cause='invalid')), unreadable)
+        self.fixture(check)
+
+    def test_denied_push_discovery_stops_at_git(self):
+        def check(f):
+            linked = f.root / 'linked'
+            f.git('worktree', 'add', '-q', '--detach', str(linked))
+            identity = dict(stage='implement', repository='repository')
+            with patch.object(Path, 'resolve', side_effect=OSError('unexpected filesystem lookup')) as resolve, \
+                    patch.object(sys, 'stderr', io.StringIO()):
+                digest = boundary.repository_digest(f.real, [], f.env, cwd=f.repo)
+                self.assertIsNotNone(digest)
+                for repo in (f.repo, linked):
+                    start = time.monotonic()
+                    rc = boundary.git_wrapper(f.real, f.attempts, identity, ['-C', str(repo), 'push'], digest)
+                    self.assertLess(time.monotonic() - start, 5)
+                    self.assertEqual(rc, 25)
+                    self.assertEqual(json.loads(f.attempts.read_text())['repository_scope'], 'stage')
+                    f.attempts.unlink()
+                resolve.assert_not_called()
+            for error in (OSError('lookup failed'), subprocess.TimeoutExpired('git', 5)):
+                with self.subTest(error=error), patch.object(subprocess, 'run', side_effect=error) as run, \
+                        patch.object(sys, 'stderr', io.StringIO()):
+                    self.assertEqual(boundary.git_wrapper(f.real, f.attempts, identity, ['push'], digest), 25)
+                    self.assertEqual(run.call_args.kwargs['timeout'], 5)
+                    self.assertEqual(json.loads(f.attempts.read_text())['repository_scope'], 'unknown')
+                    f.attempts.unlink()
+        self.fixture(check)
+
+    def test_denied_push_discovery_ignores_tracing_and_config(self):
+        def check(f):
+            trace, event = f.root / 'trace', f.root / 'event'
+            tracing = dict(GIT_TRACE=str(trace), GIT_TRACE2_EVENT=str(event))
+            inherited = dict(f.env, **tracing, GIT_CONFIG_PARAMETERS='invalid', GIT_CONFIG_COUNT='1',
+                             GIT_CONFIG_KEY_0='invalid', GIT_CONFIG_VALUE_0='invalid',
+                             GIT_CONFIG_SYSTEM='invalid', GIT_ASKPASS='invalid')
+            env, events = boundary.child_environment(inherited, f.root / 'shim', 'implement', 'repository', stage_repo=f.repo)
+            selectors = dict(GIT_DIR=str(f.repo / '.git'), GIT_WORK_TREE=str(f.repo),
+                             GIT_COMMON_DIR=str(f.repo / '.git'), GIT_CEILING_DIRECTORIES=str(f.root),
+                             GIT_DISCOVERY_ACROSS_FILESYSTEM='0')
+            discovery = boundary.discovery_env(dict(env, **selectors))
+            self.assertEqual({k:v for k,v in discovery.items() if k.startswith('GIT_')},
+                             dict(selectors, GIT_CONFIG_NOSYSTEM='1', GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1'))
+            for git_dir, expected in ((f.repo / '.git', 'stage'), (f.origin, 'other')):
+                result = subprocess.run(['git', 'push', 'origin', 'HEAD:refs/heads/ticket'], cwd=f.repo,
+                                        env=dict(env, GIT_DIR=str(git_dir)), capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 25, result.stderr)
+                row = json.loads(events.read_text().splitlines()[-1])
+                self.assertEqual((row['repository_scope'], row['target_ref']), (expected, 'refs/heads/ticket'))
+                self.assertFalse(trace.exists())
+                self.assertFalse(event.exists())
+            # The same trace destinations work when passed to Git directly.
+            subprocess.run([f.real, 'rev-parse', '--git-common-dir'], cwd=f.repo, env=dict(f.env, **tracing),
+                           check=True, capture_output=True, timeout=5)
+            self.assertGreater(trace.stat().st_size, 0)
+            self.assertGreater(event.stat().st_size, 0)
         self.fixture(check)
 
     def test_denied_git_repository_scope_never_relaxes_hold(self):
@@ -2602,19 +2671,71 @@ bureau_boundary_hold implement "$@"
                         attempts.write_text(evidence)
                         args.append(str(attempts))
                     result = subprocess.run(['/bin/bash', '-c', script, 'hold', *args], capture_output=True, text=True,
-                                            env=dict(product_environment(), CALLS=str(calls), REPORT=report, SUMMARY=summary),
+                                            env=dict(product_environment(), CALLS=str(calls), REPORT=report,
+                                                     SUMMARY=summary if evidence else ''),
                                             timeout=10)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     detail = base + (' ' + summary if evidence else '')
                     if report: detail += ' Affected paths and commits: ' + report
                     self.assertEqual(result.stderr, detail + ' (25)\n')
-                    commands = ['report']
-                    if evidence: commands.append('denials\t--attempts\t' + str(attempts))
+                    commands = ['report', 'denials\t--attempts\t' + (str(attempts) if args else '')]
                     self.assertEqual(calls.read_text().splitlines(), commands + [
                         'finish', 'bureau_outcome_signal\thuman_hold', 'bureau_boundary_path',
                         'bureau_ticket_reason\tfixture\thuman_hold\t25',
                         'mark_needs_human\tfixture\timplement\t25\tdecision\t' + detail + '\toperator',
                         'post_comment\tfixture\t' + detail, 'alert_telegram\tfixture\timplement\t25\t' + detail])
+
+    def test_parallel_hold_reports_session_denials_in_either_order(self):
+        script = self.function('bureau-config.sh', 'bureau_boundary_hold') + r'''
+set -eu
+BUREAU_CURRENT_ISSUE=fixture
+bureau_boundary_path() { printf '%s\n' "$STATE"; }
+bureau_boundary_command() {
+  if [ "$1" = denials ]; then
+    "$PYTHON" -I -B "$BOUNDARY" "$@" --repo "$PWD" --state "$STATE"
+  fi
+}
+bureau_outcome_signal() { :; }
+bureau_ticket_reason() { :; }
+mark_needs_human() { printf 'reason %s\n' "$5"; }
+post_comment() { printf 'comment %s\n' "$2"; }
+alert_telegram() { printf 'alert %s\n' "$4"; }
+bureau_boundary_hold code_review "$1"
+bureau_boundary_hold code_review "$2"
+'''
+        def check(f):
+            empty = f.root / 'empty'
+            empty.touch()
+            self.assertEqual(f.begin(), 0)
+            push = dict(type='agent_publication_denied', operation='push', target_ref='refs/heads/private',
+                        stage='code_review', repository='repository')
+            f.attempts.write_text(json.dumps(push) + '\n' + json.dumps(dict(push, operation='private')) + '\n')
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            self.assertEqual(self.boundary_cli(f, 'end', '--attempts', str(empty)).returncode, 25)
+            env = dict(f.env, STATE=str(f.state), PYTHON=sys.executable, BOUNDARY=str(SCRIPTS / 'bureau-boundary.py'))
+            for first, second in ((empty, f.attempts), (f.attempts, empty)):
+                with self.subTest(first=first.name):
+                    result = subprocess.run(['/bin/bash', '-c', script, 'hold', str(first), str(second)],
+                                            cwd=f.repo, env=env, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    lines = result.stdout.splitlines()
+                    self.assertEqual([line.split()[0] for line in lines], ['reason', 'comment', 'alert'])
+                    for line in lines:
+                        self.assertTrue(line.endswith('Denied agent commands: 2 (push 1, other 1).'), line)
+                    self.assertNotIn('private', result.stdout + result.stderr)
+                    Path(str(f.state) + '.reported').rmdir()
+            # A second provider can have its own denial after the latch.
+            f.attempts.write_text(json.dumps(dict(push, type='agent_github_denied', operation='gh', target_ref=None)))
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            f.attempts.unlink()
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout,
+                             b'Denied agent commands: 3 (gh 1, push 1, other 1).\n')
+            session = f.state.with_suffix('.denials.jsonl')
+            self.assertNotIn('private', session.read_text())
+            boundary.append(session, ['private'])
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout,
+                             b'Denied agent commands: 4 (gh 1, push 1, other 2).\n')
+        self.fixture(check)
 
     def test_run_stage_denial_wins_over_after_read_failure_except_timeout_cancel(self):
         runner = self.function('bureau-config.sh', 'run_stage_for')

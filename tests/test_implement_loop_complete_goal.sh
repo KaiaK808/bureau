@@ -25,8 +25,8 @@ run_implement_pipeline
 unset FAKE_CLAUDE_PROMPT_LOG
 
 assert_eq 0 "$LAST_RC" "exit code"
-assert_file_contains '4\. Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused implementation tests'
-assert_file_contains 'takes precedence over them' "$SANDBOX/logs/prompt.log" 'overrides conflicting instructions'
+assert_file_contains '^--append-system-prompt Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused implementation tests'
+assert_file_contains 'takes precedence over the stage protocol and project instructions' "$SANDBOX/logs/prompt.log" 'overrides conflicting instructions'
 assert_file_contains 'mark it \[X\] and record it under notes\.deviations as left to Bureau' "$SANDBOX/logs/prompt.log" 'full test task handoff'
 if [ -e "$SANDBOX/logs/full-gate" ]; then echo 'FAIL: Claude implementation ran the full gate' >&2; exit 1; fi
 assert_match '/goal-driven implementation' "$LAST_STDOUT" "goal-path banner printed"
