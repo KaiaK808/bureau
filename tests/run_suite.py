@@ -2,12 +2,14 @@
 import argparse
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,7 +21,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_test_files import expected_seconds, read_weights, runner_os, timeout_override
 
 ROOT = Path(__file__).resolve().parents[1]
-GREEN = ('passed', 'passed_after_serial_rerun')
+OBJECT_ID = re.compile(r'[0-9a-fA-F]{40}')
+RUN_KEY = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
+TEST_NAME = re.compile(r'test_[A-Za-z0-9_.-]+\.sh')
+RECOVERY = 'failed_in_parallel_passed_serially'
+MAX_RERUNS = 5
+MAX_SUBMODULE_DEPTH = 32
+DIRTY = 'HEAD changed or worktree is dirty'
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 CANCEL_SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 
 
@@ -125,13 +134,188 @@ def ledger(state, result=None, *, resolve=None, now=None):
         return ids
 
 
-def git(*args):
-    return subprocess.check_output(['git', '-C', str(ROOT), *args], text=True, timeout=15).strip()
+def check_git_environment():
+    for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+                'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE',
+                'GIT_IMPLICIT_WORK_TREE', 'GIT_SHALLOW_FILE'):
+        if key in os.environ:
+            raise ValueError(f'{key} must be unset')
 
 
-def integrity(sha):
-    if git('rev-parse', 'HEAD') != sha or git('status', '--porcelain'):
-        raise ValueError('HEAD changed or worktree is dirty')
+def git_result(*args, root=ROOT):
+    # Bypass stale change notifications without stripping caches from the index.
+    return subprocess.run(['git', '-C', str(root.resolve()), '--no-replace-objects', '--no-optional-locks',
+                           '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', *args],
+                          env={**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'LC_ALL': 'C'},
+                          capture_output=True, timeout=15)
+
+
+def git(*args, root=ROOT):
+    result = git_result(*args, root=root)
+    result.check_returncode()
+    return os.fsdecode(result.stdout).removesuffix('\n')
+
+
+def tracked_tests(sha):
+    paths = git('ls-tree', '-r', '--name-only', '-z', sha, '--', 'tests').split('\0')
+    return sorted(p.removeprefix('tests/') for p in paths if re.fullmatch(r'tests/test_[^/]*\.sh', p))
+
+
+class Submodules:
+    """Gitlink paths relative to the main checkout at one integrity checkpoint."""
+    def __init__(self):
+        self.initialized = set()
+        self.uninitialized = set()
+        self.listings = {}
+
+
+def directory_names(directory, listings, *, refresh=False):
+    """Cache exact names by the identity of the pinned directory for this checkpoint."""
+    info = os.fstat(directory)
+    key = info.st_dev, info.st_ino
+    if refresh or key not in listings:
+        listings[key] = {os.fsencode(name) for name in os.listdir(directory)}
+    return listings[key]
+
+
+def check_entry(root, name, mode, oid, algorithm, listings=None):
+    """Compare raw Git blobs and return the on-disk mode for gitlinks."""
+    if listings is None:
+        listings = {}
+    *parents, leaf = name.split('/')
+    directory = os.open(root, DIRECTORY_FLAGS)
+    try:
+        # Pin every ancestor so a symlink cannot redirect a later read.
+        for part in parents:
+            names = directory_names(directory, listings)
+            child = os.open(part, DIRECTORY_FLAGS, dir_fd=directory)
+            os.close(directory)
+            directory = child
+            if os.fsencode(part) not in names:
+                raise ValueError(DIRTY)
+        # A missing gitlink can be absent, but a differently spelled lookup must fail.
+        names = directory_names(directory, listings)
+        info = os.lstat(leaf, dir_fd=directory)
+        if os.fsencode(leaf) not in names:
+            raise ValueError(DIRTY)
+        if mode == '160000':
+            return info.st_mode
+        if stat.S_ISLNK(info.st_mode):
+            if mode != '120000':
+                raise ValueError(DIRTY)
+            target = os.readlink(os.fsencode(leaf), dir_fd=directory)
+            after = os.lstat(leaf, dir_fd=directory)
+            if not stat.S_ISLNK(after.st_mode) or not os.path.samestat(info, after):
+                raise ValueError(DIRTY)
+            digest = hashlib.new(algorithm, f'blob {len(target)}\0'.encode())
+            digest.update(target)
+        else:
+            if not stat.S_ISREG(info.st_mode) or mode not in ('100644', '100755'):
+                raise ValueError(DIRTY)
+            if bool(info.st_mode & stat.S_IXUSR) != (mode == '100755'):
+                raise ValueError(DIRTY)
+            fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            try:
+                opened = os.fstat(fd)
+                if (not stat.S_ISREG(opened.st_mode) or not os.path.samestat(info, opened)
+                        or opened.st_size != info.st_size
+                        or (opened.st_mode ^ info.st_mode) & stat.S_IXUSR):
+                    raise ValueError(DIRTY)
+                remaining = opened.st_size
+                digest = hashlib.new(algorithm, f'blob {remaining}\0'.encode())
+                while remaining:
+                    chunk = os.read(fd, min(remaining, 1024 * 1024))
+                    if not chunk:
+                        raise ValueError(DIRTY)
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                if os.read(fd, 1):
+                    raise ValueError(DIRTY)
+            finally:
+                os.close(fd)
+        if digest.hexdigest() != oid:
+            raise ValueError(DIRTY)
+    except OSError as error:
+        if mode == '160000' and isinstance(error, FileNotFoundError):
+            return None
+        raise ValueError(DIRTY) from error
+    finally:
+        os.close(directory)
+
+
+def check_tree(root, head, algorithm, relative, depth, submodules):
+    """Return only the status entries caused by absent uninitialized submodules."""
+    allowed = set()
+    for entry in git('ls-tree', '-r', '-z', '--full-tree', head, root=root).split('\0'):
+        if not entry:
+            continue
+        metadata, name = entry.split('\t', 1)
+        mode, _, oid = metadata.split()
+        actual = check_entry(root, name, mode, oid, algorithm, submodules.listings)
+        if mode != '160000':
+            continue
+        module = root / name
+        path = relative / name
+        reason = f'submodule {str(path)!r}: populated directory without usable Git metadata'
+        try:
+            if actual is None:
+                submodules.uninitialized.add(str(path))
+                allowed.add(' D ' + name)
+                continue
+            if not stat.S_ISDIR(actual):
+                raise ValueError(f'submodule {str(path)!r}: not a directory')
+            directory = os.open(module, DIRECTORY_FLAGS)
+            try:
+                # A directory moved from another gitlink can keep its inode but gain files.
+                names = directory_names(directory, submodules.listings, refresh=True)
+            finally:
+                os.close(directory)
+            if not names:
+                submodules.uninitialized.add(str(path))
+                continue
+            if not (module / '.git').exists():
+                raise ValueError(reason)
+            submodules.initialized.add(str(path))
+            # A missing nested gitlink marks its parent modified even at the pinned HEAD.
+            if check_checkout(module, oid, relative=path, depth=depth + 1,
+                              submodules=submodules):
+                allowed.add(' M ' + name)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ValueError(reason) from error
+    return allowed
+
+
+def check_checkout(root, sha=None, *, relative=Path(), depth=0, submodules=None):
+    """Return whether Git reports changes due solely to absent gitlinks."""
+    prefix = f'submodule {str(relative)!r}: ' if relative.parts else ''
+    if depth > MAX_SUBMODULE_DEPTH:
+        raise ValueError(prefix + f'submodule nesting exceeds {MAX_SUBMODULE_DEPTH} levels')
+    root = root.resolve()
+    algorithm, head, top = git('rev-parse', '--show-object-format', 'HEAD', '--show-toplevel',
+                                root=root).split('\n', 2)
+    if Path(top).resolve() != root:
+        raise ValueError(prefix + 'Git top level differs from checkout root (check core.worktree)')
+    if git('config', '--type=bool', '--default=false', 'core.sparseCheckout', root=root) != 'false':
+        raise ValueError(prefix + 'sparse checkout is enabled')
+    for entry in git('ls-files', '-v', '-z', root=root).split('\0'):
+        if entry.startswith('S '):
+            raise ValueError(prefix + 'index contains skip-worktree entries')
+        if entry[:1].islower():
+            raise ValueError(prefix + 'index contains assume-unchanged entries')
+    allowed = check_tree(root, head, algorithm, relative, depth, submodules or Submodules())
+    status = git('-c', 'status.showUntrackedFiles=all', 'status', '--porcelain', '-z',
+                 '--untracked-files=all', '--ignore-submodules=none', root=root)
+    if ((sha is not None and head != sha) or git('rev-parse', 'HEAD', root=root) != head
+            or any(row and row not in allowed for row in status.split('\0'))):
+        raise ValueError(DIRTY)
+    return bool(status)
+
+
+def valid_record(row):
+    return (row['outcome'] in ('PASS', 'FAIL', 'TIMEOUT') and row['cleanup_ok'] is True
+            and type(row['deadline']) is int and row['deadline'] > 0
+            and type(row['elapsed_seconds']) in (int, float)
+            and math.isfinite(row['elapsed_seconds']) and row['elapsed_seconds'] >= 0)
 
 
 def read_records(path, names, deadlines, code):
@@ -139,14 +323,67 @@ def read_records(path, names, deadlines, code):
     if len(rows) != len(names) or sorted(r['file'] for r in rows) != sorted(names):
         raise ValueError('incomplete, duplicate or unexpected file records')
     for row in rows:
-        if (row['outcome'] not in ('PASS', 'FAIL', 'TIMEOUT') or row['cleanup_ok'] is not True
-                or type(row['deadline']) is not int or row['deadline'] != deadlines[row['file']]
-                or type(row['elapsed_seconds']) not in (int, float)
-                or not math.isfinite(row['elapsed_seconds']) or row['elapsed_seconds'] < 0):
+        if not valid_record(row) or row['deadline'] != deadlines[row['file']]:
             raise ValueError('invalid outcome, deadline or cleanup evidence')
     if code not in (0, 1) or (code == 0) != all(r['outcome'] == 'PASS' for r in rows):
         raise ValueError('shard crashed, interrupted or exit disagrees with file records')
     return rows
+
+
+def is_green(receipt, files):
+    """Require complete, consistent evidence for every test in the recorded commit."""
+    try:
+        if (type(receipt['schema_version']) is not int or receipt['schema_version'] != 1
+                or not all(OBJECT_ID.fullmatch(receipt[k]) for k in ('sha', 'tree'))
+                or not all(RUN_KEY.fullmatch(receipt[k]) for k in ('tag', 'project'))
+                or 'reason' in receipt or receipt['not_attempted'] != []):
+            return False
+        shards, attempts, reruns = receipt['shards'], receipt['attempts'], receipt['rerun_logs']
+        if (not files or not isinstance(shards, list) or not isinstance(attempts, dict)
+                or not isinstance(reruns, dict) or sorted(attempts) != sorted(files)):
+            return False
+        logs = [shard['log'] for shard in shards] + list(reruns.values())
+        if not all(isinstance(log, str) and log for log in logs) or len(set(logs)) != len(logs):
+            return False
+
+        # A file either passed once or failed in parallel and passed exactly once in serial.
+        failures = set()
+        for name, rows in attempts.items():
+            if (not TEST_NAME.fullmatch(name) or not isinstance(rows, list) or len(rows) not in (1, 2)
+                    or any(not valid_record(row) or row['file'] != name for row in rows)
+                    or rows[0]['phase'] != 'parallel'):
+                return False
+            if rows[0]['outcome'] == 'PASS':
+                if len(rows) != 1:
+                    return False
+            else:
+                failures.add(name)
+                if (len(rows) != 2 or rows[1]['phase'] != 'serial' or rows[1]['outcome'] != 'PASS'
+                        or rows[1]['deadline'] != rows[0]['deadline'] or rows[1]['log'] != reruns[name]):
+                    return False
+
+        selected = []
+        for shard in shards:
+            names = shard['files']
+            if not isinstance(names, list) or not names:
+                return False
+            selected.extend(names)
+            expected_exit = int(any(name in failures for name in names))
+            if (type(shard['exit_code']) is not int or shard['exit_code'] != expected_exit
+                    or any(attempts[name][0]['log'] != shard['log'] for name in names)):
+                return False
+        if (sorted(selected) != sorted(files) or len(failures) > MAX_RERUNS
+                or receipt['first_pass_failures'] != sorted(failures) or set(reruns) != failures
+                or receipt['recovered'] != {name: RECOVERY for name in failures}):
+            return False
+        if not failures:
+            return receipt['state'] == 'passed' and 'proposal_ids' not in receipt
+        ids = receipt['proposal_ids']
+        return (receipt['state'] == 'passed_after_serial_rerun' and isinstance(ids, list)
+                and len(set(ids)) == len(ids) <= len(failures)
+                and all(re.fullmatch(r'[a-f0-9]{32}', value) for value in ids))
+    except (KeyError, TypeError, OverflowError):
+        return False
 
 
 class Suite:
@@ -154,9 +391,27 @@ class Suite:
         self.args = args
         self.cancelled = False
         self.active = []
-        self.result = dict(schema_version=1, state='invalid', sha=None, tag=args.tag,
+        self.files = []
+        self.initialized = set()
+        self.result = dict(schema_version=1, state='invalid', sha=None, tree=None, tag=args.tag,
+                           submodules=dict(complete=False, uninitialized=[]),
                            project=args.project, shards=[], attempts={}, first_pass_failures=[],
                            rerun_logs={}, not_attempted=[], recovered={})
+
+    def integrity(self):
+        current = Submodules()
+        report = self.result['submodules']
+        report['complete'] = False
+        try:
+            check_checkout(ROOT, self.result['sha'], submodules=current)
+        finally:
+            # Restoring a module cannot certify tests that ran without it.
+            report['uninitialized'] = sorted(current.uninitialized.union(report['uninitialized']))
+        lost = self.initialized & current.uninitialized
+        if lost:
+            raise ValueError(f'previously initialized submodules unavailable: {sorted(lost)!r}')
+        self.initialized.update(current.initialized)
+        report['complete'] = not report['uninitialized']
 
     def signal(self, signum, frame):
         self.cancelled = True
@@ -207,8 +462,10 @@ class Suite:
 
     def execute(self, scratch):
         result, args = self.result, self.args
-        result['sha'] = git('rev-parse', 'HEAD')
-        integrity(result['sha'])
+        check_git_environment()
+        result['sha'] = git('rev-parse', '--verify', 'HEAD^{commit}')
+        result['tree'] = git('rev-parse', result['sha'] + '^{tree}')
+        self.integrity()
         env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
         env.pop('BUREAU_TEST_RESULTS', None)
         env.pop('BUREAU_TEST_TIMINGS', None)
@@ -219,10 +476,13 @@ class Suite:
                                            env={**env, **extra}, text=True, timeout=30).splitlines()
 
         full = listing({})
+        self.files = tracked_tests(result['sha'])
+        if sorted(full) != self.files:
+            raise ValueError('discovered tests differ from the recorded commit')
         shards = [listing(dict(BUREAU_TEST_SHARD=f'{i}/{args.shards}')) for i in range(1, args.shards + 1)]
         flat = [name for names in shards for name in names]
         if (not full or not all(shards) or len(flat) != len(set(flat)) or sorted(flat) != sorted(full)
-                or any(re.fullmatch(r'test_[A-Za-z0-9_.-]+\.sh', n) is None for n in full)):
+                or any(not TEST_NAME.fullmatch(n) for n in full)):
             raise ValueError('shards are not a disjoint non-empty exhaustive partition')
         weights, os_name, override = read_weights(ROOT / 'tests/shard-weights.tsv'), runner_os(), timeout_override()
         estimates = {n: expected_seconds(n, weights, os_name) for n in full}
@@ -237,7 +497,7 @@ class Suite:
                                 {**env, 'BUREAU_TEST_MANIFEST': str(manifest), 'BUREAU_TEST_RESULTS': str(records)}, ROOT)
             runners.append((child, records, names))
         self.wait()  # Every shard has ended before validation or any serial rerun.
-        integrity(result['sha'])
+        self.integrity()
         for info, (child, records, names) in zip(result['shards'], runners):
             info['exit_code'] = child.returncode
             for row in read_records(records, names, deadlines, child.returncode):
@@ -245,12 +505,12 @@ class Suite:
         failures = sorted(n for n, attempts in result['attempts'].items() if attempts[0]['outcome'] != 'PASS')
         result['first_pass_failures'] = failures
         result['not_attempted'] = failures.copy()
-        if len(failures) > 5 or sum(estimates[n] for n in failures) > 3600:
+        if len(failures) > MAX_RERUNS or sum(estimates[n] for n in failures) > 3600:
             result.update(state='failed', reason='serial rerun budget exceeded (5 files / 3600 expected seconds)')
             return
         for index, name in enumerate(failures):
             self.check_cancelled()
-            integrity(result['sha'])
+            self.integrity()
             records = scratch / f'rerun-{index}.jsonl'
             log = args.out / f'suite-{args.tag}-rerun-{name}.log'
             result['rerun_logs'][name] = str(log)
@@ -258,15 +518,15 @@ class Suite:
                                 {**env, 'BUREAU_TEST_RESULTS': str(records)}, ROOT / 'tests')
             result['not_attempted'].remove(name)
             self.wait()
-            integrity(result['sha'])
+            self.integrity()
             row, = read_records(records, [name], deadlines, child.returncode)
             result['attempts'][name].append({**row, 'log': str(log), 'phase': 'serial'})
             if row['outcome'] != 'PASS':
                 result.update(state='failed', reason='serial rerun did not pass')
                 return
-            result['recovered'][name] = 'failed_in_parallel_passed_serially'
+            result['recovered'][name] = RECOVERY
         self.check_cancelled()
-        integrity(result['sha'])
+        self.integrity()
         result['state'] = 'passed_after_serial_rerun' if failures else 'passed'
 
     def run(self):
@@ -276,7 +536,7 @@ class Suite:
                 self.execute(Path(directory))
                 self.check_cancelled()
                 if self.result['recovered']:
-                    integrity(self.result['sha'])
+                    self.integrity()
                     self.result['proposal_ids'] = ledger(self.args.state_dir, self.result)
         except KeyboardInterrupt:
             self.result.update(state='cancelled', reason='signal received')
@@ -289,11 +549,16 @@ class Suite:
         try:
             try:
                 self.check_publication_cancelled()
-                if self.result['state'] in GREEN:
-                    integrity(self.result['sha'])
+                code = {'failed': 1, 'invalid': 2, 'cancelled': 130}.get(self.result['state'])
+                if code is None:
+                    self.integrity()
+                    if not is_green(self.result, self.files):
+                        raise ValueError('inconsistent suite receipt')
+                    code = 0
                 atomic_json(path, self.result, before_replace=self.check_publication_cancelled)
             except (KeyboardInterrupt, OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
                 cancelled = isinstance(error, KeyboardInterrupt) or self.cancellation_pending()
+                code = 130 if cancelled else 2
                 self.result.update(state='cancelled' if cancelled else 'invalid',
                                    reason='signal received' if cancelled else str(error))
                 try:
@@ -307,8 +572,6 @@ class Suite:
                     print(f'Cannot publish suite result: {failure}', file=sys.stderr)
             # Successful replacement is final, including when unmasking delivers
             # a signal held across that commit. Exit only from the published state.
-            code = (0 if self.result['state'] in GREEN else 130 if self.result['state'] == 'cancelled'
-                    else 1 if self.result['state'] == 'failed' else 2)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
             for signum, handler in handlers.items():
@@ -327,20 +590,21 @@ def main():
     args = parser.parse_args()
     if any(k in os.environ for k in ('CI', 'GITHUB_ACTIONS', 'BUREAU_TEST_SHARD', 'BUREAU_TEST_MANIFEST')):
         parser.error('local full suite only: CI, GITHUB_ACTIONS, shard and manifest must be unset')
-    if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.project) is None:
+    if not RUN_KEY.fullmatch(args.project):
         parser.error('project must be a plain key')
     base = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
     args.state_dir = (args.state_dir or base / 'bureau/suites' / args.project).resolve()
     if args.state_dir == ROOT or ROOT in args.state_dir.parents:
         parser.error('state directory must be outside the worktree')
     if args.resolve_proposal:
+        check_git_environment()
         if re.fullmatch(r'[a-f0-9]{32}', args.resolve_proposal) is None:
             parser.error('invalid proposal id')
         ledger(args.state_dir, resolve=args.resolve_proposal)
         return 0
     if args.out is None or not args.tag or args.shards < 1:
         parser.error('--out, --tag and positive --shards are required')
-    if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.tag) is None:
+    if not RUN_KEY.fullmatch(args.tag):
         parser.error('tag must be a plain name')
     args.out = args.out.resolve()
     if args.out == ROOT or ROOT in args.out.parents:
