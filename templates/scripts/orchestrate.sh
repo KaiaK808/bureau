@@ -170,7 +170,7 @@ if [ "$EXECUTE" = 1 ] && [ "$DRY_RUN" != 1 ]; then
   for helper in "$SCRIPT_DIR/bureau-runtime.py" "$SHEPHERD"; do
     [ -f "$helper" ] && [ -r "$helper" ] || environment_error "missing or unreadable $helper"
   done
-  command -v python3 >/dev/null || environment_error "batch execution requires python3"
+  python3 -I -B -c "" 2>/dev/null || environment_error "batch execution requires python3"
   declare -F bureau_exec_runtime >/dev/null || environment_error "bureau-env.sh lacks bureau_exec_runtime"
   if ! inherited_batch_lock; then
     export BUREAU_MAX_CONCURRENT="$MAX_CONCURRENT"
