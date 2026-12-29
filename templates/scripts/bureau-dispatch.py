@@ -527,13 +527,20 @@ def main():
             if args.action == 'batch':
                 command = args.command[1:] if args.command[:1] == ['--'] else args.command
                 if not command: raise ValueError('batch requires a command')
-                os.set_inheritable(lock.fileno(), True)
+                # Only copies of this open file description share the offset past EOF.
+                fd = lock.fileno()
+                os.lseek(fd, 1, os.SEEK_END)
+                if fd < 3:
+                    fd = fcntl.fcntl(fd, fcntl.F_DUPFD, 3)
+                os.set_inheritable(fd, True)
                 # Undo Python's ignored signals before replacing this process with Bash.
                 signal.signal(signal.SIGPIPE, signal.SIG_DFL)
                 if hasattr(signal, 'SIGXFSZ'):
                     signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
                 os.execvpe(command[0], command, {**os.environ, 'BUREAU_BATCH_LOCKED': '1',
-                                               'BUREAU_BATCH_LOCK_FD': str(lock.fileno()),
+                                               'BUREAU_BATCH_LOCK_FD': str(fd),
+                                               'BUREAU_BATCH_LOCK_REPO': str(repo),
+                                               'BUREAU_BATCH_LOCK_CWD': str(Path.cwd()),
                                                'BUREAU_BATCH_LOCK_PATH': lock.name})
             return Dispatcher(repo, args, lock.fileno()).run(cancelled=lambda: stopped)
     except Stop as exc:

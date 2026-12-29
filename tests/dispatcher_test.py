@@ -711,7 +711,7 @@ class DispatcherFixture(unittest.TestCase):
         stub.write_text('''#!/bin/bash
 file="$DISPATCH_FIXTURE/${!#}.pid"
 echo "$$" > "$file.tmp" && mv "$file.tmp" "$file" || exit 1
-while [ ! -f "$DISPATCH_FIXTURE/release-batch" ]; do
+while [ ! -f "$DISPATCH_FIXTURE/release-batch" ] && [ ! -f "$DISPATCH_FIXTURE/release-${!#}" ]; do
     [ "$SECONDS" -lt 90 ] || exit 124
     sleep .05
 done
@@ -753,12 +753,12 @@ exit 0
         finally:
             self.stop(child)
 
-    def assert_dispatcher_refused(self):
+    def assert_dispatcher_refused(self, live=2):
         child = self.start()
         self.wait_for(lambda: child.poll() is not None or self.events('service'), timeout=15)
         self.assertEqual(child.poll(), 21, self.output())
         self.assertFalse(self.events('provider-start'))
-        self.assertEqual(self.live_lanes(), 2)
+        self.assertEqual(self.live_lanes(), live)
 
     def check_dispatcher_restart(self):
         issue, _ = self.ticket(1, hold=True)
@@ -790,13 +790,20 @@ exit 0
         self.check_dispatcher_restart()
 
     def test_batch_lanes_keep_lock_after_parent_loss(self):
+        self.check_batch_parent_loss(release_first=0)
+
+    def test_first_batch_lane_keeps_lock_after_parent_loss(self):
+        self.check_batch_parent_loss(release_first=1)
+
+    def check_batch_parent_loss(self, release_first):
         with self.batch() as batch:
             self.wait_for(lambda: self.live_lanes() == 2, timeout=15)
             batch.kill()
             self.assertEqual(batch.wait(timeout=5), -signal.SIGKILL)
             # Only the lane shells and their held workers should be able to
             # exclude the dispatcher. Drain any orphaned stagger or throttle sleep.
-            workers = set(self.batch_pids().values())
+            held = self.batch_pids()
+            workers = set(held.values())
             snapshot = process_snapshot(['ps', '-axo', 'pid=,ppid=,pgid='], check=True)
             parents = {pid: parent for pid, parent, group in
                        (map(int, row.split()) for row in snapshot.stdout.splitlines()) if group == batch.pid}
@@ -806,7 +813,14 @@ exit 0
             self.wait_for(lambda: not running_processes(transient), timeout=10, label='batch launcher children')
             self.assertEqual(self.live_lanes(), 2)
             self.assert_dispatcher_refused()
-            self.release('batch')
+            # Wait for the released worker and its lane shell to drop their descriptors.
+            tickets = sorted(held)
+            first = tickets.pop(release_first)
+            self.release(first)
+            retired = {held[first], parents[held[first]]}
+            self.wait_for(lambda: not running_processes(retired), timeout=15)
+            self.assert_dispatcher_refused(live=1)
+            self.release(tickets[0])
             self.wait_for(lambda: self.live_lanes() == 0 and not process_group_running(batch.pid), timeout=15)
             self.assertEqual(len(self.batch_pids()), 2)
         self.check_dispatcher_restart()

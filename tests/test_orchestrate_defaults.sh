@@ -3,6 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT" <<'PY'
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -34,9 +35,14 @@ def invoke(command, env, *, cwd=None, pass_fds=()):
 
 
 def check_startup(run, env, command):
-    for option in ('--chain', '--schedule', '--max-concurrent'):
+    chain = command[:2] + ['--execute', '--chain', 'FIX-' + str(2)]
+    for option in ('--schedule', '--chain', '--max-concurrent'):
         rc, output = invoke(command + [option], env)
         assert rc == 2 and option in output, ('missing operand', option, rc, output)
+        for boundary in ('--dry-run', '--no-merge'):
+            rc, output = invoke(chain + [option, boundary], env)
+            assert rc == 2 and f'{option} requires a value' in output, ('option as operand', option, boundary, rc, output)
+            assert not list(run.glob('*.pid')), ('worker started after missing operand', option, boundary)
 
     other = run.parent / 'other repo'
     subprocess.run(['git', 'init', '-q', str(other)], env=env, check=True, timeout=10)
@@ -69,6 +75,57 @@ def check_startup(run, env, command):
         library.write_text(original)
     print('PASS missing operands, mismatched repositories, missing helpers and returning hand-offs refused')
 
+    lock = run / '.git/bureau/dispatch.lock'
+    lock.parent.mkdir(exist_ok=True)
+    with lock.open('a') as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Acquire a genuine proof in the other repository, then switch to this one.
+        dispatch = [sys.executable, '-I', '-B', str(scripts / 'bureau-dispatch.py'), 'batch', '--']
+        switch = ['/bin/bash', '-c', 'cd "$1" && shift && exec "$@"', 'switch', str(run)]
+        rc, output = invoke(dispatch + switch + chain, env, cwd=other)
+        assert rc == 21 and 'owns this common Git directory' in output, ('cross-repository proof', rc, output)
+        assert not list(run.glob('*.pid')), 'worker started with a lock from another repository'
+    print('PASS batch proof from another repository refused')
+
+    check_shared_holders(run, env, chain, lock)
+    for redirect in ('0<&-', '1>&-'):
+        markers = run / ('closed-' + redirect[0])
+        markers.mkdir()
+        close = ['/bin/bash', '-c', 'exec ' + redirect + '\nexec "$@"', 'close']
+        rc, output = invoke(close + chain, dict(env, ORCHESTRATE_TEST_RUN=str(markers)), cwd=run)
+        assert rc == 0 and (markers / (chain[-1] + '.pid')).exists(), ('closed standard descriptor', redirect, rc, output)
+    print('PASS batch lanes started with stdin or stdout closed')
+
+
+def forged_proof(run, env, fd, lock):
+    return dict(env, BUREAU_BATCH_LOCKED='1', BUREAU_BATCH_LOCK_FD=str(fd), BUREAU_BATCH_LOCK_PATH=str(lock),
+                BUREAU_BATCH_LOCK_REPO=str(run), BUREAU_BATCH_LOCK_CWD=str(run))
+
+
+def check_shared_holders(run, env, chain, lock):
+    for two_holders in (False, True):
+        with lock.open('a') as poller:
+            fcntl.flock(poller, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fd = poller.fileno()
+            # Even a matching file offset must not turn a shared holder into a batch.
+            os.lseek(fd, 1, os.SEEK_END)
+            with lock.open('a') as peer:
+                if two_holders:
+                    fcntl.flock(peer, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                rc, output = invoke(chain, forged_proof(run, env, fd, lock), pass_fds=(fd,))
+                assert rc == 21 and 'owns this common Git directory' in output, ('shared proof', two_holders, rc, output)
+                assert not list(run.glob('*.pid')), 'worker started with a shared lock'
+            # After the peer leaves the inherited holder must still exclude a writer.
+            with lock.open('a') as probe:
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    pass
+                else:
+                    raise AssertionError(('lost shared lock', two_holders))
+                fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    print('PASS shared descriptors refused and poller locks retained')
+
 
 def check_contention(run, env, orchestrate):
     other = run / 'other schedule.json'
@@ -83,6 +140,7 @@ def check_contention(run, env, orchestrate):
     marker = dict(env, BUREAU_BATCH_LOCKED='1')
     lock = run / '.git/bureau/dispatch.lock'
     with other.open() as unrelated, lock.open('a') as separate:
+        os.lseek(unrelated.fileno(), 1, os.SEEK_END)
         for label, script, environ, fds in (
             ('second batch', command[1], env, ()),
             ('file symlink', str(link), env, ()),
@@ -91,7 +149,7 @@ def check_contention(run, env, orchestrate):
             ('separate lock descriptor', command[1], marker, (separate.fileno(),)),
         ):
             if fds:
-                environ = dict(environ, BUREAU_BATCH_LOCK_FD=str(fds[0]), BUREAU_BATCH_LOCK_PATH=str(lock))
+                environ = forged_proof(run, env, fds[0], lock)
             rc, output = invoke([command[0], script, *command[2:]], environ, pass_fds=fds)
             assert rc == 21 and 'dispatch: another dispatcher, batch run or stage poller owns this common Git directory' in output, (label, rc, output)
             assert set(run.glob('*.pid')) == held, (label, 'started a worker')
@@ -116,7 +174,7 @@ with tempfile.TemporaryDirectory(prefix='bureau-1749-orchestrate-') as directory
 set -o pipefail
 file="$ORCHESTRATE_TEST_RUN/${!#}"
 bash -c 'kill -s PIPE "$$"; exit 0'
-printf '%s %s\n' "${BUREAU_BATCH_LOCKED+set}${BUREAU_BATCH_LOCK_FD+set}${BUREAU_BATCH_LOCK_PATH+set}" "$?" > "$file.env"
+printf '%s %s\n' "${BUREAU_BATCH_LOCKED+set}${BUREAU_BATCH_LOCK_FD+set}${BUREAU_BATCH_LOCK_PATH+set}${BUREAU_BATCH_LOCK_REPO+set}${BUREAU_BATCH_LOCK_CWD+set}" "$?" > "$file.env"
 echo "$$" > "$file.pid"
 while [ "$ORCHESTRATE_TEST_HOLD" = 1 ] && [ ! -f "$ORCHESTRATE_TEST_RUN/release" ]; do
     [ "$SECONDS" -lt 90 ] || exit 124

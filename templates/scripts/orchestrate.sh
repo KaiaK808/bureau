@@ -82,7 +82,7 @@ ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     --chain|--schedule|--max-concurrent)
-      if [ "$#" -lt 2 ]; then
+      if [ "$#" -lt 2 ] || [[ "$2" == --* ]]; then
         echo "orchestrate: $1 requires a value" >&2
         exit 2
       fi ;;
@@ -150,19 +150,35 @@ else
   echo "orchestrate: need --chain CSV or --schedule FILE" >&2; exit 2
 fi
 
-# The dispatcher passes the path it actually locked, including for linked worktrees.
+# Reuse the dispatcher's Git checks unless the command changed checkout.
 inherited_batch_lock() {
   [ "${BUREAU_BATCH_LOCKED:-0}" = 1 ] || return 1
-  python3 -I -B - "${BUREAU_BATCH_LOCK_FD:-}" "${BUREAU_BATCH_LOCK_PATH:-}" <<'PY'
-import fcntl, os, sys
+  python3 -I -B - "$REPO_DIR" "$SCRIPT_DIR/bureau-runtime.py" <<'PY'
+import fcntl, os, runpy, subprocess, sys
+from pathlib import Path
 try:
-    fd = int(sys.argv[1])
-    if fd < 3 or not os.path.samefile(fd, sys.argv[2]):
+    fd = int(os.environ['BUREAU_BATCH_LOCK_FD'])
+    path = Path(os.environ['BUREAU_BATCH_LOCK_PATH'])
+    if fd < 3 or not os.path.samefile(fd, path):
         sys.exit(1)
-    # A separately opened descriptor for this inode still conflicts with a live owner.
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except (ValueError, OverflowError, OSError):
-    sys.exit(1)
+    checked = {Path(os.environ['BUREAU_BATCH_LOCK_REPO']), Path(os.environ['BUREAU_BATCH_LOCK_CWD'])}
+    changed = {Path(sys.argv[1]), Path.cwd()} - checked
+    if changed:
+        common_for = runpy.run_path(sys.argv[2])['common_for']
+        if any(common_for(location) / 'bureau' / 'dispatch.lock' != path for location in changed):
+            sys.exit(1)
+    # A fresh open of the same inode lacks the dispatcher's offset past EOF.
+    if os.lseek(fd, 0, os.SEEK_CUR) != os.fstat(fd).st_size + 1:
+        sys.exit(1)
+    # Only an exclusive holder blocks a fresh shared lock. Never convert the inherited lock.
+    with path.open() as probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(0)
+except (KeyError, ValueError, OverflowError, OSError, subprocess.CalledProcessError):
+    pass
+sys.exit(1)
 PY
 }
 
@@ -177,8 +193,10 @@ if [ "$EXECUTE" = 1 ] && [ "$DRY_RUN" != 1 ]; then
     bureau_exec_runtime python3 -I -B "$SCRIPT_DIR/bureau-dispatch.py" --repo "$REPO_DIR" batch -- bash "$SCRIPT" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
     environment_error "batch hand-off returned unexpectedly (status $?)"
   fi
+  # With stdout closed Bash 3.2 can flush the banner into the jobs count.
+  { : 2>&1; } 2>/dev/null || exec >/dev/null
 fi
-unset BUREAU_BATCH_LOCKED BUREAU_BATCH_LOCK_FD BUREAU_BATCH_LOCK_PATH
+unset BUREAU_BATCH_LOCKED BUREAU_BATCH_LOCK_FD BUREAU_BATCH_LOCK_PATH BUREAU_BATCH_LOCK_REPO BUREAU_BATCH_LOCK_CWD
 
 echo "═══════════════════════════════════════"
 echo "  orchestrate — bureau-workflow executor"
