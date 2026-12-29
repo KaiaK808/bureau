@@ -68,9 +68,17 @@ assert_recovered() {
 }
 
 setup
+export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
 run_pipeline qa-pipeline.sh "$BUREAU_STUB_PICKED_ISSUE"
+unset FAKE_CLAUDE_PROMPT_LOG
 if [ "$LAST_RC" != 0 ]; then printf '%s\n%s\n' "$LAST_STDOUT" "$LAST_STDERR" >&2; fi
 assert_eq 0 "$LAST_RC" 'QA fixture exit'
+assert_file_contains '4\. Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused QA tests'
+assert_file_contains 'takes precedence over them' "$SANDBOX/logs/prompt.log" 'QA overrides conflicting instructions'
+assert_file_contains 'that run decides GREEN or RED' "$SANDBOX/logs/prompt.log" 'shell decides QA outcome'
+if grep -qF 'Re-run the test command after each change' "$SANDBOX/logs/prompt.log"; then
+  echo 'FAIL: Claude QA requested a full test run' >&2; exit 1
+fi
 assert_recovered
 assert_eq 3 "$(cat "$SANDBOX/logs/test-count")" 'one final retry'
 assert_eq 2 "$(cat "$SANDBOX/logs/stable-count")" 'rerun selects failed tests'

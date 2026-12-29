@@ -1268,9 +1268,13 @@ bureau_agent_boundary_end() {
 bureau_boundary_hold() {
   local issue="${BUREAU_CURRENT_ISSUE:-${ISSUE:-}}" stage="$1" rc=0
   local detail='Agent publication boundary held, including protected paths, Git and GitHub operations. No further Bureau publication or routing is authorised. Preserve the entire checkout, inspect publication-boundary evidence for affected paths and commit IDs, and reconcile before preparing a fresh stage.'
-  local path_report
+  local path_report denials=""
   path_report=$(bureau_boundary_command report 2>/dev/null) || path_report=""
+  if [ -s "${2:-}" ]; then
+    denials=$(bureau_boundary_command denials --attempts "$2" 2>/dev/null) || denials=""
+  fi
   bureau_boundary_command finish >/dev/null 2>&1 || true
+  [ -z "$denials" ] || detail="$detail $denials"
   [ -z "$path_report" ] || detail="$detail Affected paths and commits: $path_report"
   echo "$detail (25)" >&2
   bureau_outcome_signal human_hold || true
@@ -1410,7 +1414,7 @@ run_stage_for() {
   if [ "$boundary_rc" = 25 ] && bureau_boundary_command protected-status >/dev/null 2>&1; then protected_held=1; fi
   if [ -s "$temp/attempts" ] || [ "$boundary_rc" = 25 ]; then
     boundary_held=1
-    bureau_boundary_hold "$stage"
+    bureau_boundary_hold "$stage" "$temp/attempts"
   fi
   rm -rf "$temp"
   case "$rc" in

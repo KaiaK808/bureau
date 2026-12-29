@@ -9,6 +9,8 @@ source "$(dirname "$0")/lib/harness.sh"
 
 sandbox_init "EXP-100" "test-branch"
 export FAKE_CLAUDE_FIXTURES="$FIXTURES_DIR/claude_complete.txt"
+export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
+printf '%s\n' '{"repo":{"test_command":"touch logs/full-gate"}}' > "$SANDBOX/.bureau.json"
 # Single /goal invocation = "iter 1" from the fake-claude harness's perspective.
 # The fake commits on that call so the post-/goal BRANCH_COMMITS_AHEAD backstop
 # doesn't flip the legit COMPLETE to STUCK.
@@ -20,8 +22,13 @@ export BUREAU_IMPL_MAX_ITER=3
 export BUREAU_USE_GOAL_LOOP=1
 
 run_implement_pipeline
+unset FAKE_CLAUDE_PROMPT_LOG
 
 assert_eq 0 "$LAST_RC" "exit code"
+assert_file_contains '4\. Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused implementation tests'
+assert_file_contains 'takes precedence over them' "$SANDBOX/logs/prompt.log" 'overrides conflicting instructions'
+assert_file_contains 'mark it \[X\] and record it under notes\.deviations as left to Bureau' "$SANDBOX/logs/prompt.log" 'full test task handoff'
+if [ -e "$SANDBOX/logs/full-gate" ]; then echo 'FAIL: Claude implementation ran the full gate' >&2; exit 1; fi
 assert_match '/goal-driven implementation' "$LAST_STDOUT" "goal-path banner printed"
 assert_match '/goal: status=COMPLETE tasks_done=3 commits=1' "$LAST_STDOUT" "goal-line breadcrumb"
 assert_match 'status=COMPLETE' "$LAST_STDOUT" "terminal COMPLETE"

@@ -72,7 +72,7 @@ class Fixture:
     def end(self): return self.b.end(self.snapshot, self.attempts)
 
     def wrapped(self, args, label='wrapper', input=None, text=True):
-        env, events = boundary.child_environment(self.env, self.root / label, 'implement', 'repository')
+        env, events = boundary.child_environment(self.env, self.root / label, 'implement', 'repository', stage_repo=self.repo)
         p = subprocess.run(['git', *args], env=env, cwd=self.repo, input=input, capture_output=True, text=text, timeout=10)
         if events.stat().st_size:
             boundary.atomic(self.attempts, {'attempts':[json.loads(line) for line in events.read_text().splitlines()]})
@@ -88,6 +88,69 @@ class BoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='agent-boundary-') as scratch:
             f = Fixture(scratch)
             with patch.dict(os.environ, f.env, clear=True): function(f)
+
+    def test_denials_summary_validates_and_limits_operation_names(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            before = f.state.read_bytes()
+            argv = ['boundary', 'denials', '--repo', str(f.repo), '--state', str(f.state), '--attempts', str(f.attempts)]
+            target = 'refs/heads/fixture-private-ref'
+            push = dict(type='agent_publication_denied', operation='push', target_ref=target,
+                        stage='implement', repository='repository')
+            gh = dict(push, type='agent_github_denied', operation='gh', target_ref=None)
+            attempts = [dict(push, repository_scope=scope) for scope in ('stage', 'other', 'unknown')]
+            attempts += [dict(push, operation='frobnicate'), gh]
+            summary = 'Denied agent commands: 5 (push 3, gh 1, other 1).\n'
+            unreadable = 'Denied agent commands: evidence unreadable.\n'
+
+            def expect(raw, expected):
+                if raw is not None: f.attempts.write_text(raw)
+                out, err = io.StringIO(), io.StringIO()
+                with patch.object(sys, 'argv', argv), patch.object(sys, 'stdout', out), patch.object(sys, 'stderr', err):
+                    self.assertEqual(boundary.main(), 0)
+                self.assertEqual(f.state.read_bytes(), before)
+                self.assertNotIn('frobnicate', out.getvalue() + err.getvalue())
+                self.assertNotIn(target, out.getvalue() + err.getvalue())
+                self.assertEqual((out.getvalue(), err.getvalue()), (expected, ''))
+
+            expect(None, '')
+            expect('', '')
+            expect(''.join(json.dumps(a) + '\n' for a in attempts), summary)
+            expect(json.dumps(dict(attempts=attempts)), summary)
+            expect(json.dumps(dict(attempts=attempts, failure_cause='human_hold')), summary)
+            expect(json.dumps(push), 'Denied agent commands: 1 (push 1).\n')
+            operations = 'status tag push log fetch diff add clone index-pack tag frobnicate'.split()
+            expect(json.dumps(dict(attempts=[dict(push, operation=op) for op in operations])),
+                   'Denied agent commands: 11 (tag 2, add 1, clone 1, diff 1, fetch 1, index-pack 1, log 1, push 1, other 2).\n')
+            expect('{"attempts":', unreadable)
+            expect(json.dumps(dict(push, operation=False)), unreadable)
+            expect(json.dumps(dict(push, repository_scope='invalid')), unreadable)
+            expect(json.dumps(dict(attempts=attempts, failure_cause='invalid')), unreadable)
+        self.fixture(check)
+
+    def test_denied_git_repository_scope_never_relaxes_hold(self):
+        def check(f):
+            other = f.root / 'other repo'
+            f.git('init', '-q', str(other))
+            linked = f.root / 'linked'
+            f.git('worktree', 'add', '-q', '--detach', str(linked))
+            self.assertEqual(f.begin(), 0)
+            pin = f.state.read_bytes()
+            cases = [([], 'stage'), (['-C', str(linked)], 'stage'),
+                     (['-C', str(f.root), '-C', other.name], 'other'),
+                     (['--git-dir=' + str(f.origin)], 'other'),
+                     (['-C', str(f.root / 'missing')], 'unknown')]
+            for index, (args, scope) in enumerate(cases):
+                with self.subTest(args=args):
+                    f.state.write_bytes(pin)
+                    result, events = f.wrapped([*args, 'push', 'origin', 'HEAD'], 'scope-' + str(index))
+                    self.assertEqual(result.returncode, 25, result.stderr)
+                    self.assertEqual(json.loads(events.read_text())['repository_scope'], scope)
+                    self.assertNotIn(str(f.root), events.read_text())
+                    self.assertEqual(f.end(), 25)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+                    self.assertEqual(f.tip('main'), f.base)
+        self.fixture(check)
 
     def test_denials_and_raw_git_negative_controls(self):
         # Every denied spelling has a raw-Git local-origin counterfactual.
@@ -356,7 +419,7 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(p.returncode, 25, p.stderr)
             self.assertEqual(json.loads(events.read_text()),
                              dict(type='agent_publication_denied', operation='frobnicate', target_ref=None,
-                                  stage='implement', repository='repository'))
+                                  stage='implement', repository='repository', repository_scope='stage'))
             self.assertEqual(f.b.end(f.snapshot, events), 25)
         self.fixture(check)
 
@@ -1019,6 +1082,7 @@ class BoundaryTests(unittest.TestCase):
                     self.assertEqual(metadata['failure_cause'], 'human_hold')
                     self.assertEqual(f.tip('main'), f.base)
                     self.assertEqual(json.loads(f.attempts.read_text())['operation'], 'push')
+                    self.assertEqual(json.loads((evidence / 'publication-boundary.json').read_text())['attempts'][0]['repository_scope'], 'stage')
                     # Negative control: the parent still has ordinary PATH.
                     f.git('push', '-q', 'origin', 'ticket')
                     self.assertEqual(f.tip('ticket'), f.base)
@@ -2505,6 +2569,53 @@ set +x
             self.assertTrue((decoy / 'refs/heads/ticket').exists())
         self.fixture(check)
 
+    def test_boundary_hold_reports_denials_before_finish(self):
+        base = 'Agent publication boundary held, including protected paths, Git and GitHub operations. No further Bureau publication or routing is authorised. Preserve the entire checkout, inspect publication-boundary evidence for affected paths and commit IDs, and reconcile before preparing a fresh stage.'
+        summary = 'Denied agent commands: 2 (push 1, other 1).'
+        script = self.function('bureau-config.sh', 'bureau_boundary_hold') + r'''
+set -eu
+BUREAU_CURRENT_ISSUE=fixture
+record() { local IFS=$'\t'; printf '%s\n' "$*" >> "$CALLS"; }
+bureau_boundary_command() {
+  record "$@"
+  case "$1" in
+    report) printf '%s' "$REPORT" ;;
+    denials) printf '%s\n' "$SUMMARY" ;;
+  esac
+}
+mark_needs_human() { record mark_needs_human "$@"; }
+post_comment() { record post_comment "$@"; }
+alert_telegram() { record alert_telegram "$@"; }
+bureau_outcome_signal() { record bureau_outcome_signal "$@"; }
+bureau_ticket_reason() { record bureau_ticket_reason "$@"; }
+bureau_boundary_path() { record bureau_boundary_path; }
+bureau_boundary_hold implement "$@"
+'''
+        with tempfile.TemporaryDirectory(prefix='boundary-hold-') as scratch:
+            calls = Path(scratch) / 'calls'
+            attempts = Path(scratch) / 'attempts file'
+            for evidence, report in ((None, ''), ('', ''), ('record', ''), ('record', 'fixture')):
+                with self.subTest(evidence=evidence, report=report):
+                    calls.write_text('')
+                    args = []
+                    if evidence is not None:
+                        attempts.write_text(evidence)
+                        args.append(str(attempts))
+                    result = subprocess.run(['/bin/bash', '-c', script, 'hold', *args], capture_output=True, text=True,
+                                            env=dict(product_environment(), CALLS=str(calls), REPORT=report, SUMMARY=summary),
+                                            timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    detail = base + (' ' + summary if evidence else '')
+                    if report: detail += ' Affected paths and commits: ' + report
+                    self.assertEqual(result.stderr, detail + ' (25)\n')
+                    commands = ['report']
+                    if evidence: commands.append('denials\t--attempts\t' + str(attempts))
+                    self.assertEqual(calls.read_text().splitlines(), commands + [
+                        'finish', 'bureau_outcome_signal\thuman_hold', 'bureau_boundary_path',
+                        'bureau_ticket_reason\tfixture\thuman_hold\t25',
+                        'mark_needs_human\tfixture\timplement\t25\tdecision\t' + detail + '\toperator',
+                        'post_comment\tfixture\t' + detail, 'alert_telegram\tfixture\timplement\t25\t' + detail])
+
     def test_run_stage_denial_wins_over_after_read_failure_except_timeout_cancel(self):
         runner = self.function('bureau-config.sh', 'run_stage_for')
         with tempfile.TemporaryDirectory(prefix='boundary-routing-') as scratch:
@@ -2515,7 +2626,7 @@ bureau_ticket_checkpoint() { :; }
 bureau_agent_boundary_begin() { FIXTURE_SNAPSHOT=$2; }
 bureau_agent_boundary_end() { return "$FIXTURE_AFTER"; }
 bureau_boundary_command() { [ "$1" = protected-status ] && [ "$FIXTURE_PROTECTED" = 1 ]; }
-bureau_boundary_hold() { printf held > "$FIXTURE_HOLD"; }
+bureau_boundary_hold() { printf '%s' "$2" > "$FIXTURE_HOLD"; }
 bureau_silence_hold() { exit 99; }
 bureau_boundary_refresh() { exit 98; }
 bureau_without_secrets() {
@@ -2536,6 +2647,7 @@ bureau_without_secrets() {
                                                  'FIXTURE_HOLD':str(marker)})
                     self.assertEqual(result.returncode, expected, result.stderr)
                     self.assertEqual(marker.exists(), attempt == 1 or after == 25)
+                    if attempt: self.assertTrue(marker.read_text().endswith('/attempts'))
 
 
     def test_group_signal_joins_and_validates_before_exit_preservation(self):

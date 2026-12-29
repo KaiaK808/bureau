@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Command and publication boundaries; persistent remote changes are a backstop, not containment."""
 import argparse
+from collections import Counter
 from contextlib import contextmanager, nullcontext
 import hashlib
 import importlib.util
@@ -108,17 +109,21 @@ def sha(value):
     return type(value) is str and SHA.fullmatch(value) is not None
 
 
-def parse_git(args):
+def parse_git(args, locations=None):
     """Consume supported globals exactly; ambiguity is a denial, never a guess."""
     i = 0
     while i < len(args):
         arg = args[i]
         if arg in VALUES:
             if i + 1 >= len(args): return 'unknown', []
+            if locations is not None and arg in ('-C', '--git-dir'):
+                locations.extend(args[i:i + 2])
             i += 2
         elif any(arg.startswith(option + '=') for option in VALUES if option.startswith('--')):
+            if locations is not None and arg.startswith('--git-dir='): locations.append(arg)
             i += 1
         elif arg in FLAGS:
+            if locations is not None and arg == '--bare': locations.append(arg)
             i += 1
         elif arg == '--exec-path': return 'exec-path', args[i + 1:]
         elif arg in ('--version', '-v'): return 'version', args[i + 1:]
@@ -313,8 +318,21 @@ def remote_read_helper(command, deny, env=None):
             except subprocess.TimeoutExpired: child.kill(); child.wait()
 
 
-def git_wrapper(real, events, identity, args):
-    operation, rest = parse_git(args)
+def repository_digest(real, locations, env, cwd=None):
+    # Only repository selectors reach this fixed local read. A failed lookup cannot suppress a denial.
+    try:
+        result = subprocess.run([real, *locations, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                cwd=cwd, env=context_env((), env), capture_output=True, timeout=5, check=True)
+        common = Path(os.fsdecode(result.stdout.removesuffix(b'\n')))
+        if common.is_absolute():
+            return hashlib.sha256(os.fsencode(common.resolve(strict=True))).hexdigest()
+    except Exception:
+        return None
+
+
+def git_wrapper(real, events, identity, args, stage_digest=None):
+    locations = []
+    operation, rest = parse_git(args, locations)
     def deny():
         # Never record arbitrary arguments or destinations: they can contain credentials.
         targets = [part.split(':')[-1] for part in rest if re.fullmatch(r'\+?(?:[^\s:]*:)?refs/heads/[A-Za-z0-9_./-]+', part)]
@@ -325,8 +343,12 @@ def git_wrapper(real, events, identity, args):
                 if checked.returncode: target = None
             except (OSError, subprocess.SubprocessError, ValueError, UnicodeError):
                 target = None
+        scope = 'unknown'
+        if stage_digest and operation != 'unknown':
+            current = repository_digest(real, locations, os.environ)
+            if current: scope = 'stage' if current == stage_digest else 'other'
         append(events, dict(type='agent_publication_denied', operation=operation if re.fullmatch(r'[a-z][a-z-]{0,40}', operation) else 'unknown',
-                            target_ref=target, **identity))
+                            target_ref=target, repository_scope=scope, **identity))
         print('Bureau denied agent Git publication or unsupported command; human reconciliation required (25).', file=sys.stderr)
         return 25
     if operation == 'fsmonitor--daemon':
@@ -411,7 +433,7 @@ def gh_wrapper(events, identity, args):
     return 25
 
 
-def child_environment(env, directory, stage, repository, event_file=None):
+def child_environment(env, directory, stage, repository, event_file=None, stage_repo=None):
     """Resolve Git before changing PATH. Only the provider child sees this shim."""
     real = shutil.which('git', path=env.get('PATH'))
     if not real: raise BoundaryError(24, 'Git command boundary could not be established')
@@ -434,11 +456,12 @@ def child_environment(env, directory, stage, repository, event_file=None):
         if not link.exists() and not link.is_symlink(): link.symlink_to(source)
     # Capture the executable and evidence locations in the shim, not in an
     # allow-push environment variable the agent could set.
+    stage_digest = repository_digest(real, [], env, cwd=stage_repo) if stage_repo else None
     shim = directory / 'git'
     code = ('import runpy, sys; sys.dont_write_bytecode = True; '
             + 'm = runpy.run_path(' + repr(str(Path(__file__).resolve())) + '); '
             + 'sys.exit(m["git_wrapper"](' + repr(real) + ', ' + repr(str(events)) + ', '
-            + repr(dict(stage=stage, repository=repository)) + ', sys.argv[1:]))')
+            + repr(dict(stage=stage, repository=repository)) + ', sys.argv[1:], ' + repr(stage_digest) + '))')
     shim.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' -I -B -c ' + shlex.quote(code) + ' "$@"\n')
     shim.chmod(0o700)
     gh = directory / 'gh'
@@ -1678,20 +1701,7 @@ class Boundary:
         # Latch the hold before remote I/O: a failed read must never clear it.
         if denied:
             pin['blocked'] = 25
-            try: raw = Path(attempts).read_text(encoding='utf-8')
-            except (OSError, UnicodeError) as exc: raise BoundaryError(18, 'Boundary denial state unreadable') from exc
-            try: record = decode_json(raw)
-            except BoundaryError as exc:
-                if not isinstance(exc.__cause__, json.JSONDecodeError): raise
-                attempts_record = [decode_json(line) for line in raw.splitlines()]
-            else:
-                if type(record) is dict and 'attempts' in record:
-                    require(set(record) <= {'attempts', 'failure_cause'} and
-                            ('failure_cause' not in record or
-                             (type(record['failure_cause']) is str and record['failure_cause'] == 'human_hold')), 18)
-                    attempts_record = record['attempts']
-                else: attempts_record = [record]
-            self.valid_attempts(attempts_record)
+            attempts_record = self.read_attempts(attempts)
             for attempt in attempts_record:
                 self.event(pin, 'command_denied', attempt.get('target_ref'),
                            saved['before'].get(attempt.get('target_ref')), None, saved['stage'])
@@ -1731,11 +1741,41 @@ class Boundary:
             return self.validate_paths(pin, completing=token)
         return rc
 
+    def read_attempts(self, attempts):
+        try: raw = Path(attempts).read_text(encoding='utf-8')
+        except (OSError, UnicodeError) as exc: raise BoundaryError(18, 'Boundary denial state unreadable') from exc
+        try: record = decode_json(raw)
+        except BoundaryError as exc:
+            if not isinstance(exc.__cause__, json.JSONDecodeError): raise
+            attempts_record = [decode_json(line) for line in raw.splitlines()]
+        else:
+            if type(record) is dict and 'attempts' in record:
+                require(set(record) <= {'attempts', 'failure_cause'} and
+                        ('failure_cause' not in record or
+                         (type(record['failure_cause']) is str and record['failure_cause'] == 'human_hold')), 18)
+                attempts_record = record['attempts']
+            else: attempts_record = [record]
+        self.valid_attempts(attempts_record)
+        return attempts_record
+
+    def denial_summary(self, path):
+        attempts = self.read_attempts(path)
+        allowed = COMMANDS | INTERNAL_COMMANDS | {'push', 'gh'}
+        counts = Counter(a['operation'] for a in attempts if a['operation'] in allowed)
+        named = sorted(counts, key=lambda op: (-counts[op], op))[:8]
+        parts = [f'{op} {counts[op]}' for op in named]
+        other = len(attempts) - sum(counts[op] for op in named)
+        if other: parts.append(f'other {other}')
+        return f"Denied agent commands: {len(attempts)} ({', '.join(parts)})."
+
     def valid_attempts(self, attempts):
         require(type(attempts) is list and bool(attempts), 18)
         fields = {'type', 'operation', 'target_ref', 'stage', 'repository'}
         for attempt in attempts:
-            require(type(attempt) is dict and set(attempt) == fields, 18)
+            require(type(attempt) is dict and set(attempt) in (fields, fields | {'repository_scope'}), 18)
+            if 'repository_scope' in attempt:
+                require(attempt['type'] == 'agent_publication_denied' and
+                        attempt['repository_scope'] in ('stage', 'other', 'unknown'), 18)
             require(type(attempt['type']) is str and attempt['type'] in
                     ('agent_publication_denied', 'agent_github_denied'), 18)
             require(type(attempt['operation']) is str and
@@ -1806,6 +1846,16 @@ def execute(args):
 
 
 def execute_boundary(args):
+    if args.action == 'denials':
+        try:
+            if not args.attempts: return 0
+            try: size = Path(args.attempts).stat().st_size
+            except FileNotFoundError: return 0
+            if size:
+                print(Boundary(args.repo, args.state).denial_summary(args.attempts))
+        except Exception:
+            print('Denied agent commands: evidence unreadable.')
+        return 0
     b = Boundary(args.repo, args.state, args.config, args.operation_base,
                  agent_temp_dirs=args.agent_temp, owner_pid=args.owner_pid)
     if args.action == 'finish': return b.finish_session()
@@ -1830,7 +1880,7 @@ def execute_boundary(args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('action', choices=('begin', 'end', 'publish', 'status', 'invalidate', 'confirm',
-                                    'validate', 'reconciled', 'merge-check', 'report', 'protected-status', 'finish'))
+                                    'validate', 'reconciled', 'merge-check', 'report', 'denials', 'protected-status', 'finish'))
     p.add_argument('--repo', required=True); p.add_argument('--state', required=True)
     p.add_argument('--branch', default=''); p.add_argument('--base', default='main'); p.add_argument('--target', default='')
     p.add_argument('--config')
@@ -1845,6 +1895,8 @@ def main():
     p.add_argument('--from-head')
     p.add_argument('--rebase', action='store_true')
     args = p.parse_args()
+    # Summaries only read denial evidence and must never lock or latch a session.
+    if args.action == 'denials': return execute_boundary(args)
     # Finish never waits on a state lock or latches state, even on cleanup
     # failures. It only inspects owner records and removes this owner's stores.
     if args.action == 'finish':

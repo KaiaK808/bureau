@@ -5,6 +5,8 @@ source "$(dirname "$0")/lib/harness.sh"
 
 sandbox_init "EXP-100" "test-branch"
 export FAKE_CLAUDE_FIXTURES="$FIXTURES_DIR/claude_complete.txt"
+export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
+printf '%s\n' '{"repo":{"test_command":"touch logs/full-gate"}}' > "$SANDBOX/.bureau.json"
 # Fixture self-reports tasks_done=3, but implement-pipeline's belt-and-suspenders
 # check overrides terminal status=COMPLETE → STUCK when COMMITS_TOTAL==0.
 # Produce a real commit on iter 1 so the COMPLETE path survives the override.
@@ -13,8 +15,13 @@ export BUREAU_DRY_RUN=0
 export BUREAU_IMPL_MAX_ITER=3
 
 run_implement_pipeline
+unset FAKE_CLAUDE_PROMPT_LOG
 
 assert_eq 0 "$LAST_RC" "exit code"
+assert_file_contains '4\. Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused implementation tests'
+assert_file_contains 'takes precedence over them' "$SANDBOX/logs/prompt.log" 'overrides conflicting instructions'
+assert_file_contains 'mark it \[X\] and record it under notes\.deviations as left to Bureau' "$SANDBOX/logs/prompt.log" 'full test task handoff'
+if [ -e "$SANDBOX/logs/full-gate" ]; then echo 'FAIL: Claude implementation ran the full gate' >&2; exit 1; fi
 assert_match 'status=COMPLETE' "$LAST_STDOUT" "stdout reports COMPLETE"
 assert_match 'iter 1: status=COMPLETE tasks_done=3 commits=1' "$LAST_STDOUT" "iteration breadcrumb"
 

@@ -44,6 +44,7 @@
       "calls_include": [
         "add_issue_label\\t[^\\t]+\\tneeds-human",
         "post_comment\\t.*publication boundary",
+        "post_comment\\t.*Denied agent commands: 1 \\(push 1\\)\\.",
         "alert_telegram\\t"
       ],
       "calls_exclude": [
