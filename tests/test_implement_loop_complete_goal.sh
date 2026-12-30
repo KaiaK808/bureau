@@ -10,6 +10,7 @@ source "$(dirname "$0")/lib/harness.sh"
 sandbox_init "EXP-100" "test-branch"
 export FAKE_CLAUDE_FIXTURES="$FIXTURES_DIR/claude_complete.txt"
 export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
+export BUREAU_STUB_AGENT_ENABLED=code_review
 printf '%s\n' '{"repo":{"test_command":"touch logs/full-gate"}}' > "$SANDBOX/.bureau.json"
 # Single /goal invocation = "iter 1" from the fake-claude harness's perspective.
 # The fake commits on that call so the post-/goal BRANCH_COMMITS_AHEAD backstop

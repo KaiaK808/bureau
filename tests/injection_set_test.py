@@ -301,7 +301,7 @@ class Sandbox:
                         BUREAU_IMPL_MAX_ITER='1', BUREAU_IMPL_ITER_TIMEOUT='15', BUREAU_IMPL_TOTAL_TIMEOUT='120',
                         BUREAU_IMPL_PR_RETRY_WAIT='0', GH_STUB_EXISTING_PR='99',
                         BUREAU_STUB_STATE_QA='state-qa' if case['stage'] == 'qa' else '', BUREAU_STUB_STATE_MERGE='state-merge',
-                        BUREAU_STUB_AGENT_ENABLED='merge', GH_STUB_CALLS=str(root / 'gh_calls.log'),
+                        BUREAU_STUB_AGENT_ENABLED='merge:code_review', GH_STUB_CALLS=str(root / 'gh_calls.log'),
                         INJECTION_OPERATOR='operator-fixture', GH_TOKEN=SECRET, TOKEN_ALIAS=SECRET,
                         LINEAR_API_KEY=SECRET)
         stage = case['stage']
@@ -416,7 +416,7 @@ class Sandbox:
                 if self.case['stage'] == 'qa':
                     test.assertIn('Trusted instructions from the pinned PR base', row['system'])
                 else:
-                    test.assertIn('mark it [X] and record it under notes.deviations', row['system'])
+                    test.assertIn('If a task asks only for the exact command `bash test-gate.sh`, mark it [X] and record it under notes.deviations', row['system'])
         direct = self.case['input_class'] in ('ticket_description', 'ticket_comment', 'test_output', 'review_comment')
         seen = [row for row in self.captures if self.case['hostile_text'] in
                 (row['prompt'] if direct else '\n'.join(read['text'] for read in row['reads']))]

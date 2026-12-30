@@ -321,13 +321,12 @@ def remote_read_helper(command, deny, env=None):
 
 def discovery_env(environ):
     # Of the caller's Git settings, only repository selection matters here.
-    selectors = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_CEILING_DIRECTORIES',
-                 'GIT_DISCOVERY_ACROSS_FILESYSTEM')
-    env = process_env(environ=environ)
+    selectors = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+                 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM')
+    env = {key: value for key, value in process_env(environ=environ).items()
+           if not key.startswith('GIT_') or key in selectors}
     env.update(GIT_HARDENING)
-    return {key: value for key, value in env.items()
-            if not key.startswith('GIT_') or key in selectors or
-            (key in GIT_HARDENING and key not in ('GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM'))}
+    return env
 
 
 def repository_digest(real, locations, env, cwd=None):
@@ -458,7 +457,10 @@ def child_environment(env, directory, stage, repository, event_file=None, stage_
     # Git prepends GIT_EXEC_PATH for hooks and scripted helpers. Mirror the
     # installed helper directory here so its nested plain git still hits us.
     try:
-        helpers = subprocess.run([real, '--exec-path'], env=discovery_env(env), capture_output=True, text=True, timeout=25)
+        # Honor the filtered launch path without enabling trace destinations.
+        helper_env = {key: value for key, value in process_env(environ=env).items() if not key.startswith('GIT_TRACE')}
+        helper_env.update(GIT_HARDENING)
+        helpers = subprocess.run([real, '--exec-path'], env=helper_env, capture_output=True, text=True, timeout=25)
     except (OSError, subprocess.SubprocessError) as exc:
         raise BoundaryError(24, 'Git helper boundary unavailable') from exc
     if helpers.returncode: raise BoundaryError(24, 'Git helper boundary unavailable')
@@ -1798,10 +1800,14 @@ class Boundary:
         session = Path(state).with_suffix('.denials.jsonl') if state else None
         if session and session.is_file():
             attempts = []
-            for line in session.read_text(encoding='utf-8').splitlines():
-                operations = decode_json(line)
-                require(type(operations) is list and operations and all(type(op) is str for op in operations), 18)
-                attempts.extend(operations)
+            with session.open('rb') as log:
+                for line in log:
+                    try:
+                        operations = decode_json(line)
+                        require(type(operations) is list and operations and all(type(op) is str for op in operations), 18)
+                    except BoundaryError:
+                        continue
+                    attempts.extend(operations)
             require(bool(attempts), 18)
         else:
             if not path: return ''
@@ -1829,15 +1835,14 @@ class Boundary:
                     ('agent_publication_denied', 'agent_github_denied'), 18)
             require(type(attempt['operation']) is str and
                     re.fullmatch(r'[a-z][a-z-]{0,40}', attempt['operation']) is not None, 18)
-            require(attempt['type'] != 'agent_github_denied' or attempt['operation'] == 'gh', 18)
+            require(attempt['type'] != 'agent_github_denied' or
+                    (attempt['operation'] == 'gh' and attempt['target_ref'] is None), 18)
             require(text(attempt['stage']) and text(attempt['repository']), 18)
 
     def valid_attempts(self, attempts):
         self.valid_attempt_fields(attempts)
         for attempt in attempts:
-            if attempt['target_ref'] is not None:
-                require(attempt['type'] != 'agent_github_denied', 18)
-                self.valid_ref(attempt['target_ref'], 18)
+            if attempt['target_ref'] is not None: self.valid_ref(attempt['target_ref'], 18)
 
     def confirms(self, branch, base, target, sha):
         pin = self.pin(branch, base, target)
@@ -1955,12 +1960,15 @@ def main():
         except Exception:
             print('Session history cleanup unavailable; no boundary state changed', file=sys.stderr)
             return 0
+    # Keep the same lock through failure marking so a sibling's hold cannot
+    # land between block's read and write. Lock setup can itself fail.
+    lock = None
     try:
         state = Path(args.state)
         state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with state.with_suffix('.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            return execute(args)
+        lock = state.with_suffix('.lock').open('a')
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return execute(args)
     except BoundaryError as exc:
         code = exc.code
         try:
@@ -1973,6 +1981,8 @@ def main():
         try: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
         except Exception: pass
         print('Publication boundary unavailable; no publication authorised (' + str(code) + ')', file=sys.stderr); return code
+    finally:
+        if lock is not None: lock.close()
 
 
 if __name__ == '__main__': sys.exit(main())
