@@ -951,11 +951,18 @@ if [ "$IMPL_RUNNER" = codex ] && ! codex_gate_outside_enabled implement; then
   NEGATIVE_CONSTRAINTS+=$'\n\n'"$SANDBOX_NOTE"
 elif [ "$IMPL_RUNNER" = claude ]; then
   IMPLEMENT_TEST_RULE="Run only the tests your change touches, and re-run them after each change. This rule takes precedence over the stage protocol and project instructions."
-  # Match str.strip() in bureau-gates.py and reject trailing newlines before
-  # command substitution strips them from the command the gate must match.
-  REVIEW_TEST_COMMAND=$(bureau_get '.repo.test_command | strings | select(test("[^[:space:]\u001c-\u001f]") and (endswith("\n") | not))')
-  if [ -n "$REVIEW_TEST_COMMAND" ] && agent_enabled code_review &&
-     { [ -z "${BUREAU_STATE_QA:-}" ] || agent_enabled qa; } && ! merge_mode_lacks_merge_state; then
+  # A failed classification rules out a handoff without stopping this stage.
+  review_state_active() {
+    local state_class
+    state_class=$(bureau_ticket_state_class "$1" 2>/dev/null) && [ "$state_class" = active ]
+  }
+  # Match str.strip() in bureau-gates.py. Reject ASCII controls except tab
+  # before Bash can drop NUL or trailing LF and the provider can translate CR.
+  REVIEW_TEST_COMMAND=$(bureau_get '.repo.test_command | strings |
+    select(test("[^[:space:]\u001c-\u001f]") and (test("[\u0000-\u0008\u000a-\u001f\u007f]") | not))')
+  if [ -n "$REVIEW_TEST_COMMAND" ] && agent_enabled code_review && ! merge_mode_lacks_merge_state &&
+     review_state_active "$BUREAU_STATE_BUILD_REVIEW" &&
+     { [ -z "${BUREAU_STATE_QA:-}" ] || { agent_enabled qa && review_state_active "$BUREAU_STATE_QA"; }; }; then
     IMPLEMENT_TEST_RULE+=" If a task asks only for the exact command \`$REVIEW_TEST_COMMAND\`, mark it [X] and record it under notes.deviations as left to Bureau's review build check. For every other task, run each explicitly requested test command before marking the task [X], even if it runs the full suite."
   else
     IMPLEMENT_TEST_RULE+=" If a task explicitly asks for a test command, run it before marking the task [X], even if it runs the full suite."

@@ -121,6 +121,7 @@ PY
     -e '/^bureau_gh_pr_retry() {/,/^}/p' \
     -e '/^_bureau_gh_pr_retry() {/,/^}/p' -e '/^bureau_open_pr_number() {/,/^}/p' \
     -e '/^bureau_guard_branch_reset() {/,/^}/p' \
+    -e '/^bureau_ticket_state_class() {/,/^}/p' \
     -e '/^check_squash_range() {/,/^}/p' -e '/^comment_on_branch_pr() {/,/^}/p' \
     -e '/^bureau_implementation_context() {/,/^}/p' \
     -e '/^restore_worktree_deps() {/,/^}/p' \
@@ -181,6 +182,21 @@ EOF
 
 run_implement_pipeline() {
   run_pipeline implement-pipeline.sh "$@"
+}
+
+# Both Claude implementation loops use the real classifier with the stub's state IDs.
+implement_handoff_fixture() {
+  export FAKE_CLAUDE_FIXTURES="$FIXTURES_DIR/claude_complete.txt"
+  export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
+  export BUREAU_STUB_AGENT_ENABLED="$1"
+  export BUREAU_CONFIG="$SANDBOX/.bureau.json"
+  # Let jq decode the command so an embedded NUL never passes through Bash.
+  jq -n --argjson command "$2" --arg mode "${3:-auto}" --argjson active "${4:-null}" \
+    --arg qa "${BUREAU_STUB_STATE_QA:-}" --arg enabled "$1" '
+    {linear:{teams:[{states:{build:"state-build",build_review:"state-build-review",qa:$qa}}]},
+     repo:{test_command:$command},
+     agents:{merge_mode:$mode,qa:($enabled | split(":") | index("qa") != null)}}
+    | if $active == null then . else .agents.ticket_active_states = $active end' > "$BUREAU_CONFIG"
 }
 
 # Valid, explicit specialist reports for build/reuse tests that need approval.

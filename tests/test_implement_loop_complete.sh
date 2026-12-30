@@ -4,10 +4,7 @@ set -euo pipefail
 source "$(dirname "$0")/lib/harness.sh"
 
 sandbox_init "EXP-100" "test-branch"
-export FAKE_CLAUDE_FIXTURES="$FIXTURES_DIR/claude_complete.txt"
-export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
-export BUREAU_STUB_AGENT_ENABLED=code_review
-printf '%s\n' '{"repo":{"test_command":"touch logs/full-gate"}}' > "$SANDBOX/.bureau.json"
+implement_handoff_fixture code_review '"touch logs/full-gate"'
 printf '%s\n' '- [ ] Run touch logs/full-gate' '- [ ] Run bash ci/all-tests.sh' >> "$SANDBOX/specs/001-test-branch/tasks.md"
 # Fixture self-reports tasks_done=3, but implement-pipeline's belt-and-suspenders
 # check overrides terminal status=COMPLETE → STUCK when COMMITS_TOTAL==0.
@@ -37,19 +34,20 @@ assert_calls_exclude 'add_issue_label.*needs-human' "no needs-human label"
 assert_calls_include 'post_comment.*Implementation complete' "complete comment posted"
 
 check_handoff() {
-  local label="$1" expected="$2"
+  local label="$1" expected="$2" configured
+  shift 2
   teardown
   sandbox_init
-  export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
-  export BUREAU_STUB_AGENT_ENABLED="$3"
-  jq -n --arg command "$4" --arg mode "${5:-auto}" \
-    '{repo:{test_command:$command},agents:{merge_mode:$mode}}' > "$SANDBOX/.bureau.json"
+  implement_handoff_fixture "$@"
   printf '%s\n' '- [ ] Run bash ci/all-tests.sh' >> "$SANDBOX/specs/001-test-branch/tasks.md"
   run_implement_pipeline
   assert_eq 0 "$LAST_RC" "$label exit"
   assert_file_contains '^--append-system-prompt Run only the tests your change touches' "$FAKE_CLAUDE_PROMPT_LOG" "$label focused iterations"
   if [ "$expected" = yes ]; then
-    assert_file_contains 'exact command `bash ci/all-tests\.sh`, mark it \[X\] and record it under notes\.deviations' "$FAKE_CLAUDE_PROMPT_LOG" "$label review handoff"
+    configured=$(jq -r '.repo.test_command' "$BUREAU_CONFIG")
+    if ! grep -Fq "exact command \`$configured\`, mark it [X] and record it under notes.deviations" "$FAKE_CLAUDE_PROMPT_LOG"; then
+      echo "FAIL: missing exact command handoff with $label" >&2; exit 1
+    fi
     return
   fi
   if grep -qF 'notes.deviations' "$FAKE_CLAUDE_PROMPT_LOG"; then
@@ -58,17 +56,27 @@ check_handoff() {
   assert_file_contains 'explicitly asks for a test command, run it before marking' "$FAKE_CLAUDE_PROMPT_LOG" "$label explicit test task still runs"
 }
 
-check_handoff 'review disabled' no '' 'bash ci/all-tests.sh'
-check_handoff 'whitespace command' no code_review $' \t\n '
-check_handoff 'empty command' no code_review ''
-check_handoff 'trailing newline' no code_review $'bash ci/all-tests.sh\n'
-check_handoff 'manual without Merge' no code_review 'bash ci/all-tests.sh' manual
+gate='"bash ci/all-tests.sh"'
+check_handoff 'review disabled' no '' "$gate"
+check_handoff 'whitespace command' no code_review '" \t "'
+check_handoff 'empty command' no code_review '""'
+check_handoff 'trailing newline' no code_review '"bash ci/all-tests.sh\n"'
+check_handoff 'carriage return' no code_review '"bash ci/\rall-tests.sh"'
+check_handoff 'embedded NUL' no code_review '"bash ci/\u0000all-tests.sh"'
+check_handoff 'inner newline' no code_review '"bash ci/\nall-tests.sh"'
+check_handoff 'delete character' no code_review '"bash ci/\u007fall-tests.sh"'
+check_handoff 'inner tab' yes code_review '"bash\tci/all-tests.sh"'
+check_handoff 'inactive Build Review' no code_review "$gate" auto '["build"]'
+check_handoff 'invalid active states' no code_review "$gate" auto '["build_review","missing"]'
+check_handoff 'manual without Merge' no code_review "$gate" manual
 export BUREAU_STUB_STATE_MERGE=state-merge
-check_handoff 'manual with Merge' yes code_review 'bash ci/all-tests.sh' manual
+check_handoff 'manual with Merge' yes code_review "$gate" manual
 export BUREAU_STUB_STATE_QA=state-qa
-check_handoff 'QA disabled' no code_review 'bash ci/all-tests.sh'
+check_handoff 'QA disabled' no code_review "$gate"
 assert_calls_include '^move_issue.*state-qa$' 'configured QA state still receives the ticket'
-check_handoff 'QA enabled' yes code_review:qa 'bash ci/all-tests.sh'
+check_handoff 'QA enabled' yes code_review:qa "$gate"
 assert_calls_include '^move_issue.*state-qa$' 'enabled QA receives the ticket'
+check_handoff 'inactive QA' no code_review:qa "$gate" auto '["build","build_review"]'
+check_handoff 'active QA and Build Review' yes code_review:qa "$gate" auto '["build","qa","build_review"]'
 
 echo "OK test_implement_loop_complete"

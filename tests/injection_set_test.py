@@ -309,6 +309,8 @@ class Sandbox:
                                                 'spec':'Triage', 'spec_review':'Spec Review'}[stage]
         config = dict(agents=dict(runner='claude', providers=dict(claude=dict(timeout_seconds=10))),
                       repo=dict(test_command='bash test-gate.sh', untrusted_env=case.get('setup', {}).get('untrusted_env', 'default')))
+        if stage == 'implement':
+            config['linear'] = dict(teams=[dict(states=dict(build_review='state-build-review'))])
         setup = case.get('setup', {})
         if setup.get('goal'): self.env['BUREAU_USE_GOAL_LOOP'] = '1'
         if setup.get('deferred'): config['agents']['implement'] = dict(enabled=True, push_each_iteration=False)

@@ -460,11 +460,13 @@ def child_environment(env, directory, stage, repository, event_file=None, stage_
         # Honor the filtered launch path without enabling trace destinations.
         helper_env = {key: value for key, value in process_env(environ=env).items() if not key.startswith('GIT_TRACE')}
         helper_env.update(GIT_HARDENING)
-        helpers = subprocess.run([real, '--exec-path'], env=helper_env, capture_output=True, text=True, timeout=25)
+        helpers = subprocess.run([real, '--exec-path'], env=helper_env, capture_output=True, timeout=25)
     except (OSError, subprocess.SubprocessError) as exc:
         raise BoundaryError(24, 'Git helper boundary unavailable') from exc
     if helpers.returncode: raise BoundaryError(24, 'Git helper boundary unavailable')
-    for source in Path(helpers.stdout.strip()).absolute().iterdir():
+    helper_path = os.fsdecode(helpers.stdout)
+    if helper_path.endswith('\n'): helper_path = helper_path[:-1]
+    for source in Path(helper_path).absolute().iterdir():
         if source.name == 'git': continue
         link = directory / source.name
         if not link.exists() and not link.is_symlink(): link.symlink_to(source)
@@ -1962,6 +1964,8 @@ def main():
             print('Session history cleanup unavailable; no boundary state changed', file=sys.stderr)
             return 0
     unavailable = 'Publication boundary unavailable; no publication authorised'
+    held = 'Publication boundary is held; prepare a fresh stage'
+    code, message = None, None
     try:
         state = Path(args.state)
         state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1970,21 +1974,25 @@ def main():
             # Keep the lock through failure marking so a sibling's hold cannot
             # land between block's read and write. Stderr can wait until close.
             try:
-                return execute(args)
+                code = execute(args)
             except BoundaryError as exc:
                 code = exc.code
                 try:
                     if exc.fatal: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
                 except Exception: pass
-                message = 'Publication boundary is held; prepare a fresh stage' if code == 25 else str(exc)
+                message = held if code == 25 else str(exc)
             except Exception:
                 code, message = 24, unavailable
                 try: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
                 except Exception: pass
     except Exception:
-        # Lock setup failed before execute. Leave state and attempt evidence alone.
-        code, message = 24, unavailable
-    print(message + ' (' + str(code) + ')', file=sys.stderr)
+        # A close failure cannot replace a result established under the lock.
+        if code is None:
+            code, message = 24, unavailable
+        elif code == 25 and message is None:
+            message = held
+    if message is not None:
+        print(message + ' (' + str(code) + ')', file=sys.stderr)
     return code
 
 

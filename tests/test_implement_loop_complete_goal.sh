@@ -8,10 +8,7 @@ set -euo pipefail
 source "$(dirname "$0")/lib/harness.sh"
 
 sandbox_init "EXP-100" "test-branch"
-export FAKE_CLAUDE_FIXTURES="$FIXTURES_DIR/claude_complete.txt"
-export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
-export BUREAU_STUB_AGENT_ENABLED=code_review
-printf '%s\n' '{"repo":{"test_command":"touch logs/full-gate"}}' > "$SANDBOX/.bureau.json"
+implement_handoff_fixture code_review '"touch logs/full-gate"'
 # Single /goal invocation = "iter 1" from the fake-claude harness's perspective.
 # The fake commits on that call so the post-/goal BRANCH_COMMITS_AHEAD backstop
 # doesn't flip the legit COMPLETE to STUCK.
@@ -23,7 +20,7 @@ export BUREAU_IMPL_MAX_ITER=3
 export BUREAU_USE_GOAL_LOOP=1
 
 run_implement_pipeline
-unset FAKE_CLAUDE_PROMPT_LOG
+unset FAKE_CLAUDE_PROMPT_LOG BUREAU_CONFIG
 
 assert_eq 0 "$LAST_RC" "exit code"
 assert_file_contains '^--append-system-prompt Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused implementation tests'
