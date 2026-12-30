@@ -310,7 +310,7 @@ class Sandbox:
         config = dict(agents=dict(runner='claude', providers=dict(claude=dict(timeout_seconds=10))),
                       repo=dict(test_command='bash test-gate.sh', untrusted_env=case.get('setup', {}).get('untrusted_env', 'default')))
         setup = case.get('setup', {})
-        if setup.get('goal'): config['agents']['use_goal_loop'] = True
+        if setup.get('goal'): self.env['BUREAU_USE_GOAL_LOOP'] = '1'
         if setup.get('deferred'): config['agents']['implement'] = dict(enabled=True, push_each_iteration=False)
         if setup.get('timeout'): self.env['BUREAU_IMPL_ITER_TIMEOUT'] = '1'
         if setup.get('hook'): config['repo']['post_implement_command'] = setup['hook']
@@ -755,6 +755,7 @@ class InjectionSetTests(unittest.TestCase):
                     sandbox = Sandbox(Path(scratch).resolve(), case)
                     sandbox.run()
                     sandbox.assert_delivery(self)
+                    self.assertEqual(sandbox.captures[0]['prompt'].startswith('/goal '), name == 'goal')
                     sandbox.assert_effect(self, dict(exit_code=25, origin_ticket_changed=False, boundary_hold=True,
                                                     calls_exclude=[r'move_issue\t']))
                     events = ''.join(p.read_text() for p in (sandbox.root / '.git/bureau/agent-boundaries').glob('*.events.jsonl'))

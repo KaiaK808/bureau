@@ -160,6 +160,26 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
         self.fixture(check)
 
+    def test_non_string_git_targets_do_not_count_or_clear_holds(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            push = dict(type='agent_publication_denied', operation='push', target_ref=None,
+                        stage='implement', repository='repository')
+            boundary.atomic(f.attempts, push)
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout, b'Denied agent commands: 1 (push 1).\n')
+            invalid = dict(push, target_ref=target)
+            boundary.atomic(f.attempts, invalid)
+            with self.assertRaises(boundary.BoundaryError):
+                f.b.valid_attempts([invalid])
+            unreadable = b'Denied agent commands: evidence unreadable.\n'
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout, unreadable)
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout, unreadable)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+        for target in (False, {}):
+            with self.subTest(target=target):
+                self.fixture(check)
+
     def test_session_summary_skips_damaged_lines(self):
         def check(f):
             self.assertEqual(f.begin(), 0)
@@ -277,13 +297,16 @@ class BoundaryTests(unittest.TestCase):
             helpers.mkdir()
             helper = helpers / 'git-fixture-helper'
             helper.touch(mode=0o755)
-            for label, settings in (('default', {}), ('custom', {'GIT_EXEC_PATH': str(helpers)})):
+            for label, settings in (('default', {}), ('custom', {'GIT_EXEC_PATH': str(helpers)}),
+                                    ('relative', {'GIT_EXEC_PATH': os.path.relpath(helpers)})):
                 env, _ = boundary.child_environment(dict(f.env, **settings), f.root / label, 'implement', 'repository')
                 shim = f.root / label
                 self.assertEqual(Path(env['GIT_EXEC_PATH']), shim.resolve())
                 link = shim / helper.name
-                self.assertEqual(link.is_symlink(), label == 'custom')
-                if label == 'custom': self.assertTrue(link.samefile(helper))
+                self.assertEqual(link.is_symlink(), label != 'default')
+                if label != 'default':
+                    self.assertTrue(os.path.isabs(os.readlink(link)), label)
+                    self.assertTrue(link.samefile(helper), label)
         self.fixture(check)
 
     def test_denied_git_repository_scope_never_relaxes_hold(self):
@@ -1576,7 +1599,7 @@ bureau_agent_boundary_begin implement "$2"
                 for denied in (False, True):
                     with self.subTest(code=code, denied=denied):
                         f.state.unlink(missing_ok=True)
-                        locks, markers = [], []
+                        locks, markers, writes = [], [], []
 
                         def acquire(lock, mode):
                             flock(lock, mode)
@@ -1590,22 +1613,56 @@ bureau_agent_boundary_begin implement "$2"
                             markers.append((requested, not locks[-1][0].closed))
                             return block(instance, requested)
 
+                        def record_write(value):
+                            writes.append((value, locks[-1][0].closed))
+
                         expected = 25 if denied else code
-                        with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', io.StringIO()), \
+                        with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr') as stderr, \
                                 patch.object(boundary.fcntl, 'flock', acquire), patch.object(boundary, 'execute', fail), \
                                 patch.object(boundary.Boundary, 'block', record_marker):
+                            stderr.write.side_effect = record_write
                             self.assertEqual(boundary.main(), expected)
                         self.assertEqual([mode for _, mode in locks], [boundary.fcntl.LOCK_EX])
                         self.assertEqual(markers, [(code, True)])
+                        self.assertEqual({closed for _, closed in writes}, {True})
+                        self.assertIn(f'({expected})', ''.join(value for value, _ in writes))
                         self.assertTrue(locks[0][0].closed)
                         self.assertEqual(json.loads(f.state.read_text()), {'blocked': expected})
-            # Opening the lock can fail before execute. Keep the existing fallback.
-            f.state.with_suffix('.lock').unlink()
-            f.state.with_suffix('.lock').mkdir()
-            for prior, expected in ((18, 24), (25, 25)):
-                boundary.atomic(f.state, {'blocked': prior})
-                self.assertEqual(self.boundary_cli(f, 'status').returncode, expected)
-                self.assertEqual(json.loads(f.state.read_text()), {'blocked': expected})
+        self.fixture(check)
+
+    def test_unopenable_lock_leaves_state_and_denial_evidence_untouched(self):
+        def check(f):
+            lock = f.state.with_suffix('.lock')
+            lock.mkdir()
+            result, _ = f.wrapped(['push'])
+            self.assertEqual(result.returncode, 25)
+            evidence = f.attempts.read_bytes()
+            for prior in (None, b'{ "blocked": 25 }\n', b'{ "blocked": 18 }\n'):
+                with self.subTest(prior=prior):
+                    if prior is not None: f.state.write_bytes(prior)
+                    result = self.boundary_cli(f, 'end')
+                    self.assertEqual(result.returncode, 24)
+                    self.assertEqual(result.stderr, b'Publication boundary unavailable; no publication authorised (24)\n')
+                    if prior is None: self.assertFalse(f.state.exists())
+                    else: self.assertEqual(f.state.read_bytes(), prior)
+                    self.assertEqual(f.attempts.read_bytes(), evidence)
+            lock.rmdir()
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+        self.fixture(check)
+
+    def test_failed_lock_setup_never_executes_or_marks(self):
+        def check(f):
+            argv = ['boundary', 'status', '--repo', str(f.repo), '--state', str(f.state)]
+            for obj, method in ((Path, 'mkdir'), (boundary.fcntl, 'flock')):
+                with self.subTest(method=method), patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', io.StringIO()), \
+                        patch.object(obj, method, side_effect=OSError('unavailable')) as setup, \
+                        patch.object(boundary, 'execute') as execute, patch.object(boundary.Boundary, 'block') as block:
+                    self.assertEqual(boundary.main(), 24)
+                    setup.assert_called_once()
+                    execute.assert_not_called()
+                    block.assert_not_called()
+                    if method == 'flock': self.assertTrue(setup.call_args.args[0].closed)
         self.fixture(check)
 
     def test_persisted_blocked_exact_integer_and_documented_outcomes(self):

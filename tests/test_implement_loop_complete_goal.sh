@@ -28,7 +28,7 @@ unset FAKE_CLAUDE_PROMPT_LOG
 assert_eq 0 "$LAST_RC" "exit code"
 assert_file_contains '^--append-system-prompt Run only the tests your change touches' "$SANDBOX/logs/prompt.log" 'focused implementation tests'
 assert_file_contains 'takes precedence over the stage protocol and project instructions' "$SANDBOX/logs/prompt.log" 'overrides conflicting instructions'
-assert_file_contains 'mark it \[X\] and record it under notes\.deviations as left to Bureau' "$SANDBOX/logs/prompt.log" 'full test task handoff'
+assert_file_contains 'If a task asks only for the exact command `touch logs/full-gate`, mark it \[X\] and record it under notes\.deviations as left to Bureau' "$SANDBOX/logs/prompt.log" 'exact review command handoff'
 if [ -e "$SANDBOX/logs/full-gate" ]; then echo 'FAIL: Claude implementation ran the full gate' >&2; exit 1; fi
 assert_match '/goal-driven implementation' "$LAST_STDOUT" "goal-path banner printed"
 assert_match '/goal: status=COMPLETE tasks_done=3 commits=1' "$LAST_STDOUT" "goal-line breadcrumb"

@@ -464,7 +464,7 @@ def child_environment(env, directory, stage, repository, event_file=None, stage_
     except (OSError, subprocess.SubprocessError) as exc:
         raise BoundaryError(24, 'Git helper boundary unavailable') from exc
     if helpers.returncode: raise BoundaryError(24, 'Git helper boundary unavailable')
-    for source in Path(helpers.stdout.strip()).iterdir():
+    for source in Path(helpers.stdout.strip()).absolute().iterdir():
         if source.name == 'git': continue
         link = directory / source.name
         if not link.exists() and not link.is_symlink(): link.symlink_to(source)
@@ -1835,6 +1835,7 @@ class Boundary:
                     ('agent_publication_denied', 'agent_github_denied'), 18)
             require(type(attempt['operation']) is str and
                     re.fullmatch(r'[a-z][a-z-]{0,40}', attempt['operation']) is not None, 18)
+            require(attempt['target_ref'] is None or type(attempt['target_ref']) is str, 18)
             require(attempt['type'] != 'agent_github_denied' or
                     (attempt['operation'] == 'gh' and attempt['target_ref'] is None), 18)
             require(text(attempt['stage']) and text(attempt['repository']), 18)
@@ -1960,29 +1961,31 @@ def main():
         except Exception:
             print('Session history cleanup unavailable; no boundary state changed', file=sys.stderr)
             return 0
-    # Keep the same lock through failure marking so a sibling's hold cannot
-    # land between block's read and write. Lock setup can itself fail.
-    lock = None
+    unavailable = 'Publication boundary unavailable; no publication authorised'
     try:
         state = Path(args.state)
         state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        lock = state.with_suffix('.lock').open('a')
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return execute(args)
-    except BoundaryError as exc:
-        code = exc.code
-        try:
-            if exc.fatal: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
-        except Exception: pass
-        message = 'Publication boundary is held; prepare a fresh stage' if code == 25 else str(exc)
-        print(message + ' (' + str(code) + ')', file=sys.stderr); return code
+        with state.with_suffix('.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            # Keep the lock through failure marking so a sibling's hold cannot
+            # land between block's read and write. Stderr can wait until close.
+            try:
+                return execute(args)
+            except BoundaryError as exc:
+                code = exc.code
+                try:
+                    if exc.fatal: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
+                except Exception: pass
+                message = 'Publication boundary is held; prepare a fresh stage' if code == 25 else str(exc)
+            except Exception:
+                code, message = 24, unavailable
+                try: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
+                except Exception: pass
     except Exception:
-        code = 24
-        try: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
-        except Exception: pass
-        print('Publication boundary unavailable; no publication authorised (' + str(code) + ')', file=sys.stderr); return code
-    finally:
-        if lock is not None: lock.close()
+        # Lock setup failed before execute. Leave state and attempt evidence alone.
+        code, message = 24, unavailable
+    print(message + ' (' + str(code) + ')', file=sys.stderr)
+    return code
 
 
 if __name__ == '__main__': sys.exit(main())

@@ -951,9 +951,11 @@ if [ "$IMPL_RUNNER" = codex ] && ! codex_gate_outside_enabled implement; then
   NEGATIVE_CONSTRAINTS+=$'\n\n'"$SANDBOX_NOTE"
 elif [ "$IMPL_RUNNER" = claude ]; then
   IMPLEMENT_TEST_RULE="Run only the tests your change touches, and re-run them after each change. This rule takes precedence over the stage protocol and project instructions."
-  # Match str.strip() in bureau-gates.py, including the four ASCII separators.
-  REVIEW_TEST_COMMAND=$(bureau_get '.repo.test_command | strings | select(test("[^[:space:]\u001c-\u001f]"))')
-  if [ -n "$REVIEW_TEST_COMMAND" ] && agent_enabled code_review; then
+  # Match str.strip() in bureau-gates.py and reject trailing newlines before
+  # command substitution strips them from the command the gate must match.
+  REVIEW_TEST_COMMAND=$(bureau_get '.repo.test_command | strings | select(test("[^[:space:]\u001c-\u001f]") and (endswith("\n") | not))')
+  if [ -n "$REVIEW_TEST_COMMAND" ] && agent_enabled code_review &&
+     { [ -z "${BUREAU_STATE_QA:-}" ] || agent_enabled qa; } && ! merge_mode_lacks_merge_state; then
     IMPLEMENT_TEST_RULE+=" If a task asks only for the exact command \`$REVIEW_TEST_COMMAND\`, mark it [X] and record it under notes.deviations as left to Bureau's review build check. For every other task, run each explicitly requested test command before marking the task [X], even if it runs the full suite."
   else
     IMPLEMENT_TEST_RULE+=" If a task explicitly asks for a test command, run it before marking the task [X], even if it runs the full suite."

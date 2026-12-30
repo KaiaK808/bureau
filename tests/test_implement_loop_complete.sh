@@ -36,25 +36,39 @@ assert_calls_exclude 'add_issue_label.*needs-human' "no needs-human label"
 # Comment posted with COMPLETE header.
 assert_calls_include 'post_comment.*Implementation complete' "complete comment posted"
 
-check_no_handoff() {
-  local label="$1"
+check_handoff() {
+  local label="$1" expected="$2"
   teardown
   sandbox_init
   export FAKE_CLAUDE_PROMPT_LOG="$SANDBOX/logs/prompt.log"
-  export BUREAU_STUB_AGENT_ENABLED="$2"
-  jq -n --arg command "$3" '{repo:{test_command:$command}}' > "$SANDBOX/.bureau.json"
+  export BUREAU_STUB_AGENT_ENABLED="$3"
+  jq -n --arg command "$4" --arg mode "${5:-auto}" \
+    '{repo:{test_command:$command},agents:{merge_mode:$mode}}' > "$SANDBOX/.bureau.json"
   printf '%s\n' '- [ ] Run bash ci/all-tests.sh' >> "$SANDBOX/specs/001-test-branch/tasks.md"
   run_implement_pipeline
   assert_eq 0 "$LAST_RC" "$label exit"
   assert_file_contains '^--append-system-prompt Run only the tests your change touches' "$FAKE_CLAUDE_PROMPT_LOG" "$label focused iterations"
+  if [ "$expected" = yes ]; then
+    assert_file_contains 'exact command `bash ci/all-tests\.sh`, mark it \[X\] and record it under notes\.deviations' "$FAKE_CLAUDE_PROMPT_LOG" "$label review handoff"
+    return
+  fi
   if grep -qF 'notes.deviations' "$FAKE_CLAUDE_PROMPT_LOG"; then
     echo "FAIL: full test task delegated with $label" >&2; exit 1
   fi
   assert_file_contains 'explicitly asks for a test command, run it before marking' "$FAKE_CLAUDE_PROMPT_LOG" "$label explicit test task still runs"
 }
 
-check_no_handoff 'review disabled' '' 'bash ci/all-tests.sh'
-check_no_handoff 'whitespace command' code_review $' \t\n '
-check_no_handoff 'empty command' code_review ''
+check_handoff 'review disabled' no '' 'bash ci/all-tests.sh'
+check_handoff 'whitespace command' no code_review $' \t\n '
+check_handoff 'empty command' no code_review ''
+check_handoff 'trailing newline' no code_review $'bash ci/all-tests.sh\n'
+check_handoff 'manual without Merge' no code_review 'bash ci/all-tests.sh' manual
+export BUREAU_STUB_STATE_MERGE=state-merge
+check_handoff 'manual with Merge' yes code_review 'bash ci/all-tests.sh' manual
+export BUREAU_STUB_STATE_QA=state-qa
+check_handoff 'QA disabled' no code_review 'bash ci/all-tests.sh'
+assert_calls_include '^move_issue.*state-qa$' 'configured QA state still receives the ticket'
+check_handoff 'QA enabled' yes code_review:qa 'bash ci/all-tests.sh'
+assert_calls_include '^move_issue.*state-qa$' 'enabled QA receives the ticket'
 
 echo "OK test_implement_loop_complete"
