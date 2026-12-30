@@ -131,10 +131,10 @@ Predict file footprints, partition overlaps, inspect the schedule, then execute 
 ```sh
 node scripts/bureau-schedule-cli.mjs input.json > schedule.json
 # Inspect parallelSafe, serialChains, edges and blocked before execution.
-bash scripts/orchestrate.sh --execute --schedule schedule.json --max-concurrent 3 --no-merge
+bash scripts/orchestrate.sh --execute --schedule schedule.json --no-merge
 ```
 
-The planner exits 25 if predictions are missing or invalid; resolve every `blocked` entry before execution. `orchestrate.sh` does not have a `--plan` option. Each lane uses `.worktrees/shepherd-lane-N`; a stopped or failed ticket halts its serial chain while independent lanes can continue. Review-only execution therefore does not automatically drain a chain past an unmerged dependency.
+The planner exits 25 if predictions are missing or invalid. Resolve every `blocked` entry, stop the dispatcher pool and wait for its lanes to finish before executing the batch. A busy lane lock stops the batch with 21 before any lane starts. Add `--dry-run` to preview the schedule without taking the lock. `orchestrate.sh` does not have a `--plan` option. Each lane uses `.worktrees/shepherd-lane-N`. A stopped or failed ticket halts its serial chain while independent lanes can continue. Review-only execution therefore does not automatically drain a chain past an unmerged dependency.
 
 Limit concurrency according to local build capacity and the selected providers' available quota. Separate checkouts isolate files, but shared Git state, inaccurate predictions and later merges can still conflict. See the [operator guide](OPERATOR-CHEATSHEET.md).
 

@@ -56,7 +56,7 @@ Queue/shepherd previews can read Linear but do not invoke creative work or reset
 1. Select well-defined eligible tickets and inspect dependencies.
 2. Predict concrete repository-relative paths in the current task, saving `tickets` and `predictions` arrays. Use `node scripts/bureau-schedule-cli.mjs input.json > schedule.json`. The installed Claude workflow uses the same partition core.
 3. Resolve every `blocked` prediction; failed/missing predictions stay in the output. Inspect the proposed components before execution.
-4. Run `bash scripts/orchestrate.sh --execute --schedule schedule.json --max-concurrent 3 --no-merge`. Each lane uses its own claimed disposable checkout. The shared Git history and merge gates still constrain concurrent changes.
+4. Stop the dispatcher pool and wait for its lanes to finish. Run `bash scripts/orchestrate.sh --execute --schedule schedule.json --no-merge`. Each lane uses its own claimed disposable checkout. The shared Git history and merge gates still constrain concurrent changes.
 
 A schedule contains `parallelSafe`, `serialChains`, `edges`, and `blocked`. The executor rejects duplicate IDs, malformed schedules and unresolved predictions. Predictions are advisory and can underestimate conflicts; ownership does not eliminate eventual merge conflicts.
 

@@ -14,40 +14,52 @@
 #       Read {"serialChains":[[...]],"parallelSafe":[...]} (the brain's output)
 #       and run it SERIALLY (legacy default — parallelSafe flattened to chains).
 #   scripts/orchestrate.sh --execute --schedule path/to/schedule.json
-#       The d&a EXECUTOR: run lanes CONCURRENTLY in per-ticket worktrees,
-#       capped at agents.parallel_lanes when set (otherwise 3). Each serialChain is one lane
-#       (serial within); each parallelSafe ticket is its own lane.
+#       Run concurrent lanes under bureau/dispatch.lock in the common Git directory.
+#       Each serialChain runs in order in one lane. Each parallelSafe ticket gets its own lane.
 #
 # Flags:
-#   --execute          Concurrent lane execution (per-ticket worktrees). Without
-#                      it, behaviour is the legacy serial path (unchanged).
-#   --max-concurrent N Compatibility override of agents.parallel_lanes, ahead
-#                      of $BUREAU_MAX_CONCURRENT; otherwise the batch default is 3.
+#   --execute          Run concurrent lanes. Serial execution takes no lane lock.
+#   --max-concurrent N Overrides $BUREAU_MAX_CONCURRENT, then agents.parallel_lanes (batch default 3).
 #   --no-merge         pass through to shepherd (halt before Merge)
-#   --dry-run          print the plan + the shepherd commands; mutate nothing
+#   --dry-run          Print the plan and shepherd commands without taking the lock.
 #
 # Behaviour:
 #   * serialChains: each chain runs strictly in order; a ticket must reach a
 #     terminal Linear state (Done) before the next starts. A non-zero shepherd
 #     exit STOPS that chain/lane and is reported loudly — never silently skipped.
-#   * --execute: lanes run in background, ≤ MAX_CONCURRENT at a time, each in its
-#     own worktree `.worktrees/shepherd-lane-<i>` (via `shepherd.sh --worktree`),
-#     so two builds never share a checkout. The conflict-aware-schedule brain is
-#     trusted to keep main.rs-colliding tickets OUT of the parallelSafe set
-#     (The frontier can widen later; the executor needs no change for it).
-#     Spawned shepherds inherit BUREAU_RUNNER_*/BUREAU_CODEX_MODEL_* env, so
-#     concurrent lanes can run qa/code_review on Codex (off the Claude quota).
+#   * Missing option values or a missing dispatcher exit 2. Other missing runtime helpers, execution outside Git or a different working repository stop a batch with 24.
+#   * If a dispatcher, batch or stage poller holds the lock, the batch exits 21 immediately without starting a lane.
+#   * Each lane keeps the exclusive lock until it finishes, even if the batch parent dies.
+#   * Up to MAX_CONCURRENT lanes run in separate `.worktrees/shepherd-lane-<i>` worktrees via `shepherd.sh --worktree`.
+#   * The schedule must keep conflicting tickets out of parallelSafe. Shepherds inherit BUREAU_RUNNER_* and BUREAU_CODEX_MODEL_* settings.
 #
 # Exit codes mirror bureau-config.sh::exit_class for the FIRST failing ticket;
 # 0 only if every scheduled ticket reached Done.
 
 set -uo pipefail
 
-REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+environment_error() {
+  echo "orchestrate: $*" >&2
+  exit 24
+}
+
+# Resolve relative file links against the directory containing each link.
+SCRIPT=${BASH_SOURCE[0]}
+while [ -L "$SCRIPT" ]; do
+  parent=$(dirname "$SCRIPT")
+  SCRIPT=$(readlink "$SCRIPT") || environment_error "cannot resolve $0"
+  case "$SCRIPT" in /*) ;; *) SCRIPT="$parent/$SCRIPT" ;; esac
+done
+SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname "$SCRIPT")" && pwd -P) || environment_error "cannot locate $0"
+REPO_DIR=$(dirname "$SCRIPT_DIR")
 # The dependency-free environment library also guards inherited numeric knobs.
-source "$(dirname "$0")/bureau-env.sh"
+# shellcheck source=templates/scripts/bureau-env.sh
+source "$SCRIPT_DIR/bureau-env.sh" || environment_error "cannot load bureau-env.sh"
+declare -F bureau_number >/dev/null || environment_error "bureau-env.sh lacks bureau_number"
 if [ -f "${BUREAU_CONFIG:-$REPO_DIR/.bureau.json}" ]; then
-  source "$(dirname "$0")/bureau-config.sh"
+  # shellcheck source=templates/scripts/bureau-config.sh
+  source "$SCRIPT_DIR/bureau-config.sh" || environment_error "cannot load bureau-config.sh"
+  declare -F bureau_get >/dev/null || environment_error "bureau-config.sh lacks bureau_get"
 fi
 # Test seam: tests inject a stub shepherd via $SHEPHERD_BIN to exercise the
 # executor's concurrency / ordering / honest-exit without a real pipeline.
@@ -66,7 +78,15 @@ if declare -F bureau_get >/dev/null && [ "$(bureau_get '.agents.parallel_lanes !
 fi
 MAX_CONCURRENT=$(bureau_number BUREAU_MAX_CONCURRENT "${BUREAU_MAX_CONCURRENT-$MAX_CONCURRENT}" 3 1 1000)
 
+ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
+  case "$1" in
+    --chain|--schedule|--max-concurrent)
+      if [ "$#" -lt 2 ] || [[ "$2" == --* ]]; then
+        echo "orchestrate: $1 requires a value" >&2
+        exit 2
+      fi ;;
+  esac
   case "$1" in
     --chain)          CHAIN_CSV="$2"; shift 2 ;;
     --schedule)       SCHEDULE_FILE="$2"; shift 2 ;;
@@ -129,6 +149,54 @@ elif [ -n "$SCHEDULE_FILE" ]; then
 else
   echo "orchestrate: need --chain CSV or --schedule FILE" >&2; exit 2
 fi
+
+# Reuse the dispatcher's Git checks unless the command changed checkout.
+inherited_batch_lock() {
+  [ "${BUREAU_BATCH_LOCKED:-0}" = 1 ] || return 1
+  python3 -I -B - "$REPO_DIR" "$SCRIPT_DIR/bureau-runtime.py" <<'PY'
+import fcntl, os, runpy, subprocess, sys
+from pathlib import Path
+try:
+    fd = int(os.environ['BUREAU_BATCH_LOCK_FD'])
+    path = Path(os.environ['BUREAU_BATCH_LOCK_PATH'])
+    if fd < 3 or not os.path.samefile(fd, path):
+        sys.exit(1)
+    checked = {Path(os.environ['BUREAU_BATCH_LOCK_REPO']), Path(os.environ['BUREAU_BATCH_LOCK_CWD'])}
+    changed = {Path(sys.argv[1]), Path.cwd()} - checked
+    if changed:
+        common_for = runpy.run_path(sys.argv[2])['common_for']
+        if any(common_for(location) / 'bureau' / 'dispatch.lock' != path for location in changed):
+            sys.exit(1)
+    # A fresh open of the same inode lacks the dispatcher's offset past EOF.
+    if os.lseek(fd, 0, os.SEEK_CUR) != os.fstat(fd).st_size + 1:
+        sys.exit(1)
+    # Only an exclusive holder blocks a fresh shared lock. Never convert the inherited lock.
+    with path.open() as probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(0)
+except (KeyError, ValueError, OverflowError, OSError, subprocess.CalledProcessError):
+    pass
+sys.exit(1)
+PY
+}
+
+if [ "$EXECUTE" = 1 ] && [ "$DRY_RUN" != 1 ]; then
+  for helper in "$SCRIPT_DIR/bureau-runtime.py" "$SHEPHERD"; do
+    [ -f "$helper" ] && [ -r "$helper" ] || environment_error "missing or unreadable $helper"
+  done
+  python3 -I -B -c "" 2>/dev/null || environment_error "batch execution requires python3"
+  declare -F bureau_exec_runtime >/dev/null || environment_error "bureau-env.sh lacks bureau_exec_runtime"
+  if ! inherited_batch_lock; then
+    export BUREAU_MAX_CONCURRENT="$MAX_CONCURRENT"
+    bureau_exec_runtime python3 -I -B "$SCRIPT_DIR/bureau-dispatch.py" --repo "$REPO_DIR" batch -- bash "$SCRIPT" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+    environment_error "batch hand-off returned unexpectedly (status $?)"
+  fi
+  # With stdout closed Bash 3.2 can flush the banner into the jobs count.
+  { : 2>&1; } 2>/dev/null || exec >/dev/null
+fi
+unset BUREAU_BATCH_LOCKED BUREAU_BATCH_LOCK_FD BUREAU_BATCH_LOCK_PATH BUREAU_BATCH_LOCK_REPO BUREAU_BATCH_LOCK_CWD
 
 echo "═══════════════════════════════════════"
 echo "  orchestrate — bureau-workflow executor"

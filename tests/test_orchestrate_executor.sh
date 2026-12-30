@@ -1,13 +1,19 @@
 #!/bin/bash
 # test_orchestrate_executor.sh — the d&a executor (orchestrate.sh --execute) with
-# a STUB shepherd injected via $SHEPHERD_BIN. No Linear, no git, no real pipeline.
+# a STUB shepherd injected via $SHEPHERD_BIN in a private Git repository.
 # Asserts: honest exit, coverage, concurrency+cap, per-lane worktree isolation,
 # serial-chain ordering. (Ported from brainhuggers-cli.)
 
 set -uo pipefail
 TESTS_DIR="$(cd "$(dirname "$0")" && pwd)"
-ORCH="$TESTS_DIR/../templates/scripts/orchestrate.sh"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+GIT_CEILING_DIRECTORIES="$(cd "$TMP" && pwd -P)" || exit 1
+export GIT_CEILING_DIRECTORIES
+unset BUREAU_BATCH_LOCKED BUREAU_CONFIG
+git init -q "$TMP/repo" || exit 1
+cp -R "$TESTS_DIR/../templates/scripts" "$TMP/repo/scripts" || exit 1
+ORCH="$TMP/repo/scripts/orchestrate.sh"
+cd "$TMP/repo" || exit 1
 
 LOG="$TMP/calls.log"; MARK="$TMP/markers"; mkdir -p "$MARK"; COUNTS="$TMP/counts.log"
 
@@ -37,7 +43,16 @@ SCHED="$TMP/sched.json"
 echo '{"serialChains":[["EXP-1","EXP-2"]],"parallelSafe":["EXP-3","EXP-4","EXP-5","EXP-6"]}' > "$SCHED"
 
 SHEPHERD_BIN="$STUB" STUB_LOG="$LOG" STUB_MARK="$MARK" STUB_COUNTS="$COUNTS" STUB_FAIL="EXP-5" \
-  bash "$ORCH" --execute --max-concurrent 3 --schedule "$SCHED" >"$TMP/out.log" 2>&1
+  python3 - bash "$ORCH" --execute --max-concurrent 3 --schedule "$SCHED" >"$TMP/out.log" 2>&1 <<'PY'
+import os, signal, subprocess, sys
+child = subprocess.Popen(sys.argv[1:], start_new_session=True)
+try:
+    sys.exit(child.wait(timeout=45))
+finally:
+    if child.poll() is None:
+        os.killpg(child.pid, signal.SIGKILL)
+        child.wait(timeout=5)
+PY
 RC=$?
 
 fail=0

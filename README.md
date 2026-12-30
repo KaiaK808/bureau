@@ -89,8 +89,8 @@ The tmux launchers run one continuous dispatcher with two lanes by default. Star
 
 | Operation | Entry point |
 |---|---|
-| Preview a batch schedule | `bash scripts/orchestrate.sh --execute --schedule schedule.json --max-concurrent 3 --no-merge --dry-run` |
-| Execute that reviewed schedule | Repeat without `--dry-run`; a review stop halts its serial lane |
+| Preview a batch schedule | `bash scripts/orchestrate.sh --execute --schedule schedule.json --no-merge --dry-run` |
+| Execute that reviewed schedule | Stop the dispatcher pool and wait for its lanes to finish. Repeat the command without `--dry-run`. A review stop halts its serial lane. |
 | Port an upstream change | `bash scripts/upstream-port.sh --sha COMMIT` or `--pr NUMBER`, after configuring the upstream and build/test commands |
 
 The [operations reference](references/operations.md) covers these modes, dry-run limits and multiple repositories. `agents.max_concurrent_issues: 1` limits counted tickets; manual Merge is excluded unless `agents.max_concurrent_include_merge: true`, and Build Review always counts. Ownership and schedule validation remain required.

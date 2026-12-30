@@ -492,6 +492,8 @@ def main():
     sub.add_parser('wait', help='wait cancellably for the dispatcher/poller lock without launching work')
     start = sub.add_parser('spec-start'); start.add_argument('issue')
     poller = sub.add_parser('poller'); poller.add_argument('command', nargs=argparse.REMAINDER)
+    batch = sub.add_parser('batch', help='run a batch under the exclusive dispatch lock')
+    batch.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     stopped = False
     def startup_stop(*_):
@@ -508,9 +510,12 @@ def main():
                 os.environ.pop(key, None)
         if args.action == 'run' and args.poll_seconds is not None and not .05 <= args.poll_seconds <= 604800:
             raise ValueError('poll seconds must be between .05 and 604800')
-        # Legacy stage pollers may coexist with one another, but never with a
-        # continuous dispatcher. The FD is held across exec, not a PID marker.
-        with locked(r.common_for(repo) / 'bureau' / 'dispatch.lock', shared=args.action == 'poller',
+        common = r.common_for(repo)
+        # Shepherd starts in the caller's checkout. Linked worktrees share a lock.
+        if args.action == 'batch' and Path.cwd() != repo and r.common_for(Path.cwd()) != common:
+            raise ValueError(f'batch repository {repo} differs from working repository {r.root_for(Path.cwd())}')
+        # Only legacy stage pollers may share the lock. Lanes inherit the descriptor.
+        with locked(common / 'bureau' / 'dispatch.lock', shared=args.action == 'poller',
                     nonblocking=args.action != 'wait', cancelled=lambda: stopped) as lock:
             if stopped: return 130
             if args.action == 'wait': return 0
@@ -519,12 +524,30 @@ def main():
                 if not command: raise ValueError('poller requires a command')
                 os.set_inheritable(lock.fileno(), True)
                 os.execvpe(command[0], command, {**os.environ, 'BUREAU_POLLER_LOCKED': '1'})
+            if args.action == 'batch':
+                command = args.command[1:] if args.command[:1] == ['--'] else args.command
+                if not command: raise ValueError('batch requires a command')
+                # Only copies of this open file description share the offset past EOF.
+                fd = lock.fileno()
+                os.lseek(fd, 1, os.SEEK_END)
+                if fd < 3:
+                    fd = fcntl.fcntl(fd, fcntl.F_DUPFD, 3)
+                os.set_inheritable(fd, True)
+                # Undo Python's ignored signals before replacing this process with Bash.
+                signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+                if hasattr(signal, 'SIGXFSZ'):
+                    signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+                os.execvpe(command[0], command, {**os.environ, 'BUREAU_BATCH_LOCKED': '1',
+                                               'BUREAU_BATCH_LOCK_FD': str(fd),
+                                               'BUREAU_BATCH_LOCK_REPO': str(repo),
+                                               'BUREAU_BATCH_LOCK_CWD': str(Path.cwd()),
+                                               'BUREAU_BATCH_LOCK_PATH': lock.name})
             return Dispatcher(repo, args, lock.fileno()).run(cancelled=lambda: stopped)
     except Stop as exc:
         if exc.output: r.note('dispatch: ' + exc.output)
         return exc.code
     except BlockingIOError:
-        r.note('dispatch: another dispatcher or stage poller owns this common Git directory')
+        r.note('dispatch: another dispatcher, batch run or stage poller owns this common Git directory')
         return 21
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as exc:
         r.note('dispatch: ' + str(exc))
