@@ -33,6 +33,7 @@ assert sys.argv[1]=='exec'
 assert '--append-system-prompt' not in sys.argv
 prompt=sys.stdin.read()
 assert '/goal ' not in prompt
+assert 'Run only the tests your change touches' not in prompt
 pathlib.Path('feature.py').write_text('def add(a, b):\n    return a + b\n')
 for path in pathlib.Path('specs').glob('*/tasks.md'): path.write_text(path.read_text().replace('[ ]','[X]'))
 value={'status':'COMPLETE','tasks_done':3,'tasks_skipped':0,'tasks_needs_human':0,'fixed_review_items':[],

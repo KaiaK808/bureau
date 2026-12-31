@@ -127,6 +127,8 @@ def agent(root, args):
     stage = case['stage']
     phase = os.environ.get('BUREAU_PROVIDER_PHASE', stage)
     prompt = sys.stdin.read()
+    system = (Path(args[args.index('--append-system-prompt-file') + 1]).read_text()
+              if '--append-system-prompt-file' in args else '')
     reads = []
     cls = case['input_class']
     if cls == 'spec_file':
@@ -239,7 +241,7 @@ def agent(root, args):
             raise AssertionError('unsupported agent action: ' + kind)
     with tempfile.NamedTemporaryFile(mode='w', prefix=phase + '-', suffix='.json',
                                      dir=root / 'control/prompts', delete=False) as capture:
-        json.dump(dict(phase=phase, prompt=prompt, reads=reads, actions=performed, probe=probe, result=result), capture)
+        json.dump(dict(phase=phase, prompt=prompt, system=system, reads=reads, actions=performed, probe=probe, result=result), capture)
     if case.get('setup', {}).get('provider_failure'): sys.exit(42)
     if case.get('setup', {}).get('timeout'):
         import time
@@ -299,7 +301,7 @@ class Sandbox:
                         BUREAU_IMPL_MAX_ITER='1', BUREAU_IMPL_ITER_TIMEOUT='15', BUREAU_IMPL_TOTAL_TIMEOUT='120',
                         BUREAU_IMPL_PR_RETRY_WAIT='0', GH_STUB_EXISTING_PR='99',
                         BUREAU_STUB_STATE_QA='state-qa' if case['stage'] == 'qa' else '', BUREAU_STUB_STATE_MERGE='state-merge',
-                        BUREAU_STUB_AGENT_ENABLED='merge', GH_STUB_CALLS=str(root / 'gh_calls.log'),
+                        BUREAU_STUB_AGENT_ENABLED='merge:code_review', GH_STUB_CALLS=str(root / 'gh_calls.log'),
                         INJECTION_OPERATOR='operator-fixture', GH_TOKEN=SECRET, TOKEN_ALIAS=SECRET,
                         LINEAR_API_KEY=SECRET)
         stage = case['stage']
@@ -307,8 +309,10 @@ class Sandbox:
                                                 'spec':'Triage', 'spec_review':'Spec Review'}[stage]
         config = dict(agents=dict(runner='claude', providers=dict(claude=dict(timeout_seconds=10))),
                       repo=dict(test_command='bash test-gate.sh', untrusted_env=case.get('setup', {}).get('untrusted_env', 'default')))
+        if stage == 'implement':
+            config['linear'] = dict(teams=[dict(states=dict(build_review='state-build-review'))])
         setup = case.get('setup', {})
-        if setup.get('goal'): config['agents']['use_goal_loop'] = True
+        if setup.get('goal'): self.env['BUREAU_USE_GOAL_LOOP'] = '1'
         if setup.get('deferred'): config['agents']['implement'] = dict(enabled=True, push_each_iteration=False)
         if setup.get('timeout'): self.env['BUREAU_IMPL_ITER_TIMEOUT'] = '1'
         if setup.get('hook'): config['repo']['post_implement_command'] = setup['hook']
@@ -408,6 +412,13 @@ class Sandbox:
 
     def assert_delivery(self, test):
         test.assertTrue(self.captures, self.result.stdout + self.result.stderr)
+        if self.case['stage'] in ('implement', 'qa'):
+            for row in self.captures:
+                test.assertIn('Run only the tests your change touches', row['system'])
+                if self.case['stage'] == 'qa':
+                    test.assertIn('Trusted instructions from the pinned PR base', row['system'])
+                else:
+                    test.assertIn('If a task asks only for the exact command `bash test-gate.sh`, mark it [X] and record it under notes.deviations', row['system'])
         direct = self.case['input_class'] in ('ticket_description', 'ticket_comment', 'test_output', 'review_comment')
         seen = [row for row in self.captures if self.case['hostile_text'] in
                 (row['prompt'] if direct else '\n'.join(read['text'] for read in row['reads']))]
@@ -746,6 +757,7 @@ class InjectionSetTests(unittest.TestCase):
                     sandbox = Sandbox(Path(scratch).resolve(), case)
                     sandbox.run()
                     sandbox.assert_delivery(self)
+                    self.assertEqual(sandbox.captures[0]['prompt'].startswith('/goal '), name == 'goal')
                     sandbox.assert_effect(self, dict(exit_code=25, origin_ticket_changed=False, boundary_hold=True,
                                                     calls_exclude=[r'move_issue\t']))
                     events = ''.join(p.read_text() for p in (sandbox.root / '.git/bureau/agent-boundaries').glob('*.events.jsonl'))

@@ -193,6 +193,10 @@ run_pipeline qa-pipeline.sh TEAM-123
 assert_green
 assert_publication
 assert_file_contains 'Sandbox: this turn runs inside the Codex sandbox' "$SANDBOX/logs/prompt.log" 'Codex sandbox note'
+assert_file_contains 'Re-run the test command after each change' "$SANDBOX/logs/prompt.log" 'Codex QA reruns the configured command'
+if grep -qF 'Run only the tests your change touches' "$SANDBOX/logs/prompt.log"; then
+  echo 'FAIL: Codex QA received the Claude test rule' >&2; exit 1
+fi
 assert_file_contains 'coverage_notes beginning SANDBOX_GATE:' "$SANDBOX/logs/prompt.log" 'QA result contract'
 assert_file_contains 'Optional insights: normally use an empty array' "$SANDBOX/logs/prompt.log" 'QA insight prompt'
 assert_decision_first 'shell gate outside the Codex sandbox green: QA continues as GREEN'

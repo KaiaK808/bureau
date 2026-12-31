@@ -72,7 +72,7 @@ class Fixture:
     def end(self): return self.b.end(self.snapshot, self.attempts)
 
     def wrapped(self, args, label='wrapper', input=None, text=True):
-        env, events = boundary.child_environment(self.env, self.root / label, 'implement', 'repository')
+        env, events = boundary.child_environment(self.env, self.root / label, 'implement', 'repository', stage_repo=self.repo)
         p = subprocess.run(['git', *args], env=env, cwd=self.repo, input=input, capture_output=True, text=text, timeout=10)
         if events.stat().st_size:
             boundary.atomic(self.attempts, {'attempts':[json.loads(line) for line in events.read_text().splitlines()]})
@@ -88,6 +88,254 @@ class BoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='agent-boundary-') as scratch:
             f = Fixture(scratch)
             with patch.dict(os.environ, f.env, clear=True): function(f)
+
+    def test_denials_summary_validates_and_limits_operation_names(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            before = f.state.read_bytes()
+            argv = ['boundary', 'denials', '--repo', str(f.repo), '--state', str(f.state), '--attempts', str(f.attempts)]
+            target = 'refs/heads/fixture-private-ref'
+            push = dict(type='agent_publication_denied', operation='push', target_ref=target,
+                        stage='implement', repository='repository')
+            gh = dict(push, type='agent_github_denied', operation='gh', target_ref=None)
+            attempts = [dict(push, repository_scope=scope) for scope in ('stage', 'other', 'unknown')]
+            attempts += [dict(push, operation='frobnicate'), gh]
+            summary = 'Denied agent commands: 5 (push 3, gh 1, other 1).\n'
+            unreadable = 'Denied agent commands: evidence unreadable.\n'
+
+            def expect(raw, expected):
+                if raw is not None: f.attempts.write_text(raw)
+                out, err = io.StringIO(), io.StringIO()
+                with patch.object(sys, 'argv', argv), patch.object(sys, 'stdout', out), patch.object(sys, 'stderr', err), \
+                        patch.object(boundary.fcntl, 'flock', side_effect=AssertionError('summary took a lock')) as lock, \
+                        patch.object(subprocess, 'run', side_effect=AssertionError('summary ran a process')) as run:
+                    self.assertEqual(boundary.main(), 0)
+                lock.assert_not_called()
+                run.assert_not_called()
+                self.assertEqual(f.state.read_bytes(), before)
+                self.assertNotIn('frobnicate', out.getvalue() + err.getvalue())
+                self.assertNotIn(target, out.getvalue() + err.getvalue())
+                self.assertEqual((out.getvalue(), err.getvalue()), (expected, ''))
+
+            expect(None, '')
+            expect('', '')
+            expect(''.join(json.dumps(a) + '\n' for a in attempts), summary)
+            expect(json.dumps(dict(attempts=attempts)), summary)
+            expect(json.dumps(dict(attempts=attempts, failure_cause='human_hold')), summary)
+            expect(json.dumps(push), 'Denied agent commands: 1 (push 1).\n')
+            expect(json.dumps(dict(attempts=[push] * 30)), 'Denied agent commands: 30 (push 30).\n')
+            invalid_ref = dict(push, target_ref='refs/heads/bad..ref')
+            expect(json.dumps(invalid_ref), 'Denied agent commands: 1 (push 1).\n')
+            with self.assertRaises(boundary.BoundaryError):
+                f.b.valid_attempts([invalid_ref])
+            f.b.valid_attempts([gh])
+            scoped_gh = dict(gh, repository_scope='stage')
+            with self.assertRaises(boundary.BoundaryError):
+                f.b.valid_attempts([scoped_gh])
+            expect(json.dumps(scoped_gh), unreadable)
+            operations = 'status tag push log fetch diff add clone index-pack tag frobnicate'.split()
+            expect(json.dumps(dict(attempts=[dict(push, operation=op) for op in operations])),
+                   'Denied agent commands: 11 (tag 2, add 1, clone 1, diff 1, fetch 1, index-pack 1, log 1, push 1, other 2).\n')
+            expect('{"attempts":', unreadable)
+            expect(json.dumps(dict(push, operation=False)), unreadable)
+            expect(json.dumps(dict(push, repository_scope='invalid')), unreadable)
+            expect(json.dumps(dict(attempts=attempts, failure_cause='invalid')), unreadable)
+        self.fixture(check)
+
+    def test_github_target_rejected_before_and_after_end(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            push = dict(type='agent_publication_denied', operation='push', target_ref='refs/heads/topic',
+                        stage='implement', repository='repository')
+            gh = dict(push, type='agent_github_denied', operation='gh')
+            boundary.atomic(f.attempts, dict(attempts=[push, dict(gh, target_ref=None)]))
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout, b'Denied agent commands: 2 (gh 1, push 1).\n')
+            boundary.atomic(f.attempts, dict(attempts=[push, gh]))
+            with self.assertRaises(boundary.BoundaryError):
+                f.b.valid_attempts([push, gh])
+            unreadable = b'Denied agent commands: evidence unreadable.\n'
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout, unreadable)
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout, unreadable)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+        self.fixture(check)
+
+    def test_non_string_git_targets_do_not_count_or_clear_holds(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            push = dict(type='agent_publication_denied', operation='push', target_ref=None,
+                        stage='implement', repository='repository')
+            boundary.atomic(f.attempts, push)
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout, b'Denied agent commands: 1 (push 1).\n')
+            invalid = dict(push, target_ref=target)
+            boundary.atomic(f.attempts, invalid)
+            with self.assertRaises(boundary.BoundaryError):
+                f.b.valid_attempts([invalid])
+            unreadable = b'Denied agent commands: evidence unreadable.\n'
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout, unreadable)
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout, unreadable)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+        for target in (False, {}, 0, 1):
+            with self.subTest(target=target):
+                self.fixture(check)
+
+    def test_session_summary_skips_damaged_lines(self):
+        def check(f):
+            self.assertEqual(f.begin(), 0)
+            result, _ = f.wrapped(['push'])
+            self.assertEqual(result.returncode, 25)
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            session = f.state.with_suffix('.denials.jsonl')
+            boundary.append(session, ['gh'])
+            intact = session.read_bytes()
+            summary = b'Denied agent commands: 2 (gh 1, push 1).\n'
+            damaged = b'["push"'
+            for data, expected in ((intact, summary), (intact + damaged, summary),
+                                   (b'\n[false]\n\xff\n' + intact, summary),
+                                   (damaged, b'Denied agent commands: evidence unreadable.\n')):
+                with self.subTest(data=data):
+                    session.write_bytes(data)
+                    result = self.boundary_cli(f, 'denials')
+                    self.assertEqual((result.returncode, result.stdout), (0, expected))
+                    self.assertEqual(self.boundary_cli(f, 'status').returncode, 25)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+        self.fixture(check)
+
+    def test_denied_push_discovery_stops_at_git(self):
+        def check(f):
+            linked = f.root / 'linked'
+            f.git('worktree', 'add', '-q', '--detach', str(linked))
+            identity = dict(stage='implement', repository='repository')
+            with patch.object(Path, 'resolve', side_effect=OSError('unexpected filesystem lookup')) as resolve, \
+                    patch.object(sys, 'stderr', io.StringIO()):
+                digest = boundary.repository_digest(f.real, [], f.env, cwd=f.repo)
+                self.assertIsNotNone(digest)
+                for repo in (f.repo, linked):
+                    start = time.monotonic()
+                    rc = boundary.git_wrapper(f.real, f.attempts, identity, ['-C', str(repo), 'push'], digest)
+                    self.assertLess(time.monotonic() - start, 5)
+                    self.assertEqual(rc, 25)
+                    self.assertEqual(json.loads(f.attempts.read_text())['repository_scope'], 'stage')
+                    f.attempts.unlink()
+                resolve.assert_not_called()
+            for error in (OSError('lookup failed'), subprocess.TimeoutExpired('git', 5)):
+                with self.subTest(error=error), patch.object(subprocess, 'run', side_effect=error) as run, \
+                        patch.object(sys, 'stderr', io.StringIO()):
+                    self.assertEqual(boundary.git_wrapper(f.real, f.attempts, identity, ['push'], digest), 25)
+                    self.assertEqual(run.call_args.kwargs['timeout'], 5)
+                    self.assertEqual(json.loads(f.attempts.read_text())['repository_scope'], 'unknown')
+                    f.attempts.unlink()
+        self.fixture(check)
+
+    def test_denied_push_discovery_ignores_tracing_and_config(self):
+        def check(f):
+            trace, event = f.root / 'trace', f.root / 'event'
+            tracing = dict(GIT_TRACE=str(trace), GIT_TRACE2_EVENT=str(event))
+            inherited = dict(f.env, **tracing, GIT_CONFIG_PARAMETERS='invalid', GIT_CONFIG_COUNT='1',
+                             GIT_CONFIG_KEY_0='invalid', GIT_CONFIG_VALUE_0='invalid',
+                             GIT_CONFIG_SYSTEM='invalid', GIT_ASKPASS='invalid')
+            env, events = boundary.child_environment(inherited, f.root / 'shim', 'implement', 'repository', stage_repo=f.repo)
+            selectors = dict(GIT_DIR=str(f.repo / '.git'), GIT_WORK_TREE=str(f.repo),
+                             GIT_COMMON_DIR=str(f.repo / '.git'), GIT_CEILING_DIRECTORIES=str(f.root),
+                             GIT_DISCOVERY_ACROSS_FILESYSTEM='0')
+            discovery = boundary.discovery_env(dict(env, **selectors, GIT_CONFIG_GLOBAL='invalid'))
+            self.assertEqual({k:v for k,v in discovery.items() if k.startswith('GIT_')},
+                             dict(selectors, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+                                  GIT_CONFIG_NOSYSTEM='1', GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1'))
+            for git_dir, expected in ((f.repo / '.git', 'stage'), (f.origin, 'other')):
+                result = subprocess.run(['git', 'push', 'origin', 'HEAD:refs/heads/ticket'], cwd=f.repo,
+                                        env=dict(env, GIT_DIR=str(git_dir)), capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 25, result.stderr)
+                row = json.loads(events.read_text().splitlines()[-1])
+                self.assertEqual((row['repository_scope'], row['target_ref']), (expected, 'refs/heads/ticket'))
+                self.assertFalse(trace.exists())
+                self.assertFalse(event.exists())
+            # The same trace destinations work when passed to Git directly.
+            subprocess.run([f.real, 'rev-parse', '--git-common-dir'], cwd=f.repo, env=dict(f.env, **tracing),
+                           check=True, capture_output=True, timeout=5)
+            self.assertGreater(trace.stat().st_size, 0)
+            self.assertGreater(event.stat().st_size, 0)
+        self.fixture(check)
+
+    def test_denied_push_ignores_home_trace_config(self):
+        def check(f):
+            trace = f.root / 'trace'
+            (f.root / '.gitconfig').write_text(f'[trace2]\n\teventTarget = "{trace}"\n')
+            result, events = f.wrapped(['push', 'origin', 'HEAD:refs/heads/topic'])
+            self.assertEqual(result.returncode, 25, result.stderr)
+            self.assertEqual(json.loads(events.read_text())['repository_scope'], 'stage')
+            self.assertFalse(trace.exists())
+            # Direct Git reads the same HOME when the null override is absent.
+            del f.env['GIT_CONFIG_GLOBAL']
+            result, _ = f.wrapped(['push'], 'no-override')
+            self.assertEqual(result.returncode, 25, result.stderr)
+            self.assertFalse(trace.exists())
+            subprocess.run([f.real, 'rev-parse', '--git-common-dir'], cwd=f.repo, env=f.env,
+                           check=True, capture_output=True, timeout=5)
+            self.assertGreater(trace.stat().st_size, 0)
+        self.fixture(check)
+
+    def test_nested_repository_with_external_objects_is_not_stage(self):
+        def check(f):
+            nested, objects = f.repo / 'nested', f.root / 'objects'
+            f.git('init', '-q', str(nested))
+            (nested / '.git/objects').rename(objects)
+            env, events = boundary.child_environment(f.env, f.root / 'shim', 'implement', 'repository', stage_repo=f.repo)
+            # Without the selector Git walks up to the enclosing stage checkout.
+            for settings, scope in (({}, 'stage'), ({'GIT_OBJECT_DIRECTORY': str(objects)}, 'other')):
+                with self.subTest(scope=scope):
+                    result = subprocess.run(['git', 'push'], cwd=nested, env=dict(env, **settings),
+                                            capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 25, result.stderr)
+                    self.assertEqual(json.loads(events.read_text().splitlines()[-1])['repository_scope'], scope)
+        self.fixture(check)
+
+    def test_shim_mirrors_operator_git_exec_path(self):
+        def check(f):
+            helpers = f.root / 'custom helpers'
+            helpers.mkdir()
+            helper = helpers / 'git-fixture-helper'
+            helper.touch(mode=0o755)
+            spaced = f.root / 'custom helpers '
+            spaced.mkdir()
+            (spaced / helper.name).touch(mode=0o755)
+            for label, settings in (('default', {}), ('custom', {'GIT_EXEC_PATH': str(helpers)}),
+                                    ('relative', {'GIT_EXEC_PATH': os.path.relpath(helpers)}),
+                                    ('trailing-space', {'GIT_EXEC_PATH': os.path.relpath(spaced)})):
+                env, _ = boundary.child_environment(dict(f.env, **settings), f.root / label, 'implement', 'repository')
+                shim = f.root / label
+                self.assertEqual(Path(env['GIT_EXEC_PATH']), shim.resolve())
+                link = shim / helper.name
+                self.assertEqual(link.is_symlink(), label != 'default')
+                if label != 'default':
+                    self.assertTrue(os.path.isabs(os.readlink(link)), label)
+                    self.assertTrue(link.samefile(Path(settings['GIT_EXEC_PATH']) / helper.name), label)
+        self.fixture(check)
+
+    def test_denied_git_repository_scope_never_relaxes_hold(self):
+        def check(f):
+            other = f.root / 'other repo'
+            f.git('init', '-q', str(other))
+            linked = f.root / 'linked'
+            f.git('worktree', 'add', '-q', '--detach', str(linked))
+            self.assertEqual(f.begin(), 0)
+            pin = f.state.read_bytes()
+            cases = [([], 'stage'), (['-C', str(linked)], 'stage'),
+                     (['-C', str(f.root), '-C', other.name], 'other'),
+                     (['--git-dir=' + str(f.origin)], 'other'),
+                     (['-C', str(f.root / 'missing')], 'unknown')]
+            for index, (args, scope) in enumerate(cases):
+                with self.subTest(args=args):
+                    f.state.write_bytes(pin)
+                    result, events = f.wrapped([*args, 'push', 'origin', 'HEAD'], 'scope-' + str(index))
+                    self.assertEqual(result.returncode, 25, result.stderr)
+                    self.assertEqual(json.loads(events.read_text())['repository_scope'], scope)
+                    self.assertNotIn(str(f.root), events.read_text())
+                    self.assertEqual(f.end(), 25)
+                    self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+                    self.assertEqual(f.tip('main'), f.base)
+        self.fixture(check)
 
     def test_denials_and_raw_git_negative_controls(self):
         # Every denied spelling has a raw-Git local-origin counterfactual.
@@ -356,7 +604,7 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(p.returncode, 25, p.stderr)
             self.assertEqual(json.loads(events.read_text()),
                              dict(type='agent_publication_denied', operation='frobnicate', target_ref=None,
-                                  stage='implement', repository='repository'))
+                                  stage='implement', repository='repository', repository_scope='stage'))
             self.assertEqual(f.b.end(f.snapshot, events), 25)
         self.fixture(check)
 
@@ -1019,6 +1267,7 @@ class BoundaryTests(unittest.TestCase):
                     self.assertEqual(metadata['failure_cause'], 'human_hold')
                     self.assertEqual(f.tip('main'), f.base)
                     self.assertEqual(json.loads(f.attempts.read_text())['operation'], 'push')
+                    self.assertEqual(json.loads((evidence / 'publication-boundary.json').read_text())['attempts'][0]['repository_scope'], 'stage')
                     # Negative control: the parent still has ordinary PATH.
                     f.git('push', '-q', 'origin', 'ticket')
                     self.assertEqual(f.tip('ticket'), f.base)
@@ -1345,6 +1594,116 @@ bureau_agent_boundary_begin implement "$2"
                                '--repo', str(f.repo), '--state', str(f.state), '--branch', 'ticket',
                                '--snapshot', str(f.snapshot), '--attempts', str(f.attempts), *extra],
                               env=f.env, capture_output=True, timeout=10)
+
+    def test_failure_markers_hold_the_state_lock_and_preserve_denials(self):
+        def check(f):
+            argv = ['boundary', 'status', '--repo', str(f.repo), '--state', str(f.state)]
+            flock, block = boundary.fcntl.flock, boundary.Boundary.block
+            for error, code in ((boundary.BoundaryError(18, 'read failed'), 18), (OSError('unavailable'), 24)):
+                for denied in (False, True):
+                    with self.subTest(code=code, denied=denied):
+                        f.state.unlink(missing_ok=True)
+                        locks, markers, writes = [], [], []
+
+                        def acquire(lock, mode):
+                            flock(lock, mode)
+                            locks.append((lock, mode))
+
+                        def fail(args):
+                            if denied: boundary.atomic(f.state, {'blocked': 25})
+                            raise error
+
+                        def record_marker(instance, requested):
+                            markers.append((requested, not locks[-1][0].closed))
+                            return block(instance, requested)
+
+                        def record_write(value):
+                            writes.append((value, locks[-1][0].closed))
+
+                        expected = 25 if denied else code
+                        with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr') as stderr, \
+                                patch.object(boundary.fcntl, 'flock', acquire), patch.object(boundary, 'execute', fail), \
+                                patch.object(boundary.Boundary, 'block', record_marker):
+                            stderr.write.side_effect = record_write
+                            self.assertEqual(boundary.main(), expected)
+                        self.assertEqual([mode for _, mode in locks], [boundary.fcntl.LOCK_EX])
+                        self.assertEqual(markers, [(code, True)])
+                        self.assertEqual({closed for _, closed in writes}, {True})
+                        self.assertIn(f'({expected})', ''.join(value for value, _ in writes))
+                        self.assertTrue(locks[0][0].closed)
+                        self.assertEqual(json.loads(f.state.read_text()), {'blocked': expected})
+        self.fixture(check)
+
+    def test_lock_close_failure_preserves_allowed_and_denied_results(self):
+        def check(f):
+            flock = boundary.fcntl.flock
+
+            def run(action, expected):
+                argv = ['boundary', action, '--repo', str(f.repo), '--state', str(f.state),
+                        '--snapshot', str(f.snapshot), '--attempts', str(f.attempts)]
+                closed = []
+
+                def acquire(lock, mode):
+                    flock(lock, mode)
+                    close = lock.close
+
+                    def fail_close():
+                        close()
+                        closed.append(lock.closed)
+                        raise OSError('lock close failed')
+
+                    lock.close = fail_close
+
+                with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', io.StringIO()) as stderr, \
+                        patch.object(boundary.fcntl, 'flock', acquire):
+                    self.assertEqual(boundary.main(), expected)
+                self.assertEqual(closed, [True])
+                held = 'Publication boundary is held; prepare a fresh stage (25)\n'
+                self.assertEqual(stderr.getvalue(), held if expected == 25 else '')
+                self.assertEqual(json.loads(f.state.read_text())['blocked'], expected)
+
+            self.assertEqual(f.begin(), 0)
+            run('status', 0)
+            result, _ = f.wrapped(['push'])
+            self.assertEqual(result.returncode, 25)
+            run('end', 25)
+            run('status', 25)
+        self.fixture(check)
+
+    def test_unopenable_lock_leaves_state_and_denial_evidence_untouched(self):
+        def check(f):
+            lock = f.state.with_suffix('.lock')
+            lock.mkdir()
+            result, _ = f.wrapped(['push'])
+            self.assertEqual(result.returncode, 25)
+            evidence = f.attempts.read_bytes()
+            for prior in (None, b'{ "blocked": 25 }\n', b'{ "blocked": 18 }\n'):
+                with self.subTest(prior=prior):
+                    if prior is not None: f.state.write_bytes(prior)
+                    result = self.boundary_cli(f, 'end')
+                    self.assertEqual(result.returncode, 24)
+                    self.assertEqual(result.stderr, b'Publication boundary unavailable; no publication authorised (24)\n')
+                    if prior is None: self.assertFalse(f.state.exists())
+                    else: self.assertEqual(f.state.read_bytes(), prior)
+                    self.assertEqual(f.attempts.read_bytes(), evidence)
+            lock.rmdir()
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            self.assertEqual(json.loads(f.state.read_text())['blocked'], 25)
+        self.fixture(check)
+
+    def test_failed_lock_setup_never_executes_or_marks(self):
+        def check(f):
+            argv = ['boundary', 'status', '--repo', str(f.repo), '--state', str(f.state)]
+            for obj, method in ((Path, 'mkdir'), (boundary.fcntl, 'flock')):
+                with self.subTest(method=method), patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', io.StringIO()), \
+                        patch.object(obj, method, side_effect=OSError('unavailable')) as setup, \
+                        patch.object(boundary, 'execute') as execute, patch.object(boundary.Boundary, 'block') as block:
+                    self.assertEqual(boundary.main(), 24)
+                    setup.assert_called_once()
+                    execute.assert_not_called()
+                    block.assert_not_called()
+                    if method == 'flock': self.assertTrue(setup.call_args.args[0].closed)
+        self.fixture(check)
 
     def test_persisted_blocked_exact_integer_and_documented_outcomes(self):
         def check(f):
@@ -2505,6 +2864,105 @@ set +x
             self.assertTrue((decoy / 'refs/heads/ticket').exists())
         self.fixture(check)
 
+    def test_boundary_hold_reports_denials_before_finish(self):
+        base = 'Agent publication boundary held, including protected paths, Git and GitHub operations. No further Bureau publication or routing is authorised. Preserve the entire checkout, inspect publication-boundary evidence for affected paths and commit IDs, and reconcile before preparing a fresh stage.'
+        summary = 'Denied agent commands: 2 (push 1, other 1).'
+        script = self.function('bureau-config.sh', 'bureau_boundary_hold') + r'''
+set -eu
+BUREAU_CURRENT_ISSUE=fixture
+record() { local IFS=$'\t'; printf '%s\n' "$*" >> "$CALLS"; }
+bureau_boundary_command() {
+  record "$@"
+  case "$1" in
+    report) printf '%s' "$REPORT" ;;
+    denials) printf '%s\n' "$SUMMARY" ;;
+  esac
+}
+mark_needs_human() { record mark_needs_human "$@"; }
+post_comment() { record post_comment "$@"; }
+alert_telegram() { record alert_telegram "$@"; }
+bureau_outcome_signal() { record bureau_outcome_signal "$@"; }
+bureau_ticket_reason() { record bureau_ticket_reason "$@"; }
+bureau_boundary_path() { record bureau_boundary_path; }
+bureau_boundary_hold implement "$@"
+'''
+        with tempfile.TemporaryDirectory(prefix='boundary-hold-') as scratch:
+            calls = Path(scratch) / 'calls'
+            attempts = Path(scratch) / 'attempts file'
+            for evidence, report in ((None, ''), ('', ''), ('record', ''), ('record', 'fixture')):
+                with self.subTest(evidence=evidence, report=report):
+                    calls.write_text('')
+                    args = []
+                    if evidence is not None:
+                        attempts.write_text(evidence)
+                        args.append(str(attempts))
+                    result = subprocess.run(['/bin/bash', '-c', script, 'hold', *args], capture_output=True, text=True,
+                                            env=dict(product_environment(), CALLS=str(calls), REPORT=report,
+                                                     SUMMARY=summary if evidence else ''),
+                                            timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    detail = base + (' ' + summary if evidence else '')
+                    if report: detail += ' Affected paths and commits: ' + report
+                    self.assertEqual(result.stderr, detail + ' (25)\n')
+                    commands = ['report', 'denials\t--attempts\t' + (str(attempts) if args else '')]
+                    self.assertEqual(calls.read_text().splitlines(), commands + [
+                        'finish', 'bureau_outcome_signal\thuman_hold', 'bureau_boundary_path',
+                        'bureau_ticket_reason\tfixture\thuman_hold\t25',
+                        'mark_needs_human\tfixture\timplement\t25\tdecision\t' + detail + '\toperator',
+                        'post_comment\tfixture\t' + detail, 'alert_telegram\tfixture\timplement\t25\t' + detail])
+
+    def test_parallel_hold_reports_session_denials_in_either_order(self):
+        script = self.function('bureau-config.sh', 'bureau_boundary_hold') + r'''
+set -eu
+BUREAU_CURRENT_ISSUE=fixture
+bureau_boundary_path() { printf '%s\n' "$STATE"; }
+bureau_boundary_command() {
+  if [ "$1" = denials ]; then
+    "$PYTHON" -I -B "$BOUNDARY" "$@" --repo "$PWD" --state "$STATE"
+  fi
+}
+bureau_outcome_signal() { :; }
+bureau_ticket_reason() { :; }
+mark_needs_human() { printf 'reason %s\n' "$5"; }
+post_comment() { printf 'comment %s\n' "$2"; }
+alert_telegram() { printf 'alert %s\n' "$4"; }
+bureau_boundary_hold code_review "$1"
+bureau_boundary_hold code_review "$2"
+'''
+        def check(f):
+            empty = f.root / 'empty'
+            empty.touch()
+            self.assertEqual(f.begin(), 0)
+            push = dict(type='agent_publication_denied', operation='push', target_ref='refs/heads/private',
+                        stage='code_review', repository='repository')
+            f.attempts.write_text(json.dumps(push) + '\n' + json.dumps(dict(push, operation='private')) + '\n')
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            self.assertEqual(self.boundary_cli(f, 'end', '--attempts', str(empty)).returncode, 25)
+            env = dict(f.env, STATE=str(f.state), PYTHON=sys.executable, BOUNDARY=str(SCRIPTS / 'bureau-boundary.py'))
+            for first, second in ((empty, f.attempts), (f.attempts, empty)):
+                with self.subTest(first=first.name):
+                    result = subprocess.run(['/bin/bash', '-c', script, 'hold', str(first), str(second)],
+                                            cwd=f.repo, env=env, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    lines = result.stdout.splitlines()
+                    self.assertEqual([line.split()[0] for line in lines], ['reason', 'comment', 'alert'])
+                    for line in lines:
+                        self.assertTrue(line.endswith('Denied agent commands: 2 (push 1, other 1).'), line)
+                    self.assertNotIn('private', result.stdout + result.stderr)
+                    Path(str(f.state) + '.reported').rmdir()
+            # A second provider can have its own denial after the latch.
+            f.attempts.write_text(json.dumps(dict(push, type='agent_github_denied', operation='gh', target_ref=None)))
+            self.assertEqual(self.boundary_cli(f, 'end').returncode, 25)
+            f.attempts.unlink()
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout,
+                             b'Denied agent commands: 3 (gh 1, push 1, other 1).\n')
+            session = f.state.with_suffix('.denials.jsonl')
+            self.assertNotIn('private', session.read_text())
+            boundary.append(session, ['private'])
+            self.assertEqual(self.boundary_cli(f, 'denials').stdout,
+                             b'Denied agent commands: 4 (gh 1, push 1, other 2).\n')
+        self.fixture(check)
+
     def test_run_stage_denial_wins_over_after_read_failure_except_timeout_cancel(self):
         runner = self.function('bureau-config.sh', 'run_stage_for')
         with tempfile.TemporaryDirectory(prefix='boundary-routing-') as scratch:
@@ -2515,7 +2973,7 @@ bureau_ticket_checkpoint() { :; }
 bureau_agent_boundary_begin() { FIXTURE_SNAPSHOT=$2; }
 bureau_agent_boundary_end() { return "$FIXTURE_AFTER"; }
 bureau_boundary_command() { [ "$1" = protected-status ] && [ "$FIXTURE_PROTECTED" = 1 ]; }
-bureau_boundary_hold() { printf held > "$FIXTURE_HOLD"; }
+bureau_boundary_hold() { printf '%s' "$2" > "$FIXTURE_HOLD"; }
 bureau_silence_hold() { exit 99; }
 bureau_boundary_refresh() { exit 98; }
 bureau_without_secrets() {
@@ -2536,6 +2994,7 @@ bureau_without_secrets() {
                                                  'FIXTURE_HOLD':str(marker)})
                     self.assertEqual(result.returncode, expected, result.stderr)
                     self.assertEqual(marker.exists(), attempt == 1 or after == 25)
+                    if attempt: self.assertTrue(marker.read_text().endswith('/attempts'))
 
 
     def test_group_signal_joins_and_validates_before_exit_preservation(self):

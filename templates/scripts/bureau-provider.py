@@ -795,7 +795,7 @@ def _run(options, prompt, system, repo, evidence, schema=None):
             # Conflict resolvers use this same boundary even under the merge stage.
             child_env, boundary_events = boundary.child_environment(child_env, evidence/'git-boundary', options['stage'],
                                                                   hashlib.sha256(str(repo.resolve()).encode()).hexdigest(),
-                                                                  event_file=options.get('boundary_attempts'))
+                                                                  event_file=options.get('boundary_attempts'), stage_repo=repo)
             gh_config = child_env.get('GH_CONFIG_DIR')
         except (OSError, boundary.BoundaryError) as exc:
             raise PermissionError('Git/GitHub command boundary could not be established (24)') from exc

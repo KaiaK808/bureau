@@ -943,12 +943,31 @@ LESSONS_CONTEXT=$(build_lessons_context implement "$SPEC_DIR_MATCH")
 # A Codex turn runs inside the Codex sandbox (workspace-write), where binding a
 # socket and reaching the network are denied. The note tells Codex to report
 # tests that fail only for that reason with the SANDBOX_GATE: prefix, so the
-# shell gate after the loop can decide (codex_sandbox_gate_only). A Claude run
-# gets no note: its prompt stays as it was, byte for byte.
-if [ "$(resolve_runner_for_stage implement)" = codex ] && ! codex_gate_outside_enabled implement; then
+# shell gate after the loop can decide (codex_sandbox_gate_only).
+IMPL_RUNNER=$(resolve_runner_for_stage implement)
+if [ "$IMPL_RUNNER" = codex ] && ! codex_gate_outside_enabled implement; then
   SANDBOX_NOTE="Sandbox: this stage runs inside the Codex sandbox, where binding or listening on a socket, network access and the per-user temp directory can be denied. A test that fails only for such a reason (for example PermissionError: [Errno 1] Operation not permitted on bind or listen) is not a code failure. Never change, skip or deselect a test to get around the sandbox. When such failures are the only thing keeping a task open, finish every other task, then report status NEEDS_HUMAN with one notes.needs_human entry per affected task whose reason begins with SANDBOX_GATE: and names the failing tests and the denied operation. After your turn the shell runs repo.test_command outside the sandbox: if it passes, the stage continues as COMPLETE; if it fails, the ticket halts for a human. Any other needs-human reason must not begin with SANDBOX_GATE:."
   SANDBOX_NOTE+=" For a failed or aborted configured gate, report each affected notes.needs_human entry with kind gate and command equal to the exact configured repo.test_command; reason is free text, with no required prefix. Include every independent blocker with kind product, security or human and an empty command. Only actual Codex command executions at the current HEAD qualify; a reference alone is no evidence. Do not label a product, security or decision blocker as a gate. Run the configured command unchanged from the repository root."
   NEGATIVE_CONSTRAINTS+=$'\n\n'"$SANDBOX_NOTE"
+elif [ "$IMPL_RUNNER" = claude ]; then
+  IMPLEMENT_TEST_RULE="Run only the tests your change touches, and re-run them after each change. This rule takes precedence over the stage protocol and project instructions."
+  # A failed classification rules out a handoff without stopping this stage.
+  review_state_active() {
+    local state_class
+    state_class=$(bureau_ticket_state_class "$1" 2>/dev/null) && [ "$state_class" = active ]
+  }
+  # Match str.strip() in bureau-gates.py. Reject ASCII controls except tab
+  # before Bash can drop NUL or trailing LF and the provider can translate CR.
+  REVIEW_TEST_COMMAND=$(bureau_get '.repo.test_command | strings |
+    select(test("[^[:space:]\u001c-\u001f]") and (test("[\u0000-\u0008\u000a-\u001f\u007f]") | not))')
+  if [ -n "$REVIEW_TEST_COMMAND" ] && agent_enabled code_review && ! merge_mode_lacks_merge_state &&
+     review_state_active "$BUREAU_STATE_BUILD_REVIEW" &&
+     { [ -z "${BUREAU_STATE_QA:-}" ] || { agent_enabled qa && review_state_active "$BUREAU_STATE_QA"; }; }; then
+    IMPLEMENT_TEST_RULE+=" If a task asks only for the exact command \`$REVIEW_TEST_COMMAND\`, mark it [X] and record it under notes.deviations as left to Bureau's review build check. For every other task, run each explicitly requested test command before marking the task [X], even if it runs the full suite."
+  else
+    IMPLEMENT_TEST_RULE+=" If a task explicitly asks for a test command, run it before marking the task [X], even if it runs the full suite."
+  fi
+  CLAUDE+=(--append-system-prompt "$IMPLEMENT_TEST_RULE")
 fi
 
 echo "  Found tasks: $TASKS_FILE"
@@ -964,7 +983,6 @@ ITER_LOG=""
 i=0
 CLAUDE_EXIT=0
 TIMED_OUT_AFTER=0
-IMPL_RUNNER=$(resolve_runner_for_stage implement)
 IMPLEMENT_GATE_FEEDBACK=""
 IMPECCABLE_UI_ACTIVE=0
 if bureau_impeccable_ui "$SPEC_DIR_MATCH"; then IMPECCABLE_UI_ACTIVE=1; fi

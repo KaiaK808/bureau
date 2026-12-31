@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Command and publication boundaries; persistent remote changes are a backstop, not containment."""
 import argparse
+from collections import Counter
 from contextlib import contextmanager, nullcontext
 import hashlib
 import importlib.util
@@ -62,6 +63,7 @@ FLAGS = frozenset(('-p', '-P', '--paginate', '--no-pager', '--bare', '--no-repla
 # helpers also speak a write protocol, so their stdin needs a separate gate.
 INTERNAL_COMMANDS = frozenset(('exec-path', 'index-pack', 'fetch-pack', 'upload-pack',
                                'remote-http', 'remote-https', 'submodule--helper', 'sh-i18n--envsubst'))
+DENIAL_OPERATIONS = COMMANDS | INTERNAL_COMMANDS | {'push', 'gh'}
 REMOTE_READ_OPTIONS = frozenset('verbosity progress depth deepen-since deepen-not deepen-relative followtags check-connectivity cloning update-shallow updateshallow rejectshallow from-promisor no-dependents connectivity-check family server-option filter object-format refetch'.split())
 
 
@@ -108,17 +110,21 @@ def sha(value):
     return type(value) is str and SHA.fullmatch(value) is not None
 
 
-def parse_git(args):
+def parse_git(args, locations=None):
     """Consume supported globals exactly; ambiguity is a denial, never a guess."""
     i = 0
     while i < len(args):
         arg = args[i]
         if arg in VALUES:
             if i + 1 >= len(args): return 'unknown', []
+            if locations is not None and arg in ('-C', '--git-dir'):
+                locations.extend(args[i:i + 2])
             i += 2
         elif any(arg.startswith(option + '=') for option in VALUES if option.startswith('--')):
+            if locations is not None and arg.startswith('--git-dir='): locations.append(arg)
             i += 1
         elif arg in FLAGS:
+            if locations is not None and arg == '--bare': locations.append(arg)
             i += 1
         elif arg == '--exec-path': return 'exec-path', args[i + 1:]
         elif arg in ('--version', '-v'): return 'version', args[i + 1:]
@@ -313,20 +319,47 @@ def remote_read_helper(command, deny, env=None):
             except subprocess.TimeoutExpired: child.kill(); child.wait()
 
 
-def git_wrapper(real, events, identity, args):
-    operation, rest = parse_git(args)
+def discovery_env(environ):
+    # Of the caller's Git settings, only repository selection matters here.
+    selectors = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+                 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM')
+    env = {key: value for key, value in process_env(environ=environ).items()
+           if not key.startswith('GIT_') or key in selectors}
+    env.update(GIT_HARDENING)
+    return env
+
+
+def repository_digest(real, locations, env, cwd=None):
+    # Git canonicalizes the absolute common directory within the timeout.
+    try:
+        result = subprocess.run([real, *locations, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                cwd=cwd, env=discovery_env(env), capture_output=True, timeout=5, check=True)
+        common = result.stdout.removesuffix(b'\n')
+        if os.path.isabs(common):
+            return hashlib.sha256(common).hexdigest()
+    except Exception:
+        return None
+
+
+def git_wrapper(real, events, identity, args, stage_digest=None):
+    locations = []
+    operation, rest = parse_git(args, locations)
     def deny():
         # Never record arbitrary arguments or destinations: they can contain credentials.
         targets = [part.split(':')[-1] for part in rest if re.fullmatch(r'\+?(?:[^\s:]*:)?refs/heads/[A-Za-z0-9_./-]+', part)]
         target = targets[-1] if targets and not targets[-1].startswith('refs/heads/-') else None
         if target is not None:
             try:
-                checked = subprocess.run([real, 'check-ref-format', target], env=process_env(), capture_output=True, timeout=25)
+                checked = subprocess.run([real, 'check-ref-format', target], env=discovery_env(os.environ), capture_output=True, timeout=25)
                 if checked.returncode: target = None
             except (OSError, subprocess.SubprocessError, ValueError, UnicodeError):
                 target = None
+        scope = 'unknown'
+        if stage_digest and operation != 'unknown':
+            current = repository_digest(real, locations, os.environ)
+            if current: scope = 'stage' if current == stage_digest else 'other'
         append(events, dict(type='agent_publication_denied', operation=operation if re.fullmatch(r'[a-z][a-z-]{0,40}', operation) else 'unknown',
-                            target_ref=target, **identity))
+                            target_ref=target, repository_scope=scope, **identity))
         print('Bureau denied agent Git publication or unsupported command; human reconciliation required (25).', file=sys.stderr)
         return 25
     if operation == 'fsmonitor--daemon':
@@ -411,7 +444,7 @@ def gh_wrapper(events, identity, args):
     return 25
 
 
-def child_environment(env, directory, stage, repository, event_file=None):
+def child_environment(env, directory, stage, repository, event_file=None, stage_repo=None):
     """Resolve Git before changing PATH. Only the provider child sees this shim."""
     real = shutil.which('git', path=env.get('PATH'))
     if not real: raise BoundaryError(24, 'Git command boundary could not be established')
@@ -424,21 +457,27 @@ def child_environment(env, directory, stage, repository, event_file=None):
     # Git prepends GIT_EXEC_PATH for hooks and scripted helpers. Mirror the
     # installed helper directory here so its nested plain git still hits us.
     try:
-        helpers = subprocess.run([real, '--exec-path'], env=process_env(environ=env), capture_output=True, text=True, timeout=25)
+        # Honor the filtered launch path without enabling trace destinations.
+        helper_env = {key: value for key, value in process_env(environ=env).items() if not key.startswith('GIT_TRACE')}
+        helper_env.update(GIT_HARDENING)
+        helpers = subprocess.run([real, '--exec-path'], env=helper_env, capture_output=True, timeout=25)
     except (OSError, subprocess.SubprocessError) as exc:
         raise BoundaryError(24, 'Git helper boundary unavailable') from exc
     if helpers.returncode: raise BoundaryError(24, 'Git helper boundary unavailable')
-    for source in Path(helpers.stdout.strip()).iterdir():
+    helper_path = os.fsdecode(helpers.stdout)
+    if helper_path.endswith('\n'): helper_path = helper_path[:-1]
+    for source in Path(helper_path).absolute().iterdir():
         if source.name == 'git': continue
         link = directory / source.name
         if not link.exists() and not link.is_symlink(): link.symlink_to(source)
     # Capture the executable and evidence locations in the shim, not in an
     # allow-push environment variable the agent could set.
+    stage_digest = repository_digest(real, [], env, cwd=stage_repo) if stage_repo else None
     shim = directory / 'git'
     code = ('import runpy, sys; sys.dont_write_bytecode = True; '
             + 'm = runpy.run_path(' + repr(str(Path(__file__).resolve())) + '); '
             + 'sys.exit(m["git_wrapper"](' + repr(real) + ', ' + repr(str(events)) + ', '
-            + repr(dict(stage=stage, repository=repository)) + ', sys.argv[1:]))')
+            + repr(dict(stage=stage, repository=repository)) + ', sys.argv[1:], ' + repr(stage_digest) + '))')
     shim.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' -I -B -c ' + shlex.quote(code) + ' "$@"\n')
     shim.chmod(0o700)
     gh = directory / 'gh'
@@ -1658,6 +1697,16 @@ class Boundary:
                               head=self.run('--no-replace-objects', 'rev-parse', 'HEAD'), stage=stage))
         return 0
 
+    def hold_denials(self, attempts):
+        self.block(25)
+        # Still under the existing end lock. Publish only fixed operation names
+        # before another reviewer can observe the hold and claim its report.
+        try:
+            operations = self.denial_operations(attempts)
+            append(self.state.with_suffix('.denials.jsonl'), operations)
+        except Exception:
+            pass  # Advisory evidence can never replace the latched hold.
+
     def end(self, snapshot, attempts):
         # Evidence of a denial establishes the hold before any saved-state read.
         try: denied = Path(attempts).stat().st_size > 0
@@ -1668,30 +1717,17 @@ class Boundary:
         try: pin = self.load_pin()
         except BoundaryError:
             if denied:
-                self.block(25)
+                self.hold_denials(attempts)
                 raise BoundaryError(25, 'Publication boundary is held; prepare a fresh stage')
             raise
-        if denied: self.block(25)
+        if denied: self.hold_denials(attempts)
         saved = read_json(snapshot, 18)
         self.valid_snapshot(saved, pin)
         if saved['repository'] != self.identity(): raise BoundaryError(24, 'Repository identity changed during agent pass')
         # Latch the hold before remote I/O: a failed read must never clear it.
         if denied:
             pin['blocked'] = 25
-            try: raw = Path(attempts).read_text(encoding='utf-8')
-            except (OSError, UnicodeError) as exc: raise BoundaryError(18, 'Boundary denial state unreadable') from exc
-            try: record = decode_json(raw)
-            except BoundaryError as exc:
-                if not isinstance(exc.__cause__, json.JSONDecodeError): raise
-                attempts_record = [decode_json(line) for line in raw.splitlines()]
-            else:
-                if type(record) is dict and 'attempts' in record:
-                    require(set(record) <= {'attempts', 'failure_cause'} and
-                            ('failure_cause' not in record or
-                             (type(record['failure_cause']) is str and record['failure_cause'] == 'human_hold')), 18)
-                    attempts_record = record['attempts']
-                else: attempts_record = [record]
-            self.valid_attempts(attempts_record)
+            attempts_record = self.read_attempts(attempts)
             for attempt in attempts_record:
                 self.event(pin, 'command_denied', attempt.get('target_ref'),
                            saved['before'].get(attempt.get('target_ref')), None, saved['stage'])
@@ -1731,18 +1767,84 @@ class Boundary:
             return self.validate_paths(pin, completing=token)
         return rc
 
-    def valid_attempts(self, attempts):
+    @staticmethod
+    def attempt_records(attempts):
+        try: raw = Path(attempts).read_text(encoding='utf-8')
+        except (OSError, UnicodeError) as exc: raise BoundaryError(18, 'Boundary denial state unreadable') from exc
+        try: record = decode_json(raw)
+        except BoundaryError as exc:
+            if not isinstance(exc.__cause__, json.JSONDecodeError): raise
+            attempts_record = [decode_json(line) for line in raw.splitlines()]
+        else:
+            if type(record) is dict and 'attempts' in record:
+                require(set(record) <= {'attempts', 'failure_cause'} and
+                        ('failure_cause' not in record or
+                         (type(record['failure_cause']) is str and record['failure_cause'] == 'human_hold')), 18)
+                attempts_record = record['attempts']
+            else: attempts_record = [record]
+        return attempts_record
+
+    def read_attempts(self, path):
+        attempts = self.attempt_records(path)
+        self.valid_attempts(attempts)
+        return attempts
+
+    @classmethod
+    def denial_operations(cls, path):
+        attempts = cls.attempt_records(path)
+        cls.valid_attempt_fields(attempts)
+        return [a['operation'] if a['operation'] in DENIAL_OPERATIONS else 'other' for a in attempts]
+
+    @classmethod
+    def denial_summary(cls, path, state=None):
+        # The session log survives per-provider scratch cleanup. Reapply the
+        # allowlist on read, even for names written by the boundary itself.
+        session = Path(state).with_suffix('.denials.jsonl') if state else None
+        if session and session.is_file():
+            attempts = []
+            with session.open('rb') as log:
+                for line in log:
+                    try:
+                        operations = decode_json(line)
+                        require(type(operations) is list and operations and all(type(op) is str for op in operations), 18)
+                    except BoundaryError:
+                        continue
+                    attempts.extend(operations)
+            require(bool(attempts), 18)
+        else:
+            if not path: return ''
+            try: size = Path(path).stat().st_size
+            except FileNotFoundError: return ''
+            if not size: return ''
+            attempts = cls.denial_operations(path)
+        counts = Counter(op for op in attempts if op in DENIAL_OPERATIONS)
+        named = sorted(counts, key=lambda op: (-counts[op], op))[:8]
+        parts = [f'{op} {counts[op]}' for op in named]
+        other = len(attempts) - sum(counts[op] for op in named)
+        if other: parts.append(f'other {other}')
+        return f"Denied agent commands: {len(attempts)} ({', '.join(parts)})."
+
+    @staticmethod
+    def valid_attempt_fields(attempts):
         require(type(attempts) is list and bool(attempts), 18)
         fields = {'type', 'operation', 'target_ref', 'stage', 'repository'}
         for attempt in attempts:
-            require(type(attempt) is dict and set(attempt) == fields, 18)
+            require(type(attempt) is dict and set(attempt) in (fields, fields | {'repository_scope'}), 18)
+            if 'repository_scope' in attempt:
+                require(attempt['type'] == 'agent_publication_denied' and
+                        attempt['repository_scope'] in ('stage', 'other', 'unknown'), 18)
             require(type(attempt['type']) is str and attempt['type'] in
                     ('agent_publication_denied', 'agent_github_denied'), 18)
             require(type(attempt['operation']) is str and
                     re.fullmatch(r'[a-z][a-z-]{0,40}', attempt['operation']) is not None, 18)
+            require(attempt['target_ref'] is None or type(attempt['target_ref']) is str, 18)
             require(attempt['type'] != 'agent_github_denied' or
                     (attempt['operation'] == 'gh' and attempt['target_ref'] is None), 18)
             require(text(attempt['stage']) and text(attempt['repository']), 18)
+
+    def valid_attempts(self, attempts):
+        self.valid_attempt_fields(attempts)
+        for attempt in attempts:
             if attempt['target_ref'] is not None: self.valid_ref(attempt['target_ref'], 18)
 
     def confirms(self, branch, base, target, sha):
@@ -1806,6 +1908,13 @@ def execute(args):
 
 
 def execute_boundary(args):
+    if args.action == 'denials':
+        try:
+            summary = Boundary.denial_summary(args.attempts, args.state)
+            if summary: print(summary)
+        except Exception:
+            print('Denied agent commands: evidence unreadable.')
+        return 0
     b = Boundary(args.repo, args.state, args.config, args.operation_base,
                  agent_temp_dirs=args.agent_temp, owner_pid=args.owner_pid)
     if args.action == 'finish': return b.finish_session()
@@ -1830,7 +1939,7 @@ def execute_boundary(args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('action', choices=('begin', 'end', 'publish', 'status', 'invalidate', 'confirm',
-                                    'validate', 'reconciled', 'merge-check', 'report', 'protected-status', 'finish'))
+                                    'validate', 'reconciled', 'merge-check', 'report', 'denials', 'protected-status', 'finish'))
     p.add_argument('--repo', required=True); p.add_argument('--state', required=True)
     p.add_argument('--branch', default=''); p.add_argument('--base', default='main'); p.add_argument('--target', default='')
     p.add_argument('--config')
@@ -1845,6 +1954,8 @@ def main():
     p.add_argument('--from-head')
     p.add_argument('--rebase', action='store_true')
     args = p.parse_args()
+    # Summaries only read denial evidence and must never lock or latch a session.
+    if args.action == 'denials': return execute_boundary(args)
     # Finish never waits on a state lock or latches state, even on cleanup
     # failures. It only inspects owner records and removes this owner's stores.
     if args.action == 'finish':
@@ -1852,24 +1963,37 @@ def main():
         except Exception:
             print('Session history cleanup unavailable; no boundary state changed', file=sys.stderr)
             return 0
+    unavailable = 'Publication boundary unavailable; no publication authorised'
+    held = 'Publication boundary is held; prepare a fresh stage'
+    code, message = None, None
     try:
         state = Path(args.state)
         state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with state.with_suffix('.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            return execute(args)
-    except BoundaryError as exc:
-        code = exc.code
-        try:
-            if exc.fatal: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
-        except Exception: pass
-        message = 'Publication boundary is held; prepare a fresh stage' if code == 25 else str(exc)
-        print(message + ' (' + str(code) + ')', file=sys.stderr); return code
+            # Keep the lock through failure marking so a sibling's hold cannot
+            # land between block's read and write. Stderr can wait until close.
+            try:
+                code = execute(args)
+            except BoundaryError as exc:
+                code = exc.code
+                try:
+                    if exc.fatal: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
+                except Exception: pass
+                message = held if code == 25 else str(exc)
+            except Exception:
+                code, message = 24, unavailable
+                try: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
+                except Exception: pass
     except Exception:
-        code = 24
-        try: code = Boundary(args.repo, args.state, args.config, args.operation_base).block(code)
-        except Exception: pass
-        print('Publication boundary unavailable; no publication authorised (' + str(code) + ')', file=sys.stderr); return code
+        # A close failure cannot replace a result established under the lock.
+        if code is None:
+            code, message = 24, unavailable
+        elif code == 25 and message is None:
+            message = held
+    if message is not None:
+        print(message + ' (' + str(code) + ')', file=sys.stderr)
+    return code
 
 
 if __name__ == '__main__': sys.exit(main())

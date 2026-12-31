@@ -349,15 +349,19 @@ else
   if [ -z "$QA_BASE" ]; then qa_pin_base || exit $?; fi
 
   # Codex needs a sandbox diagnosis the shell can reconcile with Phase 3.
-  # Claude gets no note: its prompt stays byte for byte as before.
-  if [ "$(resolve_runner_for_stage qa)" = codex ] && ! codex_gate_outside_enabled qa; then
+  # Claude leaves the full test command to the shell.
+  QA_RUNNER=$(resolve_runner_for_stage qa)
+  if [ "$QA_RUNNER" = codex ] && ! codex_gate_outside_enabled qa; then
     SANDBOX_NOTE="Sandbox: this turn runs inside the Codex sandbox, where binding or listening on a socket, network access and the per-user temp directory can be denied. The test output above comes from the shell outside the sandbox. A test that fails inside the sandbox only for such a reason is not a test failure. Never change, skip or deselect a test to get around the sandbox. If the sandbox is the only thing keeping you from confirming the suite, report status NEEDS_HUMAN with coverage_notes beginning SANDBOX_GATE: and naming the tests and the denied operation. The shell's final run outside the sandbox then decides GREEN or RED. A correctness bug, or a harness that is broken outside the sandbox, stays NEEDS_HUMAN without the prefix."
     SANDBOX_NOTE+=" For a failed or aborted configured gate, you may instead report an exhaustive blockers array, each object with kind gate, command equal to the exact test command above and a free-text reason; coverage_notes needs no prefix. Include every independent blocker with kind product, security or human and an empty command. Only actual Codex command executions at the current HEAD qualify; a reference alone is no evidence. Run the configured command unchanged from the repository root. Never label product, security or decision blockers as gates."
     NEGATIVE_CONSTRAINTS_BODY+=$'\n\n'"$SANDBOX_NOTE"
+    QA_GATE_RULE="Re-run the test command after each change until the suite is green or three consecutive failures on the same test."
+  elif [ "$QA_RUNNER" = claude ]; then
+    CLAUDE+=(--append-system-prompt "Run only the tests your change touches, and re-run them after each change until they pass or the same test fails three times in a row. Do not run the full test command in this session, even when a task, the stage protocol or project instructions ask for it. This rule takes precedence over them. After this pass Bureau runs the full test command outside this session, and that run decides GREEN or RED.")
+    QA_GATE_RULE="Follow the focused test rule in the system instructions."
+  else
+    QA_GATE_RULE="Leave the full test gate to Bureau after this pass; you may run focused tests."
   fi
-
-  QA_GATE_RULE="Re-run the test command after each change until the suite is green or three consecutive failures on the same test."
-  if codex_gate_outside_enabled qa; then QA_GATE_RULE="Leave the full test gate to Bureau after this pass; you may run focused tests."; fi
 
   QA_PROVIDER_RAN=true
   QA_RESULT=$("${CLAUDE[@]}" --schema "$SCRIPT_REPO/scripts/bureau-qa.schema.json" --gate-context "$QA_GATE_CONTEXT" "You are the QA agent for $ISSUE ($ISSUE_TITLE) on branch $BRANCH.
