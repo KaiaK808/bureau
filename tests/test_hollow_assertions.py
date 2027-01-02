@@ -10,6 +10,7 @@ import itertools
 from pathlib import Path
 import re
 import shlex
+import tempfile
 import tokenize
 import unittest
 
@@ -828,12 +829,56 @@ class HollowAssertionTests(unittest.TestCase):
         source = 'if [ -f "$ROOT/a" ]; then\n    if [ "$strict" = yes ]; then\n        grep guard "$ROOT/a"\n    fi\nfi'
         self.assertEqual(['conditional-skip'], [hit.shape for hit in scan_shell(source)])
 
-    def test_fragment_describes_focused_validation_and_upgrade(self):
-        source = (ROOT / 'changes/unreleased/hollow-assertion-lint.md').read_text()
+    lint_bullet_prefix = '- Add a static test lint for repository file fallbacks, swallowed missing-file reads and conditionally skipped assertions'
+
+    def check_lint_release_note(self, root):
+        fragment = root / 'changes/unreleased/hollow-assertion-lint.md'
+        changelog = root / 'CHANGELOG.md'
+        self.assertTrue(fragment.is_file() or changelog.is_file(), 'Missing both the hollow-assertion lint fragment and CHANGELOG.md')
+        # hollow-ok: The release step moves the fragment into CHANGELOG.md. Existence and all three text checks remain mandatory.
+        path = fragment if fragment.exists() else changelog
+        source = path.read_text()
+        if path == changelog:
+            # Keep indented continuation lines with their bullet.
+            bullets = [item for item in re.split(r'\n(?=\S)', source) if item.startswith(self.lint_bullet_prefix)]
+            self.assertEqual(len(bullets), 1, 'Expected exactly one hollow-assertion lint bullet in CHANGELOG.md')
+            source = bullets[0]
+        self.assertIn('Validation:', source)
         validation = source.split('Validation:', 1)[1]
         self.assertNotRegex(validation.lower(), r'pending|full.suite|hosted|publication boundary|source inventory|git snapshot')
         self.assertIn('no resync', source.lower())
         self.assertIn('tests and contributor docs only', source.lower())
+
+    def test_fragment_describes_focused_validation_and_upgrade(self):
+        self.check_lint_release_note(ROOT)
+
+    released_bullet = lint_bullet_prefix + '. Upgrade requires no resync (tests and contributor docs only). Validation: focused checks passed.'
+
+    def check_temporary_release_notes(self, *bullets):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            if bullets:
+                (root / 'CHANGELOG.md').write_text('\n\n'.join(bullets))
+            self.check_lint_release_note(root)
+
+    def test_released_lint_bullet(self):
+        self.check_temporary_release_notes('- Earlier change.', self.released_bullet, '- Later change. Validation: hosted.')
+
+    def test_missing_lint_release_notes(self):
+        with self.assertRaisesRegex(AssertionError, 'Missing both the hollow-assertion lint fragment and CHANGELOG'):
+            self.check_temporary_release_notes()
+
+    def test_missing_lint_bullet(self):
+        with self.assertRaisesRegex(AssertionError, 'Expected exactly one hollow-assertion lint bullet'):
+            self.check_temporary_release_notes('- Unrelated change.')
+
+    def test_released_lint_bullet_requires_no_resync(self):
+        with self.assertRaisesRegex(AssertionError, "'no resync' not found"):
+            self.check_temporary_release_notes(self.released_bullet.replace('no resync', ''), '- Another change needs no resync.')
+
+    def test_duplicate_lint_bullets(self):
+        with self.assertRaisesRegex(AssertionError, 'Expected exactly one hollow-assertion lint bullet'):
+            self.check_temporary_release_notes(self.released_bullet, self.released_bullet)
 
     def test_python_negative_controls(self):
         examples = (
